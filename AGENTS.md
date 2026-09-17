@@ -1,0 +1,80 @@
+# Android contributor instructions
+
+These instructions apply throughout this independent Bookworms Android/Google TV repository. Follow explicit user instructions when they change the task's scope or requirements. Keep changes inside this repository; the sibling tvOS app and parent workspace are outside its build and Git history.
+
+## Start here
+
+Bookworms is a Kotlin and Compose for TV app for Android 12/API 31 and later. Use Android TV components, Android focus/navigation, accessibility, and lifecycle behavior. Product behavior and licensed branding may be shared with other platforms; Apple APIs, UI mechanisms, remote assumptions, and release tooling do not apply.
+
+| Task | Starting points |
+| --- | --- |
+| App lifecycle and dependencies | [MainActivity.kt](app/src/main/java/gay/ian/bookworms/MainActivity.kt), [BookwormsApplication.kt](app/src/main/java/gay/ian/bookworms/BookwormsApplication.kt) |
+| Navigation, screen state, and focus | [BookwormsApp.kt](app/src/main/java/gay/ian/bookworms/ui/BookwormsApp.kt), [BookwormsViewModel.kt](app/src/main/java/gay/ian/bookworms/ui/BookwormsViewModel.kt) |
+| Shelf, social views, and details | [LibraryScreens.kt](app/src/main/java/gay/ian/bookworms/ui/LibraryScreens.kt), [BookDetails.kt](app/src/main/java/gay/ian/bookworms/ui/BookDetails.kt) |
+| Sources, refresh, and account isolation | [DefaultLibraryRepository.kt](app/src/main/java/gay/ian/bookworms/data/DefaultLibraryRepository.kt), [network adapters](app/src/main/java/gay/ian/bookworms/data/network) |
+| Models, sorting, and intersections | [Models.kt](app/src/main/java/gay/ian/bookworms/domain/Models.kt), [LibraryRules.kt](app/src/main/java/gay/ian/bookworms/domain/LibraryRules.kt) |
+| Artwork preparation | [DefaultArtworkRepository.kt](app/src/main/java/gay/ian/bookworms/data/DefaultArtworkRepository.kt) |
+| Persistence, credentials, and restore | [Storage implementations](app/src/main/java/gay/ian/bookworms/data/storage), [Room schemas](app/schemas) |
+| Ambient presentation | [AmbientDisplay.kt](app/src/main/java/gay/ian/bookworms/ui/AmbientDisplay.kt), [DisplayTimeline.kt](app/src/main/java/gay/ian/bookworms/ui/DisplayTimeline.kt) |
+| Build, versions, and profiles | [app/build.gradle.kts](app/build.gradle.kts), [dependency catalog](gradle/libs.versions.toml), [baselineprofile](baselineprofile) |
+
+Read [development](docs/DEVELOPMENT.md), [architecture](docs/ARCHITECTURE.md), [UI design](docs/UI_REVIEW.md), [testing](docs/TESTING.md), and [privacy](docs/PRIVACY.md) before changing the corresponding behavior. Use [release preparation](docs/RELEASING.md) and [release readiness](docs/RELEASE_READINESS.md) for distribution. Preserve [asset attribution](docs/ASSETS.md) and [store artwork sources](docs/store/ASSETS.md).
+
+Run commands from this repository root:
+
+| Purpose | Command |
+| --- | --- |
+| Select local toolchain paths | `source scripts/android-env.sh` |
+| Lint, JVM tests, and debug APK | `scripts/check.sh` |
+| Instrumentation on an isolated TV emulator | `scripts/test-tv.sh emulator-SERIAL` |
+| Optimized release bundle | `./gradlew :app:bundleRelease` after selecting the toolchain |
+| Packaged profile and native-library checks | `python3 scripts/verify-release.py app/build/outputs/bundle/release/app-release.aab` |
+
+Use the checked-in wrapper and pinned dependency catalog. Build the release bundle separately from lint to avoid concurrent release-generation tasks contending for generated files. Follow [Testing](docs/TESTING.md) for Baseline Profile generation and device checks.
+
+## Product and native TV behavior
+
+- Preserve My Shelf, Following, Side by Side, Shared Reads, and Settings. Use native Compose for TV controls (`androidx.tv.material3`) with Compose Foundation scrolling layouts.
+- Keep standalone uncropped covers, warm charcoal/cream/amber styling, one displayed genre, and a compact accessible rating distribution. Preserve System/Light/Dark appearance.
+- Every action must work with D-pad, Select, and Back. Keep the left drawer reachable, preserve independent comparison-row selection, and restore book focus and scroll position after details. Back must reach Android Home without loops.
+- Respect TalkBack, increased text size, and disabled animations. Provide text equivalents for charts, focusable scrolling text, and explicit spoiler reveal. Use stable book keys and native focus APIs; do not repair focus with arbitrary delays or synthetic key injection in production.
+- Ambient display starts only through an explicit action. Use cached content; consume the first exit input, stop on backgrounding/session expiry/TalkBack, and clear screen-on flags on every exit. Respect device Energy Saver.
+- AI/generated spines, cloud synchronization, ebook reading, and home-screen book carousels are outside the implemented Android scope. Do not enable or invent them while translating another platform's behavior.
+
+## Data, concurrency, and privacy
+
+- Support one active Hardcover account and one CWA account. Combine enabled libraries with source provenance; never mix prior-account data after credential replacement.
+- Keep access read-only. Use fixed allowlisted Hardcover GraphQL queries, verified account identities, Kotlin `Long` identifiers, complete pagination, and reading-edition metadata. CWA ownership must not invent reading dates or ratings.
+- Require HTTPS, bounded OPDS pagination, same-origin CWA credential delivery, and disabled XML external entities. Credentials must not follow cross-origin redirects.
+- Preserve complete prior snapshots after failed or partial refreshes. Keep the 24-hour freshness window, five-minute failure backoff, ten-second manual cooldown, concurrent-request coalescing, and stale-response/account-generation guards. Fetch social datasets only for enabled views and isolate their failures.
+- Retain complete libraries for sorting and shared-read intersections before applying display limits. Preserve bounded transactional reads for large Room snapshots and the restore journal.
+- Prepare bounded artwork collections before browsing. Focus movement, details, and display rotation read cached artwork without network requests. Keep expensive parsing, merging, sorting, image preparation, and decoding off the main thread with structured coroutines; do not swallow cancellation.
+- Store credentials only in the device-only Android Keystore-backed vault. Keep literal secrets out of source, arguments, logs, screenshots, exports, fixtures, and Git. Account replacement invalidates social data, pending work, and protected artwork.
+- Manual backups contain preferences, non-secret source configuration, and source snapshots. Exclude credentials, social caches, artwork, and diagnostics. Validate the complete archive before confirmed replacement; interrupted restore must preserve coherent previous data. Require matching account verification before restored sources refresh.
+- Keep diagnostics sanitized and local. No analytics, advertising, remote crash-reporting SDK, automatic cloud backup, or device credential transfer.
+
+## Writing and documentation
+
+- Follow [Google's technical writing guidance](https://developers.google.com/style/highlights). Use active voice, precise terms, descriptive links, and sentence-case headings.
+- Describe implemented behavior and verified limitations. Check defaults, paths, commands, and versions against code; update affected reference documents and entry points together.
+- Keep proposed features and release gates distinct from implemented behavior. Remove stale candidate claims and resolved-issue narratives from permanent instructions.
+- Keep dated results, traces, screenshots of real libraries, and performance measurements in ignored local result artifacts. Do not present an earlier passing run as evidence for changed code.
+- Comments explain intent, boundaries, cancellation, focus timing, and invariants. Avoid comments that narrate obvious operations. Preserve third-party licenses and asset attribution; do not invent a license for the owner's code.
+
+## Tests and review
+
+- Use deterministic fixtures and fake external-service boundaries. Do not retrieve real credentials or contact live/paid services in automated tests. Control asynchronous completion and clocks; do not hide flaky behavior behind arbitrary sleeps or repeated retries.
+- Run lint, JVM tests, a debug build, and relevant TV instrumentation for behavior changes. Major navigation/data changes require minimum-API and current Google TV coverage. Keep real D-pad journeys that do not first inject semantic focus.
+- Verify account changes, denied access, partial refreshes, large snapshots, corrupt/interrupted backup, Keystore invalidation, missing/canceled document pickers, focus restoration, spoiler controls, recreation, and display exit when affected.
+- Regenerate Baseline Profiles after material UI changes. Check optimized artifacts, ABI coverage, and 16 KB compatibility. Separate functional tests and profile collection from repeatable physical-TV performance measurements.
+- Documentation-only changes need command/path/link and staged-content review; do not claim new runtime tests unless they ran. Record skipped, blocked, emulator, physical-device, and Play results separately.
+- Do not reset, uninstall, replace credentials, or run fixture instrumentation on a physical user's app to make a test pass. Use a matching-certificate update when authorized and preserve saved data.
+
+## Git, versioning, and releases
+
+- Keep this an independent repository; never initialize or commit the parent folder or sibling app. Verify author/committer identity before a commit. Keep identity changes repository-local unless explicitly requested.
+- Commit source, tests, wrapper files, Room schemas, generated Baseline Profiles, owned design sources, and documented fictional store assets. Exclude SDKs, caches, build outputs, device captures, exports, diagnostics, private keys, and signing material. Inspect staged paths and content before committing.
+- Local commits do not authorize a remote, push, Play upload, tester invitation, or publication. Follow the user's actual scope without asking again for actions already authorized.
+- `app/build.gradle.kts` owns `versionName` and `versionCode`; preserve application ID `gay.ian.bookworms`. Increase the code for each new upload candidate after checking Play's highest used code. Never assume deleting a draft frees a code, and do not bump versions for routine local edits.
+- Reuse the existing upload key. `.local/signing` contains durable private material, not disposable build cache. Never generate a replacement key to fix a routine signing issue or expose its password.
+- Preserve each upload candidate and its mapping/symbols with source commit, toolchain, expected version, hashes, and results in ignored local artifacts. Validate the exact signed candidate and use the dedicated Android TV track. A locally signed APK/AAB does not establish Play acceptance or physical-TV readiness.

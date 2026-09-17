@@ -1,0 +1,41 @@
+# Local toolchains, build outputs, and IDE state.
+.gradle/
+.kotlin/
+.local/
+**/build/
+local.properties
+.idea/
+*.iml
+.DS_Store
+__pycache__/
+*.py[cod]
+
+# Device captures, private exports, and release artifacts.
+captures/
+releases/
+*.apk
+*.aab
+*.apks
+*.hprof
+*.trace
+*.log
+*.db
+*.db-*
+*.sqlite
+*.sqlite-*
+*.sqlite3
+*.sqlite3-*
+bookworms-backup*.json
+
+# Credentials and signing material. Keep example configuration explicit.
+.env
+.env.*
+!.env.example
+*.jks
+*.keystore
+*.p12
+*.pfx
+*.key
+*.pem
+signing.properties
+keystore.properties

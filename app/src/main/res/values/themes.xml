@@ -1,0 +1,9 @@
+<resources>
+    <style name="Theme.Bookworms" parent="android:style/Theme.Material.NoActionBar">
+        <item name="android:fontFamily">sans</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowActionModeOverlay">true</item>
+        <item name="android:windowBackground">#17130F</item>
+        <item name="android:colorAccent">#DBB783</item>
+    </style>
+</resources>

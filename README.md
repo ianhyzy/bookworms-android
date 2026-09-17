@@ -1,0 +1,51 @@
+# Bookworms for Android TV
+
+Bookworms displays your reading libraries on Android TV and Google TV running Android 12 or later. The app uses Kotlin and Compose for TV, with native D-pad navigation, a left navigation drawer, full book covers, and a warm charcoal background with cream text and amber accents.
+
+This directory is an independent Git repository. It builds without the Apple app or a companion server.
+
+## Build
+
+Use Android Studio Quail 4 (2026.1.4) or a compatible newer version. Install Android SDK 37, Build Tools 37.0.0, and a TV emulator image. Point `local.properties` at your SDK using `sdk.dir=/absolute/path/to/sdk`. That file is ignored by Git.
+
+The checked-in Gradle wrapper pins Gradle 9.6.0. The project uses Android Gradle Plugin 9.4.0, Kotlin 2.4.20, and Compose for TV 1.1.0. Android Studio's bundled JDK is suitable.
+
+```sh
+scripts/check.sh
+scripts/test-tv.sh emulator-5580
+```
+
+The check script uses Android Studio's bundled JDK on macOS if `JAVA_HOME` is unset. It defaults to a project-local SDK under `.local/sdk`; set `ANDROID_HOME` and `local.properties` for another location. Open this directory in Android Studio to use the IDE SDK and emulator tools.
+
+## Connect your libraries
+
+Open **Settings → Library sources → Hardcover → Connect**. The two-step guide shows a QR code for [Hardcover’s API page](https://hardcover.app/account/api), lists all five required read scopes, and explains how to paste a Personal Access Token with the Google TV phone remote. Leave write permissions and full access off. The app verifies the account before saving the credential. See [Hardcover setup](docs/HARDCOVER_AUTHENTICATION.md) for the complete steps.
+
+For Calibre Web Automated (CWA), enter the HTTPS server address and a local account with OPDS access. Configure HTTPS with a certificate trusted by Android. For a private Tailscale server, connect Tailscale on the TV separately. Android 17 requires local-network permission for a CWA server on the LAN; the source settings provide the permission action.
+
+One active account per provider is supported. The app only reads metadata and cover artwork; it never downloads ebooks or writes to your source accounts. Without a connection, labeled fictional books and readers are available in all four views.
+
+## Browse
+
+- **My Shelf:** Read, Owned, or All books; sort by reading date, rating, publication year, title, author, or length. The limit defaults to 20 and is adjustable from 1 to 20.
+- **Following:** Recent activities from readers you follow.
+- **Side by Side:** Your Hardcover books alongside one followed reader.
+- **Shared Reads:** Shared rated books, each reader's score, and written reviews with explicit spoiler reveal.
+
+Select a cover for details. Back returns to the same book. The full library remains cached behind the display limit. Manual refresh bypasses freshness checks, with a ten-second cooldown. Automatic refresh uses a 24-hour freshness window and five-minute failure backoff. Sources requiring reconnection remain offline. Temporary failures preserve the previous complete snapshot.
+
+**Start display** starts a foreground presentation of enabled views with cached content. The first remote input exits. This mode is not a system screensaver replacement and does not override the TV's Energy Saver settings.
+
+## Store and restore
+
+Library metadata and settings stay on the TV. Credentials are encrypted with Android Keystore keys and excluded from backups. There is no cloud synchronization, analytics, advertising, or remote crash-reporting SDK.
+
+Storage settings export and import versioned JSON backups through a compatible Android document picker. A TV without a compatible picker cannot export/import until one is installed. Export contains reading metadata and non-secret source configuration; keep the file in a location you trust. It excludes credentials, social caches, downloaded artwork, and request history. Restore requires confirmation and matching account verification before source refresh.
+
+AI spines, ebook reading, Fire TV support, home-screen book carousels, and cross-platform cloud sync are outside this release.
+
+For installation and updates through Google Play, use the [Internal testing guide](docs/INTERNAL_TESTING.md).
+
+Use the [verification guide](docs/VERIFICATION.md) to locate candidate-specific evidence and the [release-readiness checklist](docs/RELEASE_READINESS.md) to track remaining gates.
+
+Contributors should start with [AGENTS.md](AGENTS.md) and [development setup](docs/DEVELOPMENT.md). See [architecture](docs/ARCHITECTURE.md), [UI design](docs/UI_REVIEW.md), [testing](docs/TESTING.md), [privacy](docs/PRIVACY.md), [release preparation](docs/RELEASING.md), and [asset licenses](docs/ASSETS.md).

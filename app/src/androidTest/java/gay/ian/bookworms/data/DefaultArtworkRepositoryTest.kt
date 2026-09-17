@@ -1,0 +1,174 @@
+package gay.ian.bookworms.data
+
+import android.content.Context
+import android.content.ContextWrapper
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Color
+import androidx.test.core.app.ApplicationProvider
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import gay.ian.bookworms.domain.Book
+import gay.ian.bookworms.domain.CredentialRepository
+import gay.ian.bookworms.domain.Source
+import gay.ian.bookworms.domain.SourceConfiguration
+import kotlinx.coroutines.runBlocking
+import okhttp3.Credentials
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Request
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
+import org.junit.After
+import org.junit.Assert.*
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.util.UUID
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicInteger
+
+/** Exercises real image preparation while every HTTP response stays inside an application interceptor. */
+@RunWith(AndroidJUnit4::class)
+class DefaultArtworkRepositoryTest {
+    private lateinit var context: Context
+    private lateinit var ownedCache: File
+    private lateinit var imageBytes: ByteArray
+    private lateinit var artwork: DefaultArtworkRepository
+    private val requests = CopyOnWriteArrayList<Request>()
+    private val credentialReads = AtomicInteger()
+    private val password = "fictional-artwork-password"
+    private val configuration = SourceConfiguration(
+        source = Source.CWA, accountId = "fictional-account", server = "https://catalog.example.test/books", username = "fictional-reader",
+    )
+
+    @Before fun setup() {
+        val application = ApplicationProvider.getApplicationContext<Context>()
+        ownedCache = File(application.cacheDir, "artwork-contract-${UUID.randomUUID()}").apply { mkdirs() }
+        context = object : ContextWrapper(application) {
+            override fun getCacheDir(): File = ownedCache
+        }
+        val bitmap = Bitmap.createBitmap(64, 96, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.rgb(120, 60, 30)) }
+        try {
+            imageBytes = ByteArrayOutputStream().use { output ->
+                check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, output))
+                output.toByteArray()
+            }
+        } finally { bitmap.recycle() }
+    }
+
+    @After fun cleanup() {
+        if (::artwork.isInitialized) artwork.imageLoader.shutdown()
+        ownedCache.deleteRecursively()
+    }
+
+    private fun createArtwork(respond: (Request) -> Response = ::imageResponse) {
+        val vault = object : CredentialRepository {
+            override suspend fun read(source: Source): String {
+                assertEquals(Source.CWA, source)
+                credentialReads.incrementAndGet()
+                return password
+            }
+            override suspend fun write(source: Source, secret: String) = Unit
+            override suspend fun remove(source: Source) = Unit
+        }
+        val client = OkHttpClient.Builder().addInterceptor { chain ->
+            val request = chain.request()
+            requests.add(request)
+            // Never call proceed: these tests cannot reach DNS, sockets, or a real service.
+            respond(request)
+        }.build()
+        artwork = DefaultArtworkRepository(context, vault, client)
+    }
+
+    private fun imageResponse(request: Request): Response = Response.Builder()
+        .request(request).protocol(Protocol.HTTP_1_1).code(200).message("Fixture image")
+        .body(imageBytes.toResponseBody("image/png".toMediaType())).build()
+
+    private fun redirectResponse(request: Request, location: String): Response = Response.Builder()
+        .request(request).protocol(Protocol.HTTP_1_1).code(302).message("Fixture redirect")
+        .header("Location", location).body(ByteArray(0).toResponseBody()).build()
+
+    private fun cwaBook(id: Long = 1) = Book(
+        id = 1_000_000_000_000_000 + id, title = "Fictional artwork $id", sources = setOf(Source.CWA),
+        coverSource = Source.CWA, coverUrl = "${configuration.server}/covers/$id.png", isOwned = true,
+    )
+
+    @Test fun preparedCoversRemainLocalAcrossBrowsingDetailsAndRepeatedPreparation() = runBlocking {
+        createArtwork()
+        val book = Book(1, "A fictional cover", coverUrl = "https://covers.example.test/book.png")
+        val config = SourceConfiguration(Source.HARDCOVER, "123")
+        artwork.prepare(listOf(book), listOf(config))
+        val path = artwork.cachedPath(book, listOf(config))
+        assertNotNull("Preparation should produce a usable local image", path)
+        assertTrue(File(path!!).isFile)
+        val decoded = requireNotNull(BitmapFactory.decodeFile(path))
+        assertEquals(64, decoded.width)
+        assertEquals(96, decoded.height)
+        decoded.recycle()
+        repeat(100) { assertEquals(path, artwork.cachedPath(book, listOf(config))) }
+        artwork.prepare(listOf(book), listOf(config))
+        assertEquals("Focus, details, and already-prepared covers must not fetch again", 1, requests.size)
+        assertEquals(0, credentialReads.get())
+        assertNull(requests.single().header("Authorization"))
+    }
+
+    @Test fun authenticatedRedirectWithinConfiguredBaseKeepsCredentials() = runBlocking {
+        createArtwork { request ->
+            if (request.url.encodedPath.endsWith(".png")) redirectResponse(request, "/books/prepared/cover.jpg")
+            else imageResponse(request)
+        }
+        val book = cwaBook()
+        artwork.prepare(listOf(book), listOf(configuration))
+        assertNotNull(artwork.cachedPath(book, listOf(configuration)))
+        assertEquals(listOf("/books/covers/1.png", "/books/prepared/cover.jpg"), requests.map { it.url.encodedPath })
+        val expected = Credentials.basic(configuration.username, password, Charsets.UTF_8)
+        requests.forEach { assertEquals(expected, it.header("Authorization")) }
+        assertEquals(1, credentialReads.get())
+    }
+
+    @Test fun authenticatedRedirectsCannotLeaveOriginOrConfiguredBasePath() = runBlocking {
+        val destinations = listOf(
+            "https://other.example.test/books/cover.jpg",
+            "https://catalog.example.test/another-app/cover.jpg",
+            "http://catalog.example.test/books/cover.jpg",
+            "https://catalog.example.test:8443/books/cover.jpg",
+            "https://embedded:credentials@catalog.example.test/books/cover.jpg",
+        )
+        createArtwork { request ->
+            val index = request.url.pathSegments.last().substringBefore('.').toInt() - 1
+            redirectResponse(request, destinations[index])
+        }
+        destinations.indices.forEach { index ->
+            val book = cwaBook(index + 1L)
+            artwork.prepare(listOf(book), listOf(configuration))
+            assertNull("Rejected redirect must leave a placeholder", artwork.cachedPath(book, listOf(configuration)))
+        }
+        assertEquals("No redirected destination should receive a request", destinations.size, requests.size)
+        requests.forEach { request ->
+            assertEquals("catalog.example.test", request.url.host)
+            assertEquals(443, request.url.port)
+            assertTrue(request.url.isHttps)
+            assertTrue(request.url.encodedPath.startsWith("/books/covers/"))
+        }
+    }
+
+    @Test fun restoredUnverifiedAccountCannotReuseProtectedArtworkOrReadItsCredential() = runBlocking {
+        createArtwork()
+        val book = cwaBook()
+        artwork.prepare(listOf(book), listOf(configuration))
+        assertNotNull(artwork.cachedPath(book, listOf(configuration)))
+        assertEquals(1, requests.size)
+        assertEquals(1, credentialReads.get())
+        val restored = configuration.copy(requiresVerification = true)
+        repeat(10) { assertNull(artwork.cachedPath(book, listOf(restored))) }
+        artwork.prepare(listOf(book, cwaBook(2)), listOf(restored))
+        assertEquals(1, requests.size)
+        assertEquals(1, credentialReads.get())
+        // A different account using the same cover URL also cannot reuse the existing partition.
+        assertNull(artwork.cachedPath(book, listOf(configuration.copy(accountId = "another-fictional-account"))))
+        assertNotNull(artwork.cachedPath(book, listOf(configuration)))
+    }
+}
