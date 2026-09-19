@@ -25,11 +25,11 @@ For a different SDK, set `ANDROID_HOME` and create an ignored `local.properties`
 ## Build and test
 
 ```sh
-scripts/check.sh
-scripts/test-tv.sh emulator-5580
+scripts/test-local.sh --open
+scripts/test-local.sh --ui --open
 ```
 
-Replace the emulator serial with the isolated TV emulator listed by `adb devices`. The check script runs lint, JVM tests, and the debug APK build. The TV script accepts only emulator serials and verifies the TV device characteristic before instrumentation. Do not run the fixture suite on a user's TV.
+The full suite creates isolated disposable API 31 and API 36 TV emulators, runs lint/JVM/instrumentation checks, and produces an HTML screenshot gallery. `--ui` runs the quicker API 31 UI suite. Install the pinned matrix images once using [Testing](TESTING.md); no manually started emulator is needed. Existing AVDs and physical TVs are not used. `scripts/check.sh` remains available for build checks without an emulator.
 
 For direct Gradle and ADB commands, load the same environment first:
 
@@ -75,7 +75,7 @@ See [architecture](ARCHITECTURE.md) for module responsibilities and [privacy](PR
 - Use fixed read-only Hardcover queries and same-origin authenticated HTTPS requests for CWA. Account changes must invalidate stale responses, social caches, and protected artwork.
 - Focus movement, details, and ambient display consume prepared local artwork. Network requests and expensive decoding, sorting, and merging belong outside composable rendering and remote-input handlers.
 
-Automated tests use fictional libraries and fake network responses. Real source checks are separate, explicitly authorized read-only exercises through the normal credential UI. Use [Hardcover setup](HARDCOVER_AUTHENTICATION.md) for the QR code, read scopes, and Google TV keyboard flow.
+Automated tests use fictional libraries and fake network responses by default. Real source checks are separate, explicitly authorized read-only exercises through the normal credential UI or the [private preparation workflow](TESTING.md#private-library-review). Use [Hardcover setup](HARDCOVER_AUTHENTICATION.md) for the QR code, read scopes, and Google TV keyboard flow.
 
 ## Work with a physical TV
 

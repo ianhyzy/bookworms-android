@@ -4,7 +4,9 @@ Run the checks in [Testing](TESTING.md) against the exact candidate being delive
 
 ## Local evidence
 
-The UI review evidence is under ignored `.local/verification/ui-pass/`:
+Run `scripts/test-local.sh --open` for fresh automated evidence and every-screen captures. Each run writes `report.html`, `report.md`, `report.json`, JUnit XML, logs and screenshots under `.local/test-runs/<run-id>/`; `.local/test-runs/latest.txt` points to the latest report directory. The report identifies the tested source and keeps automated results, pending visual review and physical-device checks separate. See [Testing](TESTING.md) for the complete workflow.
+
+Earlier UI review evidence is under ignored `.local/verification/ui-pass/`:
 
 | Artifact | Evidence |
 | --- | --- |
@@ -38,4 +40,4 @@ Record the device, Android version, ABI, artifact hash, input method, and result
 - Applicable Android local-network permissions, bundled native-library ABI/page compatibility, signing, and current Google Play TV requirements.
 - Candidate-specific Play Console acceptance, declarations, reviewer access, privacy/support URLs, and store-listing review.
 
-Physical checks must preserve accounts and saved data. Automated tests use isolated emulators and fictional fixtures; they do not retrieve live credentials.
+Physical checks must preserve accounts and saved data. Automated tests use isolated emulators and fictional fixtures by default; they do not retrieve live credentials. Explicitly authorized private review uses a separately prepared, credential-free local snapshot.

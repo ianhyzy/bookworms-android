@@ -4,6 +4,8 @@ Bookworms displays your reading libraries on Android TV and Google TV running An
 
 This directory is an independent Git repository. It builds without the Apple app or a companion server.
 
+This initial source version is intended for development and testing. Repository publication does not certify Google Play production readiness; physical-TV accessibility, performance, and release-specific checks remain in the [release checklist](docs/RELEASE_READINESS.md).
+
 ## Build
 
 Use Android Studio Quail 4 (2026.1.4) or a compatible newer version. Install Android SDK 37, Build Tools 37.0.0, and a TV emulator image. Point `local.properties` at your SDK using `sdk.dir=/absolute/path/to/sdk`. That file is ignored by Git.
@@ -11,11 +13,22 @@ Use Android Studio Quail 4 (2026.1.4) or a compatible newer version. Install And
 The checked-in Gradle wrapper pins Gradle 9.6.0. The project uses Android Gradle Plugin 9.4.0, Kotlin 2.4.20, and Compose for TV 1.1.0. Android Studio's bundled JDK is suitable.
 
 ```sh
-scripts/check.sh
-scripts/test-tv.sh emulator-5580
+scripts/test-local.sh --open       # Full local TV test suite and screenshot report
+scripts/test-local.sh --ui --open  # Faster UI iteration
 ```
 
-The check script uses Android Studio's bundled JDK on macOS if `JAVA_HOME` is unset. It defaults to a project-local SDK under `.local/sdk`; set `ANDROID_HOME` and `local.properties` for another location. Open this directory in Android Studio to use the IDE SDK and emulator tools.
+The scripts use Android Studio's bundled JDK on macOS if `JAVA_HOME` is unset. They default to a project-local SDK under `.local/sdk`; set `ANDROID_HOME` and `local.properties` for another location. Open this directory in Android Studio to use the IDE SDK and emulator tools.
+
+The full suite creates disposable Android TV 12 (1080p) and Google TV 16 (4K, 16 KB) emulators, runs lint and tests, and captures every screen. See [Testing](docs/TESTING.md) for prerequisites, the report gallery, and physical-device limitations.
+
+Tests use fictional data by default. To review your own Hardcover library after explicitly authorizing access, prepare a private snapshot once with the 1Password CLI, then reuse it offline:
+
+```sh
+scripts/prepare-private-hardcover.sh --secret-reference 'op://VAULT/ITEM/FIELD'
+scripts/test-local.sh --ui --private --open
+```
+
+Replace the reference with your existing Hardcover token field; never paste a token into the command. Run `scripts/prepare-private-hardcover.sh` again to refresh using the saved local reference. The token stays in host memory; only credential-free metadata and covers reach the disposable emulator. Private data and screenshot reports stay under ignored `.local` directories. See [Private library review](docs/TESTING.md#private-library-review) for full-matrix runs, comparison readers, and limitations.
 
 ## Connect your libraries
 
@@ -48,4 +61,8 @@ For installation and updates through Google Play, use the [Internal testing guid
 
 Use the [verification guide](docs/VERIFICATION.md) to locate candidate-specific evidence and the [release-readiness checklist](docs/RELEASE_READINESS.md) to track remaining gates.
 
-Contributors should start with [AGENTS.md](AGENTS.md) and [development setup](docs/DEVELOPMENT.md). See [architecture](docs/ARCHITECTURE.md), [UI design](docs/UI_REVIEW.md), [testing](docs/TESTING.md), [privacy](docs/PRIVACY.md), [release preparation](docs/RELEASING.md), and [asset licenses](docs/ASSETS.md).
+Contributors should start with [CONTRIBUTING.md](CONTRIBUTING.md), [AGENTS.md](AGENTS.md) and [development setup](docs/DEVELOPMENT.md). See [architecture](docs/ARCHITECTURE.md), [UI design](docs/UI_REVIEW.md), [testing](docs/TESTING.md), [privacy](docs/PRIVACY.md), [release preparation](docs/RELEASING.md), and [asset licenses](docs/ASSETS.md).
+
+## License
+
+Bookworms is licensed under the [MIT License](LICENSE). Third-party materials retain their respective licenses; see [artwork and attribution](docs/ASSETS.md).

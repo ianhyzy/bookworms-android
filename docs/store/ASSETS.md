@@ -41,4 +41,4 @@ The generator verifies dimensions, PNG channel count, 8-bit channels, embedded s
 
 ## Current app screenshots
 
-`screenshot-shelf-1920x1080.png` and `screenshot-details-1920x1080.png` are direct 1920×1080 captures of the charcoal UI on the API 36 Google TV emulator. They use the production Compose screens with clearly fictional books and rating fixtures, with no credentials or personal library data. Refresh them from the candidate before a store update; checked-in assets do not establish what is currently published in Play Console.
+`screenshot-shelf-1920x1080.png` and `screenshot-details-1920x1080.png` are direct 1920×1080 captures of the charcoal UI on the Android TV emulator. They use the production Compose screens with clearly fictional books and rating fixtures, with no credentials or personal library data. Refresh them from the candidate before a store update; checked-in assets do not establish what is currently published in Play Console.

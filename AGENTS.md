@@ -25,6 +25,10 @@ Run commands from this repository root:
 | Purpose | Command |
 | --- | --- |
 | Select local toolchain paths | `source scripts/android-env.sh` |
+| Full local suite, TV matrix, screenshot report | `scripts/test-local.sh --open` |
+| Quick API 31 UI iteration and captures | `scripts/test-local.sh --ui --open` |
+| Explicitly authorized private Hardcover preparation | `scripts/prepare-private-hardcover.sh --secret-reference op://VAULT/ITEM/FIELD` |
+| Offline review using the prepared private snapshot | `scripts/test-local.sh --ui --private --open` |
 | Lint, JVM tests, and debug APK | `scripts/check.sh` |
 | Instrumentation on an isolated TV emulator | `scripts/test-tv.sh emulator-SERIAL` |
 | Optimized release bundle | `./gradlew :app:bundleRelease` after selecting the toolchain |
@@ -63,7 +67,10 @@ Use the checked-in wrapper and pinned dependency catalog. Build the release bund
 
 ## Tests and review
 
-- Use deterministic fixtures and fake external-service boundaries. Do not retrieve real credentials or contact live/paid services in automated tests. Control asynchronous completion and clocks; do not hide flaky behavior behind arbitrary sleeps or repeated retries.
+- Default automated tests use deterministic fictional fixtures and fake external-service boundaries. They never retrieve real credentials or contact live/paid services. Control asynchronous completion and clocks; do not hide flaky behavior behind arbitrary sleeps or repeated retries.
+- When the user explicitly authorizes live Hardcover data for local review, use the separate manual `scripts/prepare-private-hardcover.sh` workflow. It resolves an `op://` reference in host memory and uses production read-only queries to prepare credential-free metadata and bounded artwork under ignored `.local/private-hardcover`. Do not put a literal token in a command, environment variable, file, test, or emulator. Later preparation can reuse the ignored reference configuration; `--reader-id` selects one verified followed reader.
+- `--private` changes the screenshot dataset only; other tests retain fake boundaries. Review uses the prepared snapshot and cached covers without live library requests. Preserve explicit denied/empty data states and inspect preparation warnings. Private screenshots contain personal and followed-reader data: keep them and their reports local, excluded from Git and store assets. Never replace committed fictional fixtures with private data.
+- Prefer `scripts/test-local.sh` for the full local suite and `--ui` for focused UI iteration. Read the fresh report and inspect relevant screenshots; a generated gallery does not itself constitute visual approval. Finish source edits before the final run.
 - Run lint, JVM tests, a debug build, and relevant TV instrumentation for behavior changes. Major navigation/data changes require minimum-API and current Google TV coverage. Keep real D-pad journeys that do not first inject semantic focus.
 - Verify account changes, denied access, partial refreshes, large snapshots, corrupt/interrupted backup, Keystore invalidation, missing/canceled document pickers, focus restoration, spoiler controls, recreation, and display exit when affected.
 - Regenerate Baseline Profiles after material UI changes. Check optimized artifacts, ABI coverage, and 16 KB compatibility. Separate functional tests and profile collection from repeatable physical-TV performance measurements.

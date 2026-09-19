@@ -1,13 +1,18 @@
 package gay.ian.bookworms.ui
 
+import android.graphics.BitmapFactory
 import android.os.Build
 import android.provider.Settings
 import android.util.Log
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
-import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.unit.Density
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.By
@@ -15,6 +20,8 @@ import androidx.test.uiautomator.UiDevice
 import androidx.test.uiautomator.Until
 import gay.ian.bookworms.domain.*
 import kotlinx.coroutines.flow.MutableStateFlow
+import org.json.JSONArray
+import org.json.JSONObject
 import org.junit.Assume.assumeTrue
 import org.junit.Rule
 import org.junit.Test
@@ -22,13 +29,16 @@ import org.junit.runner.RunWith
 import java.io.File
 
 /**
- * Optional visual review, with fictional accounts and no network or credential access.
+ * Optional visual review with fictional accounts by default and no device network or credential access.
+ * An explicit privateFixtureRunId instead loads a host-prepared, credential-free local snapshot.
  * Run this class with instrumentation argument captureUiReview=true. PNGs and an index are
- * written to the target app's external files directory under ui-review/api-<level> and
- * copied by the test shell to /sdcard/bookworms-ui-review/api-<level> to survive uninstall.
+ * written to the target app's external files directory and copied by the test shell to
+ * /sdcard/bookworms-ui-review/[uiReviewRunId/]api-<level> to survive uninstall. A supplied
+ * run ID must be new; manifest.json certifies only a complete capture sequence.
  */
 @RunWith(AndroidJUnit4::class)
 class UiReviewCaptureTest {
+    // Queue composition continuations when background preparation returns to the test UI.
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
     private val repository = ReviewFixtureRepository()
     private val device get() = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
@@ -38,17 +48,30 @@ class UiReviewCaptureTest {
         override suspend fun invalidate(source: Source) = Unit
     }
     private lateinit var output: File
-    private val persistentOutput = "/sdcard/bookworms-ui-review/api-${Build.VERSION.SDK_INT}"
+    private lateinit var persistentOutput: String
+    private var runId = "manual"
+    private val captures = mutableListOf<JSONObject>()
+    private val fontScale = mutableFloatStateOf(1f)
 
     @Test fun captureEveryScreenForVisualReview() {
         assumeTrue("Enable this optional capture with captureUiReview=true", InstrumentationRegistry.getArguments().getString("captureUiReview") == "true")
-        output = File(checkNotNull(InstrumentationRegistry.getInstrumentation().targetContext.getExternalFilesDir("ui-review")), "api-${Build.VERSION.SDK_INT}")
+        InstrumentationRegistry.getArguments().getString("privateFixtureRunId")?.let { privateRunId ->
+            PrivateLibraryReview(compose, device, privateRunId).capture()
+            return
+        }
+        prepareOutput()
         check(output.isDirectory || output.mkdirs())
-        device.executeShellCommand("mkdir -p $persistentOutput")
+        // In legacy manual mode, a failed new attempt must not leave an old completion marker.
+        File(output, "manifest.json").delete()
+        device.executeShellCommand("rm -f $persistentOutput/manifest.json")
         File(output, "captures.txt").writeText("Bookworms fictional fixture review · Android API ${Build.VERSION.SDK_INT}\n")
         compose.setContent {
             // Stable frames still exercise the production disabled-animation behavior.
-            CompositionLocalProvider(LocalAccessibilityPreferences provides AccessibilityPreferences(talkBack = false, animations = false)) {
+            val density = LocalDensity.current
+            CompositionLocalProvider(
+                LocalAccessibilityPreferences provides AccessibilityPreferences(talkBack = false, animations = false),
+                LocalDensity provides Density(density.density, fontScale.floatValue),
+            ) {
                 BookwormsApp(repository, artwork)
             }
         }
@@ -130,7 +153,83 @@ class UiReviewCaptureTest {
         capture("20-light-shelf", hasContentDescription(FIRST_BOOK))
         compose.onNodeWithContentDescription(FIRST_BOOK).remoteSelect()
         capture("21-light-details", hasText("Back to shelf"))
+        compose.onNodeWithText("Back to shelf").remoteSelect()
+
+        captureLargeTextScreens()
+        val manifest = File(output, "manifest.json")
+        manifest.writeText(JSONObject()
+            .put("schemaVersion", 1)
+            .put("runId", runId)
+            .put("apiLevel", Build.VERSION.SDK_INT)
+            .put("captures", JSONArray(captures))
+            .toString(2))
+        persistForReview(manifest)
         Log.i("BookwormsUiReview", "Review captures retained at $persistentOutput")
+    }
+
+    private fun prepareOutput() {
+        val requestedId = InstrumentationRegistry.getArguments().getString("uiReviewRunId")
+        require(requestedId == null || requestedId.matches(Regex("[A-Za-z0-9_-]{1,80}"))) {
+            "uiReviewRunId must contain 1–80 letters, digits, underscores, or hyphens"
+        }
+        runId = requestedId ?: "manual"
+        val relativePath = (requestedId?.let { "$it/" } ?: "") + "api-${Build.VERSION.SDK_INT}"
+        output = File(checkNotNull(InstrumentationRegistry.getInstrumentation().targetContext.getExternalFilesDir("ui-review")), relativePath)
+        persistentOutput = "/sdcard/bookworms-ui-review/$relativePath"
+        // UiAutomation executes argument lists directly, so checks use single commands without shell operators.
+        if (requestedId != null) {
+            check(device.executeShellCommand("ls -d $persistentOutput").trim() != persistentOutput) {
+                "Review output already exists; supply a fresh uiReviewRunId: $persistentOutput"
+            }
+        }
+        device.executeShellCommand("mkdir -p $persistentOutput")
+        check(device.executeShellCommand("stat -c %F $persistentOutput").trim() == "directory") {
+            "Could not create review output: $persistentOutput"
+        }
+    }
+
+    private fun captureLargeTextScreens() {
+        val previousPreferences = repository.state.value.preferences
+        val previousScale = fontScale.floatValue
+        try {
+            compose.runOnIdle {
+                repository.state.value = repository.state.value.copy(preferences = previousPreferences.copy(appearance = Appearance.DARK))
+                fontScale.floatValue = 1.5f
+            }
+            compose.onNodeWithContentDescription(FIRST_BOOK).focus()
+            assertTextScale("Start display", 1.5f)
+            capture("22-large-text-shelf", hasContentDescription(FIRST_BOOK))
+            compose.onNodeWithContentDescription("My Shelf").focus()
+            capture("23-large-text-drawer", hasText("Shared Reads"))
+            compose.onNodeWithContentDescription(FIRST_BOOK).remoteSelect()
+            assertTextScale("Back to shelf", 1.5f)
+            capture("24-large-text-details", hasText("Back to shelf"))
+            compose.onNodeWithText("Back to shelf").remoteSelect()
+            destination("Settings")
+            compose.onAllNodesWithText("Connect").onFirst().focus()
+            capture("25-large-text-settings", hasText("Hardcover"))
+            compose.onAllNodesWithText("Connect").onFirst().remoteSelect()
+            assertTextScale("Enter token", 1.5f)
+            compose.onNodeWithContentDescription("QR code: open hardcover.app/account/api on your phone").assertIsDisplayed()
+            capture("26-large-text-hardcover-qr", hasTestTag("hardcover-create-help"))
+            compose.onNodeWithText("Cancel").remoteSelect()
+        } finally {
+            // Scaling is local to this composition; no persistent device setting is changed.
+            compose.runOnIdle {
+                fontScale.floatValue = previousScale
+                repository.state.value = repository.state.value.copy(preferences = previousPreferences)
+            }
+            compose.waitForIdle()
+        }
+    }
+
+    private fun assertTextScale(label: String, expectedScale: Float) {
+        val layouts = mutableListOf<TextLayoutResult>()
+        compose.onNodeWithText(label, useUnmergedTree = true).assertExists()
+            .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+        check(layouts.isNotEmpty() && layouts.all { it.layoutInput.density.fontScale == expectedScale }) {
+            "The rendered $label text did not use font scale $expectedScale"
+        }
     }
 
     private fun destination(label: String) {
@@ -150,6 +249,14 @@ class UiReviewCaptureTest {
         index.appendText("$name.png · ${expected.description}\n")
         persistForReview(file)
         persistForReview(index)
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(file.absolutePath, bounds)
+        check(bounds.outWidth > 0 && bounds.outHeight > 0) { "The screenshot is not a valid image: ${file.name}" }
+        captures += JSONObject()
+            .put("file", file.name)
+            .put("label", name.substringAfter('-').replace('-', ' ').replaceFirstChar { it.uppercase() })
+            .put("width", bounds.outWidth)
+            .put("height", bounds.outHeight)
         Log.i("BookwormsUiReview", "Captured $persistentOutput/${file.name}")
     }
 

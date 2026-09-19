@@ -1,0 +1,25 @@
+{
+  "schemaVersion": 1,
+  "runtimes": [
+    {
+      "id": "api31",
+      "label": "Android TV 12 · 1080p",
+      "api": 31,
+      "image": "system-images;android-31;android-tv;{abi}",
+      "width": 1920,
+      "height": 1080,
+      "density": 320,
+      "pageSize": 4096
+    },
+    {
+      "id": "api36",
+      "label": "Google TV 16 · 4K · 16 KB pages",
+      "api": 36,
+      "image": "system-images;android-36;google-tv-ps16k;{abi}",
+      "width": 3840,
+      "height": 2160,
+      "density": 640,
+      "pageSize": 16384
+    }
+  ]
+}

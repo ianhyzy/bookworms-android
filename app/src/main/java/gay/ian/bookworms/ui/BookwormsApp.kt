@@ -29,6 +29,7 @@ import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.automirrored.filled.CompareArrows
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -232,11 +233,10 @@ fun BookwormsApp(repository: LibraryRepository, artwork: ArtworkRepository) {
                     },
                 ) {
                     Column(Modifier.fillMaxSize().padding(start = 116.dp, end = 40.dp, top = 32.dp, bottom = 32.dp).focusRequester(contentFocus).focusGroup()) {
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(20.dp)) {
-                            Column(Modifier.weight(1f)) {
-                                Text(destination.title(), style = MaterialTheme.typography.headlineMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Text(if (state.sample) "Bookworms · Fictional sample library" else "Bookworms", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onBackground.copy(alpha = .6f))
-                            }
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(20.dp), verticalAlignment = Alignment.CenterVertically) {
+                            if (state.sample) {
+                                Text("Fictional sample library", modifier = Modifier.weight(1f), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onBackground.copy(alpha = .6f), maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            } else Spacer(Modifier.weight(1f))
                             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                                 Button(onClick = model::refresh, enabled = !state.isRefreshing && !busy && !state.isLoading) {
                                     Icon(Icons.Default.Refresh, contentDescription = null, Modifier.size(18.dp))

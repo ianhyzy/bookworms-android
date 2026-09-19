@@ -1,0 +1,275 @@
+"""Exercise orchestration guards without an Android SDK, emulator, or network."""
+
+from __future__ import annotations
+
+import argparse
+import contextlib
+import copy
+import importlib.util
+import io
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+from unittest.mock import Mock, patch
+
+
+SCRIPT = Path(__file__).with_name("test-local.py")
+SPEC = importlib.util.spec_from_file_location("bookworms_local_runner", SCRIPT)
+runner = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(runner)
+
+
+def matrix() -> dict:
+    return {
+        "schemaVersion": 1,
+        "runtimes": [
+            {"id": "api31", "label": "Android TV 12", "api": 31, "image": "system-images;android-31;android-tv;{abi}", "width": 1920, "height": 1080, "density": 320, "pageSize": 4096},
+            {"id": "api36", "label": "Google TV 16", "api": 36, "image": "system-images;android-36;google-tv-ps16k;{abi}", "width": 3840, "height": 2160, "density": 640, "pageSize": 16384},
+        ],
+    }
+
+
+class SourceIdentityTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temporary.cleanup)
+        self.root = Path(self.temporary.name)
+        self.env = os.environ | {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_SYSTEM": os.devnull, "GIT_AUTHOR_NAME": "Runner Test", "GIT_AUTHOR_EMAIL": "runner@example.invalid", "GIT_COMMITTER_NAME": "Runner Test", "GIT_COMMITTER_EMAIL": "runner@example.invalid"}
+        self.git("init", "--template=", "--quiet")
+        (self.root / ".gitignore").write_text("ignored/\n", encoding="utf-8")
+        (self.root / "source.kt").write_text("original source\n", encoding="utf-8")
+        self.git("add", ".")
+        self.git("-c", "core.hooksPath=" + os.devnull, "commit", "--quiet", "--no-gpg-sign", "-m", "Fixture")
+        self.original = runner.source_identity(self.root)
+
+    def git(self, *arguments: str) -> None:
+        subprocess.run(["git", *arguments], cwd=self.root, env=self.env, check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+
+    def test_source_change_add_and_delete_change_fingerprint(self) -> None:
+        self.assertFalse(self.original["dirty"])
+        source = self.root / "source.kt"
+        source.write_text("changed source\n", encoding="utf-8")
+        changed = runner.source_identity(self.root)
+        self.assertNotEqual(self.original["fingerprint"], changed["fingerprint"])
+        self.assertEqual(self.original["commit"], changed["commit"])
+        self.assertTrue(changed["dirty"])
+        source.write_text("original source\n", encoding="utf-8")
+        self.assertEqual(self.original, runner.source_identity(self.root))
+        added = self.root / "new test.kt"
+        added.write_text("new test\n", encoding="utf-8")
+        self.assertNotEqual(self.original["fingerprint"], runner.source_identity(self.root)["fingerprint"])
+        added.unlink()
+        source.unlink()
+        deleted = runner.source_identity(self.root)
+        self.assertNotEqual(self.original["fingerprint"], deleted["fingerprint"])
+        self.assertNotEqual(changed["fingerprint"], deleted["fingerprint"])
+        self.assertTrue(deleted["dirty"])
+
+    def test_ignored_emulator_outputs_do_not_change_source_identity(self) -> None:
+        ignored = self.root / "ignored"
+        ignored.mkdir()
+        (ignored / "screenshot.png").write_bytes(b"first run")
+        self.assertEqual(self.original, runner.source_identity(self.root))
+        (ignored / "screenshot.png").write_bytes(b"second run")
+        self.assertEqual(self.original, runner.source_identity(self.root))
+
+
+class MatrixTests(unittest.TestCase):
+    def test_full_matrix_and_ui_subset_preserve_config(self) -> None:
+        config = matrix()
+        before = copy.deepcopy(config)
+        full = runner.validate_matrix(config, "arm64-v8a", False)
+        quick = runner.validate_matrix(config, "arm64-v8a", True)
+        self.assertEqual(["api31", "api36"], [runtime["id"] for runtime in full])
+        self.assertEqual(["api31"], [runtime["id"] for runtime in quick])
+        self.assertEqual("arm64-v8a", full[0]["abi"])
+        self.assertEqual("system-images;android-31;android-tv;arm64-v8a", full[0]["image"])
+        self.assertEqual(before, config)
+        intel = runner.validate_matrix(config, "x86_64", False)
+        self.assertEqual("system-images;android-36;google-tv-ps16k;x86_64", intel[1]["image"])
+
+    def test_invalid_schema_and_empty_matrix_are_blocked(self) -> None:
+        for config in [None, [], {}, {"schemaVersion": 2, "runtimes": []}, {"schemaVersion": True, "runtimes": matrix()["runtimes"]}, {"schemaVersion": 1, "runtimes": []}, {"schemaVersion": 1, "runtimes": "api31"}]:
+            with self.subTest(config=config):
+                with self.assertRaises(runner.Blocked):
+                    runner.validate_matrix(config, "arm64-v8a", False)
+
+    def test_unsafe_duplicate_or_missing_runtime_ids_are_blocked(self) -> None:
+        for identifier in ["../api31", "/tmp/api31", "api 31", "", "api31/other", "api31\\other", "api31;other"]:
+            with self.subTest(identifier=identifier):
+                config = matrix()
+                config["runtimes"][0]["id"] = identifier
+                with self.assertRaises(runner.Blocked):
+                    runner.validate_matrix(config, "arm64-v8a", False)
+        config = matrix()
+        config["runtimes"][1]["id"] = "api31"
+        with self.assertRaises(runner.Blocked):
+            runner.validate_matrix(config, "arm64-v8a", False)
+        del config["runtimes"][0]["id"]
+        with self.assertRaises(runner.Blocked):
+            runner.validate_matrix(config, "arm64-v8a", False)
+
+    def test_invalid_display_metadata_cannot_silently_change_coverage(self) -> None:
+        for field, value in [("width", 0), ("height", -1), ("width", "1920"), ("height", True), ("width", 1280), ("density", 0), ("api", "31"), ("pageSize", 8192)]:
+            with self.subTest(field=field, value=value):
+                config = matrix()
+                config["runtimes"][0][field] = value
+                with self.assertRaises(runner.Blocked):
+                    runner.validate_matrix(config, "arm64-v8a", False)
+
+    def test_image_package_must_match_the_requested_api(self) -> None:
+        for image in ["../../other-runtime", "system-images;android-36;android-tv;{abi}", "system-images;android-31;android-tv;{unknown}"]:
+            with self.subTest(image=image):
+                config = matrix()
+                config["runtimes"][0]["image"] = image
+                with self.assertRaises(runner.Blocked):
+                    runner.validate_matrix(config, "arm64-v8a", False)
+
+    def test_fast_mode_still_rejects_broken_full_matrix(self) -> None:
+        config = matrix()
+        config["runtimes"][1]["id"] = "../unsafe"
+        with self.assertRaises(runner.Blocked):
+            runner.validate_matrix(config, "arm64-v8a", True)
+
+
+class ExitPrecedenceTests(unittest.TestCase):
+    def test_failure_wins_over_blocked_and_neither_is_success(self) -> None:
+        for current in [0, 1, 2]:
+            for new in [0, 1, 2]:
+                with self.subTest(current=current, new=new):
+                    expected = 1 if 1 in {current, new} else 2 if 2 in {current, new} else 0
+                    self.assertEqual(expected, runner.combined_exit_code(current, new))
+
+
+class OwnershipTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.run = runner.Run.__new__(runner.Run)
+        self.runtime = matrix()["runtimes"][0] | {"abi": "arm64-v8a"}
+        self.replies = {
+            ("emu", "avd", "name"): "bookworms-test-owned\nOK",
+            ("shell", "getprop", "ro.kernel.qemu"): "1",
+            ("shell", "getprop", "ro.build.characteristics"): "emulator",
+            ("shell", "pm", "has-feature", "android.software.leanback"): "true",
+            ("shell", "getprop", "ro.build.version.sdk"): "31",
+            ("shell", "getprop", "ro.product.cpu.abi"): "arm64-v8a",
+            ("shell", "getconf", "PAGE_SIZE"): "4096",
+            ("shell", "wm", "size"): "Physical size: 1920x1080",
+        }
+        def adb(serial: str, *arguments: str) -> str:
+            self.assertEqual("emulator-5580", serial)
+            return self.replies[arguments]
+        self.run.adb_text = Mock(side_effect=adb)
+
+    def test_only_exact_owned_tv_runtime_is_accepted(self) -> None:
+        props = self.run.verify_owned("emulator-5580", "bookworms-test-owned", self.runtime)
+        self.assertEqual("31", props["ro.build.version.sdk"])
+        self.assertEqual(8, self.run.adb_text.call_count)
+
+    def test_wrong_name_api_abi_page_size_or_display_is_blocked(self) -> None:
+        cases = [
+            (("emu", "avd", "name"), "someones-personal-emulator\nOK"),
+            (("shell", "getprop", "ro.kernel.qemu"), "0"),
+            (("shell", "pm", "has-feature", "android.software.leanback"), "false"),
+            (("shell", "getprop", "ro.build.version.sdk"), "36"),
+            (("shell", "getprop", "ro.product.cpu.abi"), "x86_64"),
+            (("shell", "getconf", "PAGE_SIZE"), "16384"),
+            (("shell", "wm", "size"), "Physical size: 1280x720"),
+            (("shell", "wm", "size"), "Physical size: 1920x1080\nOverride size: 1280x720"),
+        ]
+        for key, value in cases:
+            with self.subTest(key=key, value=value):
+                original = self.replies[key]
+                self.replies[key] = value
+                try:
+                    with self.assertRaises(runner.Blocked):
+                        self.run.verify_owned("emulator-5580", "bookworms-test-owned", self.runtime)
+                finally:
+                    self.replies[key] = original
+
+    def test_missing_identity_and_invalid_page_size_are_reported_as_blocked(self) -> None:
+        for key, value in [(("emu", "avd", "name"), ""), (("shell", "getconf", "PAGE_SIZE"), "permission denied"), (("shell", "wm", "size"), "")]:
+            with self.subTest(key=key):
+                original = self.replies[key]
+                self.replies[key] = value
+                try:
+                    with self.assertRaises(runner.Blocked):
+                        self.run.verify_owned("emulator-5580", "bookworms-test-owned", self.runtime)
+                finally:
+                    self.replies[key] = original
+
+
+class ExecutionTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temporary.cleanup)
+        self.run = runner.Run.__new__(runner.Run)
+        self.run.run_id = "fixture-run"
+        self.run.private = False
+        self.run.private_fixture = None
+        self.run.output = Path(self.temporary.name) / "run"
+        self.run.output.mkdir()
+        self.run.args = argparse.Namespace(ui=False, open=False)
+        self.run.env = {}
+        self.identity = {"commit": "fixture", "fingerprint": "unchanged", "dirty": False}
+        self.run.report = {"source": self.identity, "steps": [], "errors": [], "status": "running"}
+        self.run.save = Mock()
+        self.run.preflight = Mock(return_value=matrix()["runtimes"])
+        self.run.check_host = Mock()
+        self.run.run_runtime = Mock()
+
+    def execute(self, identity: dict | None = None) -> int:
+        with patch.object(runner, "source_identity", return_value=identity or self.identity), contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            return self.run.execute()
+
+    def test_success_requires_all_requested_runtimes(self) -> None:
+        self.assertEqual(0, self.execute())
+        self.assertEqual("passed", self.run.report["status"])
+        self.assertEqual(2, self.run.run_runtime.call_count)
+        self.assertIsNotNone(self.run.report["finishedAt"])
+        self.assertEqual(str(self.run.output), (self.run.output.parent / "latest.txt").read_text().strip())
+
+    def test_failed_runtime_stays_failed_when_another_runtime_is_blocked(self) -> None:
+        for outcomes in [[RuntimeError("test assertion failed"), runner.Blocked("image unavailable")], [runner.Blocked("image unavailable"), RuntimeError("test assertion failed")]]:
+            with self.subTest(outcomes=outcomes):
+                self.run.report["errors"] = []
+                self.run.run_runtime = Mock(side_effect=outcomes)
+                self.assertEqual(1, self.execute())
+                self.assertEqual("failed", self.run.report["status"])
+                self.assertEqual(2, len(self.run.report["errors"]))
+                self.assertEqual(2, self.run.run_runtime.call_count)
+
+    def test_missing_tools_are_blocked_without_starting_tests(self) -> None:
+        self.run.preflight.side_effect = runner.Blocked("missing emulator")
+        self.assertEqual(2, self.execute())
+        self.assertEqual("blocked", self.run.report["status"])
+        self.run.check_host.assert_not_called()
+        self.run.run_runtime.assert_not_called()
+
+    def test_interrupt_retains_failed_report_and_stops_remaining_runtimes(self) -> None:
+        self.run.run_runtime.side_effect = KeyboardInterrupt()
+        self.assertEqual(1, self.execute())
+        self.assertEqual("failed", self.run.report["status"])
+        self.assertEqual(["KeyboardInterrupt"], self.run.report["errors"])
+        self.assertEqual(1, self.run.run_runtime.call_count)
+        self.assertIsNotNone(self.run.report["finishedAt"])
+        self.run.save.assert_called()
+
+    def test_source_changes_invalidate_otherwise_passing_results(self) -> None:
+        self.assertEqual(1, self.execute(self.identity | {"fingerprint": "changed"}))
+        self.assertEqual("failed", self.run.report["status"])
+        self.assertTrue(any("Source files changed" in error for error in self.run.report["errors"]))
+
+    def test_interrupted_command_stops_only_its_owned_process(self) -> None:
+        process = Mock()
+        process.communicate.side_effect = KeyboardInterrupt()
+        with patch.object(runner.subprocess, "Popen", return_value=process) as popen, patch.object(runner, "stop_process") as stop:
+            with self.assertRaises(KeyboardInterrupt):
+                self.run.command(["fake-gradle"], "logs/command.log")
+        stop.assert_called_once_with(process)
+        self.assertTrue(popen.call_args.kwargs["start_new_session"])
+
+
+if __name__ == "__main__":
+    unittest.main()

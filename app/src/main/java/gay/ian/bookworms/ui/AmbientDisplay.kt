@@ -61,7 +61,7 @@ internal fun AmbientDisplay(state: LibraryState, data: DisplayCollections, artwo
     val destination = destinations.getOrNull(frame.viewIndex) ?: Destination.SHELF
     Box(Modifier.fillMaxSize().background(Color(0xFF151411)).focusRequester(focus).focusable()) {
         Column(Modifier.fillMaxSize().padding(horizontal = 48.dp, vertical = 32.dp).offset { IntOffset(drift.dp.roundToPx(), 0) }, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text("${destination.title()} · ${if (state.sample) "Bookworms sample library" else "Bookworms"}", color = Color(0xFFBBAF9B), style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            if (state.sample) Text("Fictional sample library", color = Color(0xFFBBAF9B), style = MaterialTheme.typography.labelMedium)
             when (destination) {
                 Destination.FOLLOWING -> {
                     val entries = state.social?.activities.orEmpty()

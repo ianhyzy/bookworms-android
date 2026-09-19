@@ -8,7 +8,7 @@ if [[ $# -ne 1 || "$1" != emulator-* ]]; then
 fi
 export ANDROID_SERIAL="$1"
 adb -s "$ANDROID_SERIAL" wait-for-device
-if [[ "$(adb -s "$ANDROID_SERIAL" shell getprop ro.build.characteristics)" != *tv* ]]; then
+if [[ "$(adb -s "$ANDROID_SERIAL" shell pm has-feature android.software.leanback | tr -d '\r')" != true ]]; then
   echo 'The selected device is not a TV emulator.' >&2
   exit 2
 fi

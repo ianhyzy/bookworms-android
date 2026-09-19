@@ -19,7 +19,7 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.*
-import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextLayoutResult
@@ -41,6 +41,7 @@ import org.junit.runner.RunWith
 /** Remote interaction tests use local fixtures and never contact source services. */
 @RunWith(AndroidJUnit4::class)
 class BookwormsRemoteTest {
+    // Queue composition continuations when background preparation returns to the test UI.
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
     private val repository = FixtureRepository()
     private val artwork = object : ArtworkRepository {

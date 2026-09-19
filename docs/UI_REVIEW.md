@@ -5,6 +5,7 @@
 The selected direction is a full-screen warm charcoal background, cream typography, amber accents, and standalone book covers. Light and System appearance remain available. The app no longer renders wood textures or an enclosing bookshelf panel.
 
 - Use the native TV modal navigation drawer: a collapsed icon rail expands over content with a scrim. Let native drawer items determine their width, and transfer focus after the destination composes.
+- Use the drawer to identify the current destination; omit repeated screen titles and app-brand subtitles from content and display mode. Keep header actions right-aligned and label fictional sample content.
 - Keep cover images uncropped and their resting surface transparent. Read image dimensions from the existing local cache off the main thread so the focus outline follows each cover. No cover request is started by browsing or opening details.
 - Keep selected-book information below the shelf, with one genre. Comparison rows maintain independent selection and show the selected title and score.
 - Use a compact ten-bin rating histogram, preserving half-star data and a complete spoken text equivalent. Details, settings, source entry and review dialogs support remote scrolling and increased text size.

@@ -74,3 +74,17 @@ dependencies {
     androidTestImplementation(libs.room.testing)
     androidTestImplementation(libs.coroutines.test)
 }
+
+// Manual private preview preparation is deliberately separate from every automated test task.
+tasks.register<JavaExec>("preparePrivateHardcoverFixture") {
+    group = "verification"
+    description = "Read Hardcover through an explicit 1Password reference into an ignored local fixture."
+    dependsOn("compileDebugUnitTestSources")
+    mainClass.set("gay.ian.bookworms.tools.PrivateHardcoverFixtureTool")
+    workingDir(rootProject.projectDir)
+    classpath = files(provider {
+        val unitTest = tasks.named<Test>("testDebugUnitTest").get()
+        unitTest.testClassesDirs + unitTest.classpath
+    })
+    notCompatibleWithConfigurationCache("Manual private fixture preparation resolves a local credential at execution time.")
+}
