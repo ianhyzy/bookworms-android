@@ -4,7 +4,7 @@ These instructions apply throughout this independent Bookworms Android/Google TV
 
 ## Start here
 
-Bookworms is a Kotlin and Compose for TV app for Android 12/API 31 and later. Use Android TV components, Android focus/navigation, accessibility, and lifecycle behavior. Product behavior and licensed branding may be shared with other platforms; Apple APIs, UI mechanisms, remote assumptions, and release tooling do not apply.
+Bookworms is a Kotlin and Compose for TV app for Android 12/API 31 and later. Use Android TV components, Android focus/navigation, accessibility, and lifecycle behavior. Product behavior and licensed branding may be shared with other platforms; Apple APIs, UI mechanisms, remote assumptions, and release tooling do not apply. Never edit the readme.md without explicit instructions.
 
 | Task | Starting points |
 | --- | --- |
