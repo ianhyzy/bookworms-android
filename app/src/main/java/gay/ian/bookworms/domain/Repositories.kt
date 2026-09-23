@@ -34,6 +34,8 @@ interface HardcoverGateway {
     suspend fun verify(token: String): Reader
     suspend fun library(token: String): List<Book>
     suspend fun following(token: String, ownerId: Long): List<Reader>
+    /** The signed-in reader's public profile, for their name and photo; `null` when unavailable. */
+    suspend fun owner(token: String): Reader? = null
     suspend fun activities(token: String, ownerId: Long): List<Activity>
     suspend fun ratedBooks(token: String, readerId: Long): List<RatedBook>
 }
@@ -43,4 +45,21 @@ interface CwaGateway {
 interface BackupRepository {
     fun encode(archive: BackupArchive): ByteArray
     fun decode(bytes: ByteArray): BackupArchive
+}
+
+/** A Hardcover device authorization. The device code is a polling secret and never leaves memory. */
+class LinkCode(val deviceCode: String, val userCode: String, val intervalSeconds: Int) {
+    override fun toString() = "LinkCode(userCode=$userCode)"
+}
+sealed interface LinkPoll {
+    data object Pending : LinkPoll
+    data object SlowDown : LinkPoll
+    data object Expired : LinkPoll
+    data object Denied : LinkPoll
+    class Approved(val token: String) : LinkPoll { override fun toString() = "Approved" }
+}
+/** Hardcover's OAuth device authorization grant (RFC 8628), used by hardcover.app/link. */
+interface HardcoverLinkGateway {
+    suspend fun requestCode(): LinkCode
+    suspend fun poll(deviceCode: String): LinkPoll
 }

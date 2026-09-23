@@ -189,6 +189,23 @@ class RepositoryStorageTest {
         assertTrue(repository.state.value.social!!.readerBooks.isEmpty())
         assertTrue(repository.state.value.social!!.readerSyncedAt.isEmpty())
     }
+    @Test fun comparisonViewsDefaultToTheFirstFollowedReader() = runBlocking {
+        repository.connectHardcover("fixture")
+        source.readers = listOf(Reader(8, "first"), Reader(9, "second"))
+        repository.updatePreferences(shelfOnly.copy(enabledViews = setOf(Destination.SHELF, Destination.SHARED)))
+        assertEquals(8L, repository.state.value.preferences.readerId)
+        assertEquals(listOf(7L, 8L), source.ratedCalls)
+        assertTrue(repository.state.value.social!!.readerBooks.containsKey(8))
+    }
+    @Test fun ownerPhotoLoadsOnlyForTheVerifiedAccount() = runBlocking {
+        repository.connectHardcover("fixture")
+        repository.updatePreferences(shelfOnly.copy(enabledViews = setOf(Destination.SHELF, Destination.FOLLOWING)))
+        assertEquals("https://images.test/owner.jpg", repository.state.value.social!!.owner?.avatarUrl)
+        source.owner = Reader(99, "someone-else")
+        time += DefaultLibraryRepository.FRESHNESS
+        repository.refresh()
+        assertNull(repository.state.value.social!!.owner)
+    }
     @Test fun readerSelectionCancelsOldResponseBeforePublishing() = runBlocking {
         repository.connectHardcover("fixture")
         source.readers = listOf(Reader(8, "old"), Reader(9, "new"))
@@ -375,6 +392,8 @@ class RepositoryStorageTest {
             failure?.let { throw it }
             return listOf(Book(1, "Fictional test book", isRead = true))
         }
+        var owner: Reader? = Reader(7, "fictional", avatarUrl = "https://images.test/owner.jpg")
+        override suspend fun owner(token: String): Reader? = owner
         override suspend fun following(token: String, ownerId: Long): List<Reader> { socialCalls++; socialFailure?.let { throw it }; return readers }
         override suspend fun activities(token: String, ownerId: Long): List<Activity> {
             socialCalls++; activitiesCalls++

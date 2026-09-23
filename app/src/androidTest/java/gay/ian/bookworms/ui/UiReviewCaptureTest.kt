@@ -99,20 +99,21 @@ class UiReviewCaptureTest {
 
         destination("Side by Side")
         compose.onAllNodesWithContentDescription(FIRST_BOOK).onFirst().focus()
-        capture("06-side-by-side", hasText("Your shelf"))
+        capture("06-side-by-side", hasText("Select a book") or hasContentDescription("out of 5 stars", substring = true))
         compose.onNode(hasText("Morgan") and hasClickAction()).remoteSelect()
         capture("07-reader-picker", hasText("Choose a followed reader"))
         compose.onNodeWithText("Cancel").remoteSelect()
 
         destination("Shared Reads")
         compose.onNodeWithContentDescription(FIRST_BOOK).focus()
-        capture("08-shared-reads", hasText("You: 5 / 5"))
+        capture("08-shared-reads", hasContentDescription("5 out of 5 stars"))
         compose.onNodeWithText("Read review").remoteSelect()
         compose.onNodeWithText("Close review").assertIsDisplayed()
         capture("09-written-review", hasText(MY_REVIEW))
         compose.onNodeWithText("Close review").remoteSelect()
 
         destination("Settings")
+        settingsTab("Sources")
         compose.onAllNodesWithText("Connect").onFirst().focus()
         capture("10-settings-sources", hasText("Hardcover"))
         compose.onAllNodesWithText("Connect").onFirst().remoteSelect()
@@ -127,24 +128,25 @@ class UiReviewCaptureTest {
         capture("13-cwa-entry", hasContentDescription("Server URL"))
         compose.onNodeWithText("Cancel").remoteSelect()
 
-        compose.onAllNodesWithText("Connect").onLast().focus()
-        reachWithDpad("Read ✓").focus()
-        capture("14-settings-shelf", hasText("Read ✓"))
-        reachWithDpad("Following: Enabled").focus()
-        capture("15-settings-social", hasText("Following: Enabled"))
-        reachWithDpad("System").focus()
-        capture("16-settings-appearance", hasText("System"))
+        settingsTab("Shelf")
+        capture("14-settings-shelf", hasText("Books shown"))
+        settingsTab("Views")
+        capture("15-settings-social", hasText("Comparison limit"))
+        settingsTab("General")
+        capture("16-settings-appearance", hasText("Wood background"))
+        settingsTab("Sources")
         reachWithDpad("Export backup").focus()
         capture("17-settings-storage", hasText("Export backup"))
         reachWithDpad("Hardcover · Fictional fixture loaded · 12 ms").focus()
         capture("18-settings-status", hasText("Hardcover · Fictional fixture loaded · 12 ms"))
 
-        destination("My Shelf")
-        compose.onNodeWithText("Start display").remoteSelect()
+        destination("Ambient")
+        compose.onNodeWithText("Start ambient mode").remoteSelect()
         capture("19-ambient-display", hasText("Press a direction, Select, or Back to return"))
         device.pressDPadCenter()
         compose.waitForIdle()
         compose.onNodeWithText("Back to shelf").assertDoesNotExist()
+        destination("My Shelf")
         compose.onNodeWithContentDescription(FIRST_BOOK).focus()
 
         compose.runOnIdle {
@@ -197,7 +199,7 @@ class UiReviewCaptureTest {
                 fontScale.floatValue = 1.5f
             }
             compose.onNodeWithContentDescription(FIRST_BOOK).focus()
-            assertTextScale("Start display", 1.5f)
+            assertTextScale("Refresh", 1.5f)
             capture("22-large-text-shelf", hasContentDescription(FIRST_BOOK))
             compose.onNodeWithContentDescription("My Shelf").focus()
             capture("23-large-text-drawer", hasText("Shared Reads"))
@@ -206,7 +208,12 @@ class UiReviewCaptureTest {
             capture("24-large-text-details", hasText("Back to shelf"))
             compose.onNodeWithText("Back to shelf").remoteSelect()
             destination("Settings")
-            compose.onAllNodesWithText("Connect").onFirst().focus()
+            settingsTab("Sources")
+            val remote = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
+            repeat(5) {
+                if (runCatching { compose.onNode(hasText("Connect") and isFocused()).assertExists() }.isSuccess) return@repeat
+                remote.pressDPadDown(); compose.waitForIdle()
+            }
             capture("25-large-text-settings", hasText("Hardcover"))
             compose.onAllNodesWithText("Connect").onFirst().remoteSelect()
             assertTextScale("Enter token", 1.5f)
@@ -230,6 +237,20 @@ class UiReviewCaptureTest {
         check(layouts.isNotEmpty() && layouts.all { it.layoutInput.density.fontScale == expectedScale }) {
             "The rendered $label text did not use font scale $expectedScale"
         }
+    }
+
+    /** Moves to a Settings tab with the D-pad: Up reaches the tab row, and focusing a tab selects it. */
+    private fun settingsTab(label: String) {
+        val order = listOf("Views", "Shelf", "Sources", "General")
+        val remote = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
+        fun focusedIndex() = order.indexOfFirst { runCatching { compose.onNode(hasText(it) and isFocused()).assertExists() }.isSuccess }
+        var attempts = 0
+        while (focusedIndex() < 0 && attempts++ < 10) { remote.pressDPadUp(); compose.waitForIdle() }
+        val start = focusedIndex()
+        check(start >= 0) { "D-pad Up did not reach the Settings tabs" }
+        val steps = order.indexOf(label) - start
+        repeat(kotlin.math.abs(steps)) { if (steps > 0) remote.pressDPadRight() else remote.pressDPadLeft(); compose.waitForIdle() }
+        compose.onNode(hasText(label) and isFocused()).assertExists()
     }
 
     private fun destination(label: String) {

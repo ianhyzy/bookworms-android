@@ -43,7 +43,10 @@ class LibraryRulesTest {
     }
     @Test fun `shelf bounds and filters apply independently`() {
         val books = (1..30).map { Book(it.toLong(), "Book $it", isRead = it % 2 == 0, isOwned = it % 3 == 0) }
-        assertEquals(20, LibraryRules.select(books, Preferences(collection = Collection.ALL, count = 100)).size)
+        assertEquals(30, LibraryRules.select(books, Preferences(collection = Collection.ALL, count = 100)).size)
+        val many = (1..60).map { Book(it.toLong(), "Book $it", isRead = true) }
+        assertEquals(BOOK_LIMIT, LibraryRules.select(many, Preferences(count = 100)).size)
+        assertEquals(BOOK_LIMIT, Preferences(count = 100, comparisonCount = 100).validated().comparisonCount)
         assertEquals(1, LibraryRules.select(books, Preferences(collection = Collection.ALL, count = 0)).size)
         assertEquals(15, LibraryRules.select(books, Preferences(collection = Collection.READ)).size)
         assertEquals(10, LibraryRules.select(books, Preferences(collection = Collection.OWNED)).size)
@@ -71,6 +74,36 @@ class LibraryRulesTest {
     @Test fun `shared read ties sort by title before identity`() {
         val books = listOf(RatedBook(Book(1, "Zebra"), 4.0), RatedBook(Book(2, "apple"), 4.0))
         assertEquals(listOf(2L, 1L), LibraryRules.shared(books, books).map { it.book.id })
+    }
+    @Test fun `shared reads rank written reviews first, then agreement or disagreement`() {
+        fun pair(id: Long, mine: Double, theirs: Double, review: Boolean = false) = Book(id, "Book $id").let { book ->
+            RatedBook(book, mine, Review(if (review) "Loved it" else "")) to RatedBook(book, theirs, Review(if (review) "Same" else ""))
+        }
+        val rows = listOf(pair(1, 5.0, 5.0), pair(2, 5.0, 1.0), pair(3, 3.0, 3.0), pair(4, 2.0, 2.0, review = true))
+        val mine = rows.map { it.first }
+        val theirs = rows.map { it.second }
+        assertEquals(listOf(4L, 1L, 3L, 2L), LibraryRules.shared(mine, theirs, sort = SharedSort.AGREEMENT).map { it.book.id })
+        assertEquals(listOf(4L, 2L, 1L, 3L), LibraryRules.shared(mine, theirs, sort = SharedSort.DISAGREEMENT).map { it.book.id })
+    }
+    @Test fun `ambient views are independent of the drawer and both load data`() {
+        val prefs = Preferences(enabledViews = setOf(Destination.SHELF, Destination.FOLLOWING), ambientViews = setOf(Destination.SHARED)).validated()
+        assertEquals(setOf(Destination.SHELF, Destination.SHARED), prefs.ambientDestinations)
+        assertEquals(setOf(Destination.SHELF, Destination.FOLLOWING, Destination.SHARED), prefs.activeViews)
+        assertEquals(BROWSING_VIEWS.toSet(), Preferences().ambientDestinations)
+        assertEquals(setOf(Destination.SHELF, Destination.FOLLOWING), Preferences(enabledViews = setOf(Destination.SHELF, Destination.FOLLOWING)).ambientDestinations)
+        assertEquals(setOf(Destination.SHELF), Preferences(ambientViews = setOf(Destination.SETTINGS)).validated().ambientDestinations)
+    }
+    @Test fun `reading line names the Hardcover format and finish date`() {
+        assertEquals("Audiobook • Sep 17, 2026", Book(1, "A", format = "Listened", finishedDate = "2026-09-17").readingSummary(DateStyle.MONTH_NAME))
+        assertEquals("Physical & audiobook", Book(1, "A", format = "Both").readingSummary(DateStyle.ISO))
+        assertEquals("2026-09-17", Book(1, "A", finishedDate = "2026-09-17").readingSummary(DateStyle.ISO))
+    }
+    @Test fun `date styles format ISO dates and keep unknown text`() {
+        assertEquals("Sep 04, 2026", DateStyle.MONTH_NAME.format("2026-09-04T10:00:00Z"))
+        assertEquals("09/04/2026", DateStyle.MONTH_FIRST.format("2026-09-04"))
+        assertEquals("04/09/2026", DateStyle.DAY_FIRST.format("2026-09-04"))
+        assertEquals("2026-09-04", DateStyle.ISO.format("2026-09-04"))
+        assertEquals("sometime", DateStyle.ISO.format("sometime"))
     }
     @Test fun `fictional sample supports every social view without network data`() {
         val social = SampleLibrary.social

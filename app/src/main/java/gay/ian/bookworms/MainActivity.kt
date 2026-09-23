@@ -17,6 +17,6 @@ class MainActivity : ComponentActivity() {
             systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
         }
         val container = (application as BookwormsApplication).container
-        setContent { BookwormsApp(container.repository, container.artwork) }
+        setContent { BookwormsApp(container.repository, container.artwork, container.hardcoverLink) }
     }
 }

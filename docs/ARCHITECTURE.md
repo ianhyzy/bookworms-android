@@ -6,7 +6,7 @@ One application module owns Android UI and production behavior. The separate `ba
 - `data/network` implements fixed read-only Hardcover GraphQL documents and bounded CWA OPDS requests with provider-specific authentication.
 - `data/storage` owns Room snapshots, DataStore preferences, Keystore-encrypted credentials, and the backup codec.
 - `DefaultLibraryRepository` coordinates source snapshots, account generations, refresh gates, social data, artwork preparation, and a sanitized local request ledger.
-- `DefaultArtworkRepository` prepares authenticated artwork into a bounded local cache. UI callers receive cached paths, never credentials or remote requests.
+- `DefaultArtworkRepository` prepares authenticated artwork and reader profile photos into a bounded local cache (240 entries). Hardcover supplies a preferred cover and a fallback: the sharper portrait of the reading edition's image and the book's default image, rejecting images under 300 pixels or nearly square. A failed cover falls back to the alternate and is retried once. UI callers receive cached paths, never credentials or remote requests.
 - `ui` owns Compose for TV screens and the ViewModel. Native TV Material controls, Foundation scrolling, Android focus, lifecycle, and Back handling define interaction.
 
 Source snapshots are complete before replacement. CWA contributes ownership; Hardcover retains reading metadata when normalized title and author match. Display limits never truncate the stored library or change the shared-book intersection. Identifiers are 64-bit.

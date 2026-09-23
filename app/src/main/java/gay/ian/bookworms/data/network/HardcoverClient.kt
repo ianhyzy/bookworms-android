@@ -23,6 +23,7 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.coroutineContext
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /** Owns read-only documents, a shared pacing budget, and strict complete-snapshot decoding. */
@@ -58,6 +59,9 @@ class HardcoverClient(
         }
         return books.values.sortedWith(compareByDescending<Book> { it.finishedDate ?: "" }.thenByDescending { it.id })
     }
+
+    override suspend fun owner(token: String): Reader? =
+        request(OWNER, buildJsonObject {}, token).requiredArray("me").singleOrNull()?.requiredObject()?.let(::reader)
 
     override suspend fun following(token: String, ownerId: Long): List<Reader> {
         requireIdentity(ownerId)
@@ -146,7 +150,7 @@ class HardcoverClient(
                 http.newCall(request).awaitResponse().use { response ->
                     onRequest(RequestRecord("Hardcover", response.code.toString(), System.currentTimeMillis() - now, now))
                     when (response.code) {
-                        401 -> throw failure(SourceFailure.Kind.AUTHENTICATION, "Hardcover rejected this token. Reconnect with a current Personal Access Token.")
+                        401 -> throw failure(SourceFailure.Kind.AUTHENTICATION, "Hardcover rejected this login. Reconnect Hardcover in Settings → Sources.")
                         403 -> throw failure(SourceFailure.Kind.PERMISSION, "Hardcover denied access. Check read:me:content, read:library, and read:catalog:data permissions.")
                         429 -> { retryAt = System.currentTimeMillis() + retryDelayMillis(response.header("Retry-After"), System.currentTimeMillis()); throw failure(SourceFailure.Kind.RATE_LIMIT, "Hardcover is limiting requests. Retry later.") }
                     }
@@ -173,8 +177,9 @@ class HardcoverClient(
     companion object {
         fun normalizeToken(input: String): String {
             val token = input.trim().let { if (it.startsWith("bearer ", true)) it.substring(7).trim() else it }
-            if (!token.startsWith("hc_pat_") || token.length <= 7 || token.any { it.isWhitespace() || it.isISOControl() } || token.length > 8192)
-                throw failure(SourceFailure.Kind.INVALID_INPUT, "Enter a Hardcover Personal Access Token beginning with hc_pat_. Legacy tokens are not supported.")
+            // Device-link OAuth tokens have no fixed prefix, so only header-unsafe input is rejected.
+            if (token.isEmpty() || token.any { it.isWhitespace() || it.isISOControl() } || token.length > 8192)
+                throw failure(SourceFailure.Kind.INVALID_INPUT, "Enter a valid Hardcover access token.")
             return token
         }
         private fun requireIdentity(id: Long) { if (id <= 0) throw invalid() }
@@ -191,7 +196,7 @@ class HardcoverClient(
                 val bucket = value.requiredObject(); val rating = bucket.double("rating"); val count = bucket.int("count")
                 if (rating != null && rating in 0.5..5.0 && count != null && count >= 0) distribution[(rating * 2).roundToInt() - 1] = count
             }
-            return Book(row.requiredLong("id"), row.string("title") ?: "Untitled", authors, cleanReview(row.string("description")), safeImage(row.obj("image")),
+            return Book(row.requiredLong("id"), row.string("title") ?: "Untitled", authors, cleanReview(row.string("description")), row.obj("image")?.takeIf(::isCover)?.let(::safeImage),
                 communityRating = row.double("rating")?.takeIf { it in 0.0..5.0 }, ratingsCount = row.int("ratings_count")?.takeIf { it >= 0 },
                 ratingDistribution = if (row.array("ratings_distribution") == null) emptyList() else distribution.toList(),
                 pageCount = row.int("pages")?.takeIf { it > 0 }, publicationYear = row.int("release_year"), genres = genres)
@@ -201,24 +206,58 @@ class HardcoverClient(
             val read = row.array("user_book_reads")?.firstOrNull()?.requiredObject()
             val edition = read?.obj("edition") ?: row.obj("edition")
             val finished = read?.string("finished_at") ?: row.string("last_read_date")
+            val covers = coverUrls(edition?.obj("image"), source.obj("image"))
             return book(source).copy(
-                coverUrl = safeImage(source.obj("image")) ?: safeImage(edition?.obj("image")),
+                coverUrl = covers.first, alternateCoverUrl = covers.second,
                 pageCount = edition?.int("pages")?.takeIf { it > 0 } ?: source.int("pages")?.takeIf { it > 0 },
                 format = edition?.obj("reading_format")?.string("format"), finishedDate = finished,
                 personalRating = row.double("rating")?.takeIf { it in 0.0..5.0 },
                 isRead = row.int("status_id") == 3 || finished != null,
             )
         }
+        /**
+         * The preferred cover and a fallback, from the reader's edition and the book's default image.
+         * Portrait shapes beat other shapes, then height wins; the edition scores as if 20% taller, so it
+         * wins unless the default image is clearly sharper. Ties keep the edition.
+         */
+        internal fun coverUrls(edition: JsonObject?, book: JsonObject?): Pair<String?, String?> {
+            val images = listOfNotNull(edition, book).filter(::isCover)
+            fun score(image: JsonObject): Double {
+                val width = image.int("width") ?: return 0.0
+                val height = image.int("height") ?: return 0.0
+                if (width <= 0 || height <= 0) return 0.0
+                val ratio = width.toDouble() / height
+                val boost = if (image === edition) 1.2 else 1.0
+                return (if (ratio in 0.5..0.82) 1_000_000.0 else 0.0) + minOf(height * boost, 2400.0) * 100 - abs(ratio - 0.67) * 1000
+            }
+            val best = images.maxByOrNull(::score)
+            val alternate = images.firstOrNull { safeImage(it) != safeImage(best) }
+            return safeImage(best) to safeImage(alternate)
+        }
+
+        /**
+         * Whether an image can serve as a cover: a safe HTTPS URL, at least 300 pixels on its shorter side,
+         * and not nearly square. Smaller or square images are usually author photos or audiobook art.
+         * Images without dimensions pass.
+         */
+        internal fun isCover(image: JsonObject): Boolean {
+            if (safeImage(image) == null) return false
+            val width = image.int("width") ?: return true
+            val height = image.int("height") ?: return true
+            return minOf(width, height) >= 300 && abs(width.toDouble() / maxOf(1, height) - 1) > 0.03
+        }
+
         private fun safeImage(image: JsonObject?) = image?.string("url")?.toHttpUrlOrNull()?.takeIf { it.isHttps && it.username.isEmpty() && it.password.isEmpty() }?.toString()
         private val ACCOUNT = "query ShelfAccount { me { id } }"
+        private val OWNER = "query SocialOwner { me { id username name image { url } } }"
         private val LIBRARY = """
             query ShelfLibrary(${ '$' }user: Int!, ${ '$' }offset: Int!) {
               user_books(where: {user_id: {_eq: ${ '$' }user}}, order_by: {id: asc}, limit: 100, offset: ${ '$' }offset) {
                 id last_read_date rating status_id
-                book { id title description pages release_year cached_contributors cached_tags rating ratings_count ratings_distribution image { url } }
-                edition { id pages image { url } reading_format { format } }
+                book { id title description pages release_year cached_contributors cached_tags rating ratings_count ratings_distribution image { url width height } }
+                edition { id pages image { url width height } reading_format { format } }
                 user_book_reads(where: {finished_at: {_is_null: false}}, order_by: [{finished_at: desc}, {id: desc}], limit: 1) {
-                  finished_at edition { id pages image { url } reading_format { format } }
+                  finished_at edition { id pages image { url width height } reading_format { format } }
                 }
               }
             }
@@ -234,7 +273,7 @@ class HardcoverClient(
             query SocialFeed(${ '$' }users: [Int!]!) {
               activities(where: {user_id: {_in: ${ '$' }users}}, order_by: [{created_at: desc}, {id: desc}], limit: 20) {
                 id created_at event data likes_count user { id username name image { url } }
-                book { id title description pages cached_contributors image { url } }
+                book { id title description pages cached_contributors image { url width height } }
               }
             }
         """.trimIndent()
@@ -243,10 +282,10 @@ class HardcoverClient(
               user_books(where: {user_id: {_eq: ${ '$' }user}, _or: [{rating: {_is_null: false}}, {last_read_date: {_is_null: false}}, {status_id: {_eq: 3}}]},
                 order_by: {id: asc}, limit: 100, offset: ${ '$' }offset) {
                 id rating review review_has_spoilers last_read_date status_id
-                book { id title description pages release_year cached_contributors cached_tags rating ratings_count ratings_distribution image { url } }
-                edition { id pages image { url } reading_format { format } }
+                book { id title description pages release_year cached_contributors cached_tags rating ratings_count ratings_distribution image { url width height } }
+                edition { id pages image { url width height } reading_format { format } }
                 user_book_reads(where: {finished_at: {_is_null: false}}, order_by: [{finished_at: desc}, {id: desc}], limit: 1) {
-                  finished_at edition { id pages image { url } reading_format { format } }
+                  finished_at edition { id pages image { url width height } reading_format { format } }
                 }
               }
             }

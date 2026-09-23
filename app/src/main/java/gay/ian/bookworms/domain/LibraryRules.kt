@@ -2,6 +2,7 @@ package gay.ian.bookworms.domain
 
 import java.text.Normalizer
 import java.util.Locale
+import kotlin.math.abs
 
 /** Prepares collections outside composition and preserves unknown values at the end of either order. */
 object LibraryRules {
@@ -20,6 +21,7 @@ object LibraryRules {
                     pageCount = existing.pageCount ?: book.pageCount,
                     publicationYear = existing.publicationYear ?: book.publicationYear,
                     coverUrl = existing.coverUrl ?: book.coverUrl,
+                    alternateCoverUrl = if (existing.coverUrl != null) existing.alternateCoverUrl else book.alternateCoverUrl,
                     coverSource = if (existing.coverUrl != null) existing.coverSource else book.coverSource,
                 )
             }
@@ -43,7 +45,7 @@ object LibraryRules {
             Sort.AUTHOR -> compare(knownAuthor(a), knownAuthor(b), false, preferences.reversed)
         }
         if (order != 0) order else a.id.compareTo(b.id)
-    }.take(preferences.count.coerceIn(1, 20))
+    }.take(preferences.count.coerceIn(1, BOOK_LIMIT))
 
     fun comparison(books: List<RatedBook>, preferences: Preferences): List<RatedBook> = books
         .filter { if (preferences.comparisonOrder == ComparisonOrder.RATING) it.rating != null else it.readAt != null }
@@ -54,15 +56,24 @@ object LibraryRules {
                 val title = a.book.title.lowercase(Locale.ROOT).compareTo(b.book.title.lowercase(Locale.ROOT))
                 if (title != 0) title else a.book.id.compareTo(b.book.id)
             }
-        }.take(preferences.comparisonCount.coerceIn(1, 20))
+        }.take(preferences.comparisonCount.coerceIn(1, BOOK_LIMIT))
 
-    /** Intersect full libraries before limiting; short shelves can miss shared titles. */
-    fun shared(mine: List<RatedBook>, theirs: List<RatedBook>, limit: Int = 20): List<SharedRead> {
+    /**
+     * Intersect full libraries before limiting; short shelves can miss shared titles.
+     * Books with written reviews from both readers rank first, then from one reader, then the rest.
+     */
+    fun shared(mine: List<RatedBook>, theirs: List<RatedBook>, limit: Int = BOOK_LIMIT, sort: SharedSort = SharedSort.AGREEMENT): List<SharedRead> {
         val other = theirs.filter { it.rating != null }.associateBy { it.book.id }
+        fun written(rated: RatedBook) = if (rated.review?.text.isNullOrBlank()) 0 else 1
+        fun total(read: SharedRead) = (read.mine.rating ?: 0.0) + (read.theirs.rating ?: 0.0)
+        fun gap(read: SharedRead) = abs((read.mine.rating ?: 0.0) - (read.theirs.rating ?: 0.0))
+        val reviewed = compareByDescending<SharedRead> { written(it.mine) + written(it.theirs) }
+        val ratings = if (sort == SharedSort.AGREEMENT) reviewed.thenByDescending(::total).thenBy(::gap)
+            else reviewed.thenByDescending(::gap).thenByDescending(::total)
         return mine.filter { it.rating != null }.distinctBy { it.book.id }.mapNotNull { own ->
             other[own.book.id]?.let { SharedRead(own.book, own, it) }
-        }.sortedWith(compareByDescending<SharedRead> { (it.mine.rating ?: 0.0) + (it.theirs.rating ?: 0.0) }.thenBy { it.book.title.lowercase(Locale.ROOT) }.thenBy { it.book.id })
-            .take(limit.coerceIn(1, 20))
+        }.sortedWith(ratings.thenBy { it.book.title.lowercase(Locale.ROOT) }.thenBy { it.book.id })
+            .take(limit.coerceIn(1, BOOK_LIMIT))
     }
 
     private fun knownAuthor(book: Book) = book.author.takeIf { it.isNotBlank() && it != "Unknown author" }?.lowercase(Locale.ROOT)

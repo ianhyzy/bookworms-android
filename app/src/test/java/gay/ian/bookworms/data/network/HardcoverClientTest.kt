@@ -28,9 +28,15 @@ class HardcoverClientTest {
         owner()
         assertEquals(9007199254740991L, client.verify(" Bearer $token ").id)
         assertEquals("Bearer $token", server.takeRequest().getHeader("Authorization"))
-        expectFailure(SourceFailure.Kind.INVALID_INPUT) { client.verify("legacy.token") }
+        expectFailure(SourceFailure.Kind.INVALID_INPUT) { client.verify("  ") }
         expectFailure(SourceFailure.Kind.INVALID_INPUT) { client.verify("hc_pat_x\r\nOther: injected") }
         assertEquals(1, server.requestCount)
+    }
+    @Test fun `owner profile supplies the signed-in reader's name and photo`() = runBlocking {
+        enqueue("""{"me":[{"id":9,"username":"reader","name":"Test Reader","image":{"url":"https://images.test/me.jpg"}}]}""")
+        val owner = client.owner(token)!!
+        assertEquals(Triple(9L, "Test Reader", "https://images.test/me.jpg"), Triple(owner.id, owner.name, owner.avatarUrl))
+        assertTrue(server.takeRequest().body.readUtf8().contains("SocialOwner"))
     }
     @Test fun `account verification only needs core account scope`() = runBlocking {
         enqueue("{\"me\":[{\"id\":123}]}")
@@ -65,8 +71,24 @@ class HardcoverClientTest {
         assertEquals(300, book.pageCount)
         assertEquals("Ebook", book.format)
         assertEquals("2026-08-01", book.finishedDate)
-        assertEquals("https://images.test/base.jpg", book.coverUrl)
+        assertEquals("https://images.test/read.jpg", book.coverUrl)
+        assertEquals("https://images.test/base.jpg", book.alternateCoverUrl)
         assertEquals(4.5, book.personalRating)
+    }
+    @Test fun `covers prefer sharp portrait images and reject photos and square art`() {
+        fun image(name: String, width: Int?, height: Int?) = buildJsonObject {
+            put("url", "https://images.test/$name.jpg"); width?.let { put("width", it) }; height?.let { put("height", it) }
+        }
+        val url = { name: String -> "https://images.test/$name.jpg" }
+        // The edition wins unless the default image is clearly taller.
+        assertEquals(url("edition") to url("book"), HardcoverClient.coverUrls(image("edition", 400, 600), image("book", 440, 660)))
+        assertEquals(url("book") to url("edition"), HardcoverClient.coverUrls(image("edition", 400, 600), image("book", 1000, 1500)))
+        // Portrait beats a larger landscape image.
+        assertEquals(url("edition") to url("book"), HardcoverClient.coverUrls(image("edition", 400, 600), image("book", 3000, 2000)))
+        // Small or nearly square images are never chosen; images without dimensions stay eligible.
+        assertEquals(url("book") to null, HardcoverClient.coverUrls(image("edition", 200, 300), image("book", null, null)))
+        assertEquals(url("book") to null, HardcoverClient.coverUrls(image("edition", 1000, 1010), image("book", 600, 900)))
+        assertEquals(null to null, HardcoverClient.coverUrls(image("edition", 100, 150), null))
     }
     @Test fun `malformed second page does not return a partial snapshot`() = runBlocking {
         owner()

@@ -125,8 +125,8 @@ class DefaultLibraryRepository(
         val current = mutable.value
         val config = current.configurations.firstOrNull { it.source == Source.HARDCOVER && it.enabled && !it.requiresVerification } ?: return
         val settings = current.preferences
-        val comparisonViews = settings.enabledViews.intersect(setOf(Destination.COMPARISON, Destination.SHARED))
-        val socialViews = comparisonViews + settings.enabledViews.intersect(setOf(Destination.FOLLOWING))
+        val comparisonViews = settings.activeViews.intersect(setOf(Destination.COMPARISON, Destination.SHARED))
+        val socialViews = comparisonViews + settings.activeViews.intersect(setOf(Destination.FOLLOWING))
         if (socialViews.isEmpty()) return
         val token = credentials.read(Source.HARDCOVER) ?: return
         var social = current.social?.takeIf { it.ownerId == config.accountId } ?: SocialSnapshot(config.accountId)
@@ -188,6 +188,9 @@ class DefaultLibraryRepository(
         }
         if (!load("following", social.followingSyncedAt, socialViews, denied = { null }) {
             val readers = hardcover.following(token, config.accountId.toLong())
+            // The profile must belong to the verified account; a mismatch or failure keeps no photo.
+            val owner = try { hardcover.owner(token)?.takeIf { it.id.toString() == config.accountId } }
+                catch (_: SourceFailure) { social.owner }
             val allowed = readers.map { it.id }.toSet()
             mutations.withLock {
                 if (generation != expected) throw CancellationException("Source changed")
@@ -196,14 +199,14 @@ class DefaultLibraryRepository(
                     preferences.update(currentPreferences.copy(readerId = null))
                 }
             }
-            persist(social.copy(following = readers, followingSyncedAt = now(), syncedAt = now(),
+            persist(social.copy(owner = owner, following = readers, followingSyncedAt = now(), syncedAt = now(),
                 activities = social.activities.filter { it.reader.id in allowed },
                 readerBooks = social.readerBooks.filterKeys { it in allowed },
                 readerSyncedAt = social.readerSyncedAt.filterKeys { it in allowed }))
         }) return
         // Independent datasets retain their own backoff. A feed failure must not block shelves,
         // and selecting another reader must not inherit the previous reader's failed request.
-        if (Destination.FOLLOWING in settings.enabledViews && !load(
+        if (Destination.FOLLOWING in settings.activeViews && !load(
             "activities", social.activitiesSyncedAt, setOf(Destination.FOLLOWING),
             denied = { it.copy(activities = emptyList(), activitiesSyncedAt = 0) },
         ) {
@@ -217,7 +220,17 @@ class DefaultLibraryRepository(
             val books = hardcover.ratedBooks(token, config.accountId.toLong())
             persist(social.copy(ownBooks = books, ownBooksSyncedAt = now(), syncedAt = now()))
         }) return
-        val reader = mutable.value.preferences.readerId?.takeIf { id -> social.following.any { it.id == id } }
+        // Comparison views open on the first followed reader until the user chooses one.
+        val reader = mutations.withLock {
+            if (generation != expected) throw CancellationException("Source changed")
+            val current = preferences.preferences.value
+            val chosen = current.readerId?.takeIf { id -> social.following.any { it.id == id } } ?: social.following.firstOrNull()?.id
+            if (chosen != current.readerId) {
+                preferences.update(current.copy(readerId = chosen))
+                publish()
+            }
+            chosen
+        }
         if (comparisonViews.isNotEmpty() && reader != null) load(
             "reader.$reader", social.readerSyncedAt[reader] ?: 0, comparisonViews,
             denied = { it.copy(readerBooks = it.readerBooks - reader, readerSyncedAt = it.readerSyncedAt - reader) },
@@ -354,7 +367,7 @@ class DefaultLibraryRepository(
     override suspend fun updatePreferences(preferences: Preferences) = withContext(Dispatchers.IO) {
         initialize()
         val previous = mutable.value.preferences
-        val socialChanged = previous.readerId != preferences.readerId || previous.enabledViews != preferences.enabledViews
+        val socialChanged = previous.readerId != preferences.readerId || previous.activeViews != preferences.activeViews
         val expected = if (socialChanged) beginAccountChange() else null
         mutations.withLock {
             if (expected != null && generation != expected) return@withContext
@@ -452,15 +465,20 @@ class DefaultLibraryRepository(
             val snapshot = mutable.value
             val selected = LibraryRules.select(snapshot.books, snapshot.preferences)
             val social = snapshot.social
+            val views = snapshot.preferences.activeViews
+            val reader = snapshot.preferences.readerId
             val extras = buildList {
-                if (Destination.FOLLOWING in snapshot.preferences.enabledViews) addAll(social?.activities.orEmpty().mapNotNull { it.book }.take(20))
-                if (Destination.COMPARISON in snapshot.preferences.enabledViews) {
+                if (Destination.FOLLOWING in views) addAll(social?.activities.orEmpty().mapNotNull { it.book }.take(20))
+                if (Destination.COMPARISON in views) {
                     addAll(LibraryRules.comparison(social?.ownBooks.orEmpty(), snapshot.preferences).map { it.book })
-                    addAll(LibraryRules.comparison(social?.readerBooks?.get(snapshot.preferences.readerId).orEmpty(), snapshot.preferences).map { it.book })
+                    addAll(LibraryRules.comparison(social?.readerBooks?.get(reader).orEmpty(), snapshot.preferences).map { it.book })
                 }
-                if (Destination.SHARED in snapshot.preferences.enabledViews) addAll(LibraryRules.shared(social?.ownBooks.orEmpty(), social?.readerBooks?.get(snapshot.preferences.readerId).orEmpty()).map { it.book })
+                if (Destination.SHARED in views) addAll(LibraryRules.shared(social?.ownBooks.orEmpty(), social?.readerBooks?.get(reader).orEmpty(), snapshot.preferences.comparisonCount, snapshot.preferences.sharedSort).map { it.book })
             }
-            artwork.prepare((selected + extras).distinctBy { Triple(it.id, it.coverSource, it.coverUrl) }.take(100), snapshot.configurations)
+            // Photos for the readers the views name: the selected reader first, then feed authors and other follows.
+            val readers = social?.following.orEmpty().sortedByDescending { it.id == reader }
+            val avatars = (listOfNotNull(social?.owner) + readers.take(1) + social?.activities.orEmpty().map { it.reader } + readers).distinctBy { it.id }.take(40).mapNotNull { it.avatarArtwork() }
+            artwork.prepare((selected + extras).distinctBy { Triple(it.id, it.coverSource, it.coverUrl) } + avatars, snapshot.configurations)
         } catch (cancelled: CancellationException) { throw cancelled }
         catch (_: Exception) { mutable.update { it.copy(message = "Some covers could not be prepared. Cached books remain available.") } }
         finally { mutable.update { it.copy(isPreparingArtwork = false) } }

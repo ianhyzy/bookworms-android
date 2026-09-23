@@ -79,7 +79,7 @@ class BookwormsRemoteTest {
         }
         compose.onNodeWithContentDescription(firstBook).assertIsFocused()
         press { pressDPadUp() }
-        compose.onNode(isFocused()).assert(hasText("Refresh") or hasText("Start display"))
+        compose.onNode(isFocused()).assert(hasText("Refresh"))
         press { pressDPadDown() }
         val firstSelection = focusedCover()
         press { pressDPadRight() }
@@ -97,7 +97,7 @@ class BookwormsRemoteTest {
         }
         compose.onNodeWithContentDescription(firstBook).assertIsFocused()
         press { pressDPadLeft() }
-        val destinations = listOf("My Shelf", "Following", "Side by Side", "Shared Reads", "Settings")
+        val destinations = listOf("My Shelf", "Following", "Side by Side", "Shared Reads", "Ambient", "Settings")
         val navigationItem = SemanticsMatcher("a navigation drawer destination") { node ->
             node.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty().any { it in destinations }
         }
@@ -138,7 +138,7 @@ class BookwormsRemoteTest {
         val settings = compose.onNodeWithContentDescription("Settings")
         settings.performSemanticsAction(SemanticsActions.RequestFocus)
         compose.waitForIdle()
-        listOf("My Shelf", "Following", "Side by Side", "Shared Reads", "Settings").forEach { label ->
+        listOf("My Shelf", "Following", "Side by Side", "Shared Reads", "Ambient", "Settings").forEach { label ->
             val node = navigationLabel(label).assertIsDisplayed()
             val layouts = mutableListOf<TextLayoutResult>()
             node.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
@@ -148,10 +148,8 @@ class BookwormsRemoteTest {
         device.pressDPadCenter()
         compose.waitForIdle()
         settings.assertIsSelected().assertIsNotFocused()
-        compose.onNodeWithText("Hardcover").assertIsDisplayed()
         compose.onNodeWithText("Refreshing…").assertIsNotEnabled()
-        compose.onNodeWithText("Start display").assertIsNotEnabled()
-        compose.onNode(hasText("Connect") and isFocused()).assertIsDisplayed()
+        compose.onNode(focusedTab("Shelf")).assertIsDisplayed()
         navigationLabel("Following").assertIsNotDisplayed()
 
         compose.onNodeWithContentDescription("Following").performSemanticsAction(SemanticsActions.RequestFocus)
@@ -161,8 +159,7 @@ class BookwormsRemoteTest {
         compose.waitForIdle()
         navigationLabel("Following").assertIsNotDisplayed()
         settings.assertIsSelected().assertIsNotFocused()
-        compose.onNodeWithText("Hardcover").assertIsDisplayed()
-        compose.onNode(hasText("Connect") and isFocused()).assertIsDisplayed()
+        compose.onNode(focusedTab("Shelf")).assertIsDisplayed()
     }
 
     @Test fun largerTextDetailsShowOneGenreAndExposeAllRatingBinsToAccessibility() {
@@ -199,7 +196,7 @@ class BookwormsRemoteTest {
 
     @Test fun ambientExitConsumesTheSelectPressWithoutOpeningABook() {
         launch()
-        compose.onNodeWithText("Start display").remoteSelect()
+        startAmbient()
         compose.onNodeWithText("Press a direction, Select, or Back to return").assertIsDisplayed()
         val refreshes = repository.refreshes
         compose.onRoot().performKeyInput { keyDown(Key.DirectionCenter) }
@@ -222,7 +219,7 @@ class BookwormsRemoteTest {
 
     @Test fun settingsPermitRemoteNavigationToNativeCredentialEntry() {
         launch()
-        compose.onNodeWithContentDescription("Settings").remoteSelect()
+        openSettingsSection("Sources")
         compose.onAllNodesWithText("Connect").onFirst().remoteSelect()
         compose.onNodeWithTag("hardcover-create-help").assertIsFocused()
         compose.onNodeWithContentDescription("Personal access token").assertDoesNotExist()
@@ -240,7 +237,7 @@ class BookwormsRemoteTest {
 
     @Test fun hardcoverSetupSupportsDpadNavigationWithIncreasedTextSize() {
         launch(fontScale = 1.5f)
-        compose.onNodeWithContentDescription("Settings").remoteSelect()
+        openSettingsSection("Sources")
         compose.onAllNodesWithText("Connect").onFirst().remoteSelect()
         compose.onNodeWithTag("hardcover-create-help").assertIsDisplayed().assertIsFocused()
         compose.onNodeWithContentDescription("QR code: open hardcover.app/account/api on your phone").assertIsDisplayed()
@@ -267,7 +264,7 @@ class BookwormsRemoteTest {
 
     @Test fun cwaCredentialsSupportDpadNavigationAfterClosingTheKeyboard() {
         launch()
-        compose.onNodeWithContentDescription("Settings").remoteSelect()
+        openSettingsSection("Sources")
         compose.onAllNodesWithText("Connect").onLast().remoteSelect()
         val device = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
         listOf("Server URL", "Username", "Password").forEach { label ->
@@ -299,13 +296,21 @@ class BookwormsRemoteTest {
         compose.onNodeWithContentDescription("Settings").remoteSelect()
         restoration.emulateSavedInstanceStateRestore()
         compose.onNodeWithContentDescription("Settings").assertIsSelected()
-        compose.onNodeWithText("Hardcover").assertIsDisplayed()
+        compose.onNodeWithText("Books shown").assertIsDisplayed()
+    }
+
+    @Test fun mostlyEmptyShelfShowsAPhotoAndFullShelfDoesNot() {
+        repository.state.value = repository.state.value.copy(books = SampleLibrary.books.take(2))
+        launch()
+        compose.waitUntil(5_000) { compose.onAllNodesWithTag("shelf-photo").fetchSemanticsNodes().isNotEmpty() }
+        compose.runOnIdle { repository.state.value = repository.state.value.copy(books = SampleLibrary.books) }
+        compose.waitUntil(5_000) { compose.onAllNodesWithTag("shelf-photo").fetchSemanticsNodes().isEmpty() }
     }
 
     @Test fun comparisonRowsBrowseIndependentlyAndSharedReadsShowBothScores() {
         launch()
         compose.onNodeWithContentDescription("Side by Side").remoteSelect()
-        compose.onNodeWithText("Your shelf").assertIsDisplayed()
+        compose.onAllNodesWithText("You").onFirst().assertIsDisplayed()
         compose.onAllNodesWithContentDescription(firstBook).onFirst().performSemanticsAction(SemanticsActions.RequestFocus)
         compose.onRoot().performKeyInput { pressKey(Key.DirectionRight) }
         compose.onAllNodesWithContentDescription("A Field Guide to Elsewhere, Morgan Vale. Open details").onFirst().assertIsFocused()
@@ -317,8 +322,8 @@ class BookwormsRemoteTest {
         compose.onRoot().performKeyInput { pressKey(Key.DirectionUp) }
         compose.onAllNodesWithContentDescription("A Field Guide to Elsewhere, Morgan Vale. Open details").onFirst().assertIsFocused()
         compose.onNodeWithContentDescription("Shared Reads").remoteSelect()
-        compose.onNodeWithText("You: 5 / 5").assertIsDisplayed()
-        compose.onNodeWithText("Morgan: 4 / 5").assertIsDisplayed()
+        compose.onNodeWithContentDescription("5 out of 5 stars").assertIsDisplayed()
+        compose.onNodeWithContentDescription("4 out of 5 stars").assertIsDisplayed()
         compose.onAllNodesWithText("No written review").assertCountEquals(2)
     }
 
@@ -340,13 +345,13 @@ class BookwormsRemoteTest {
         compose.onNodeWithContentDescription("Side by Side").remoteSelect()
         compose.onAllNodesWithContentDescription(firstBook).assertCountEquals(2).onLast().remoteSelect()
         compose.onNodeWithTag("rating-summary").assert(hasContentDescription("Your rating: 4.5 out of 5", substring = true))
-        compose.onNodeWithTag("book-metadata").assert(hasText("Finished 2026-09-01", substring = true))
+        compose.onNodeWithTag("book-metadata").assert(hasText("Finished Sep 01, 2026", substring = true))
         compose.onNodeWithText("Back to shelf").remoteSelect()
 
         compose.onNodeWithContentDescription("Following").remoteSelect()
         compose.onNodeWithContentDescription("Morgan: Finished a book, The Orchard at Night. Open details").remoteSelect()
         compose.onNodeWithTag("rating-summary").assert(hasContentDescription("Your rating: 4.5 out of 5", substring = true))
-        compose.onNodeWithTag("book-metadata").assert(hasText("Finished 2026-09-01", substring = true))
+        compose.onNodeWithTag("book-metadata").assert(hasText("Finished Sep 01, 2026", substring = true))
     }
 
     @Test fun unreadFollowingBooksDoNotBorrowAnotherReadersPersonalMetadata() {
@@ -369,7 +374,7 @@ class BookwormsRemoteTest {
             CompositionLocalProvider(LocalActivityResultRegistryOwner provides picker) { BookwormsApp(repository, artwork) }
         }
         compose.waitUntil { compose.onAllNodesWithContentDescription(firstBook).fetchSemanticsNodes().isNotEmpty() }
-        compose.onNodeWithContentDescription("Settings").remoteSelect()
+        openSettingsSection("Sources")
         compose.onAllNodesWithText("Connect").onFirst().performSemanticsAction(SemanticsActions.RequestFocus)
         reachWithDpad("Export backup").remoteSelect()
         compose.onNodeWithText("No document picker is installed. Install a compatible file manager to export a backup.").assertIsDisplayed()
@@ -383,7 +388,7 @@ class BookwormsRemoteTest {
             CompositionLocalProvider(LocalActivityResultRegistryOwner provides picker) { BookwormsApp(repository, artwork) }
         }
         compose.waitUntil { compose.onAllNodesWithContentDescription(firstBook).fetchSemanticsNodes().isNotEmpty() }
-        compose.onNodeWithContentDescription("Settings").remoteSelect()
+        openSettingsSection("Sources")
         compose.onAllNodesWithText("Connect").onFirst().performSemanticsAction(SemanticsActions.RequestFocus)
         reachWithDpad("Export backup").remoteSelect()
         compose.onNodeWithText("Export canceled.").assertIsDisplayed()
@@ -392,7 +397,7 @@ class BookwormsRemoteTest {
 
     @Test fun backgroundingStopsDisplayAndClearsTheScreenOnFlag() {
         launch()
-        compose.onNodeWithText("Start display").remoteSelect()
+        startAmbient()
         compose.runOnIdle { assertEquals(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON, compose.activity.window.attributes.flags and WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
         val activity = compose.activity
         compose.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
@@ -401,7 +406,7 @@ class BookwormsRemoteTest {
         }
         compose.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
         compose.onNodeWithText("Press a direction, Select, or Back to return").assertDoesNotExist()
-        compose.onNodeWithText("Start display").assertIsDisplayed()
+        compose.onNodeWithText("Start ambient mode").assertIsDisplayed()
     }
 
     @Test fun enablingAScreenReaderEndsDisplayAndBlocksAutomaticPresentation() {
@@ -410,12 +415,33 @@ class BookwormsRemoteTest {
             CompositionLocalProvider(LocalAccessibilityPreferences provides accessibility.value) { BookwormsApp(repository, artwork) }
         }
         compose.waitUntil { compose.onAllNodesWithContentDescription(firstBook).fetchSemanticsNodes().isNotEmpty() }
-        compose.onNodeWithText("Start display").remoteSelect()
+        startAmbient()
         compose.runOnIdle { accessibility.value = AccessibilityPreferences(talkBack = true, animations = true) }
         compose.onNodeWithText("Press a direction, Select, or Back to return").assertDoesNotExist()
         compose.runOnIdle { assertEquals(0, compose.activity.window.attributes.flags and WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
-        compose.onNodeWithText("Start display").remoteSelect()
-        compose.onNodeWithText("Display mode is unavailable while TalkBack is active.").assertIsDisplayed()
+        compose.onNodeWithText("Start ambient mode").remoteSelect()
+        compose.onNodeWithText("Ambient mode is unavailable while TalkBack is active.").assertIsDisplayed()
+    }
+
+    private fun focusedTab(label: String) = (hasText(label) or hasAnyDescendant(hasText(label))) and isFocused()
+
+    /** Opens Settings and moves along the section tabs with the D-pad; focusing a tab selects it. */
+    private fun openSettingsSection(section: String) {
+        compose.onNodeWithContentDescription("Settings").remoteSelect()
+        compose.onNode(focusedTab("Shelf")).assertExists()
+        val order = listOf("Views", "Shelf", "Sources", "General")
+        val steps = order.indexOf(section) - order.indexOf("Shelf")
+        val device = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
+        repeat(kotlin.math.abs(steps)) {
+            if (steps > 0) device.pressDPadRight() else device.pressDPadLeft()
+            compose.waitForIdle()
+        }
+        compose.onNode(focusedTab(section)).assertExists()
+    }
+
+    private fun startAmbient() {
+        compose.onNodeWithContentDescription("Ambient").remoteSelect()
+        compose.onNodeWithText("Start ambient mode").remoteSelect()
     }
 
     private fun reachWithDpad(label: String): SemanticsNodeInteraction {

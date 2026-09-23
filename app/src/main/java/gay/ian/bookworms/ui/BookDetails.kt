@@ -70,7 +70,7 @@ internal fun BookDetails(book: Book, state: LibraryState, artwork: ArtworkReposi
                     }
                     item {
                         FocusableParagraph(listOfNotNull(
-                            book.finishedDate?.let { "Finished $it" },
+                            book.finishedDate?.let { "Finished ${state.preferences.dateStyle.format(it)}" },
                             book.format, book.pageCount?.let { "$it pages" }, book.publicationYear?.toString(),
                             book.genres.firstOrNull { it.isNotBlank() },
                         ).joinToString(" · ").ifBlank { "Edition details not available" }, Modifier.testTag("book-metadata"))

@@ -41,6 +41,12 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.graphics.Brush
+import coil3.compose.AsyncImage
+import coil3.request.ImageRequest
+import gay.ian.bookworms.R
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -63,8 +69,8 @@ internal data class DisplayCollections(
 )
 
 @Composable
-fun BookwormsApp(repository: LibraryRepository, artwork: ArtworkRepository) {
-    val model: BookwormsViewModel = viewModel(factory = BookwormsViewModel.factory(repository))
+fun BookwormsApp(repository: LibraryRepository, artwork: ArtworkRepository, hardcoverLink: HardcoverLinkGateway? = null) {
+    val model: BookwormsViewModel = viewModel(factory = BookwormsViewModel.factory(repository, hardcoverLink))
     val state by model.library.collectAsStateWithLifecycle()
     val notice by model.notice.collectAsStateWithLifecycle()
     val busy by model.busy.collectAsStateWithLifecycle()
@@ -90,9 +96,18 @@ fun BookwormsApp(repository: LibraryRepository, artwork: ArtworkRepository) {
                 LibraryRules.select(input.books, input.preferences),
                 LibraryRules.comparison(social?.ownBooks.orEmpty(), input.preferences),
                 LibraryRules.comparison(theirs, input.preferences),
-                LibraryRules.shared(social?.ownBooks.orEmpty(), theirs, input.preferences.comparisonCount),
+                LibraryRules.shared(social?.ownBooks.orEmpty(), theirs, input.preferences.comparisonCount, input.preferences.sharedSort),
                 preparedFor = preparation,
             )
+        }
+    }
+    val canDisplay = !state.isRefreshing && !state.isPreparingArtwork && !state.isLoading && state.preferences.ambientDestinations.any { target ->
+        when (target) {
+            Destination.SHELF -> data.shelf.isNotEmpty()
+            Destination.FOLLOWING -> !state.social?.activities.isNullOrEmpty()
+            Destination.COMPARISON -> data.mine.isNotEmpty() || data.theirs.isNotEmpty()
+            Destination.SHARED -> data.shared.isNotEmpty()
+            Destination.AMBIENT, Destination.SETTINGS -> false
         }
     }
     ReportDrawnWhen {
@@ -132,7 +147,7 @@ fun BookwormsApp(repository: LibraryRepository, artwork: ArtworkRepository) {
         onDispose { window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
     }
     LaunchedEffect(state.preferences.enabledViews) {
-        if (destination != Destination.SETTINGS && destination !in state.preferences.enabledViews) destinationName = Destination.SHELF.name
+        if (destination != Destination.SETTINGS && destination != Destination.AMBIENT && destination !in state.preferences.enabledViews) destinationName = Destination.SHELF.name
     }
     BackHandler(enabled = ambient) { stopDisplay() }
     BackHandler(enabled = !ambient && details == null && credentials == null && destination != Destination.SHELF) {
@@ -161,9 +176,13 @@ fun BookwormsApp(repository: LibraryRepository, artwork: ArtworkRepository) {
         secondaryContainer = Color(0xFFE8D3B5), onSecondaryContainer = Color(0xFF483213),
         inverseSurface = Color(0xFF332D24), inverseOnSurface = Color(0xFFF5F0E8),
     )
-    MaterialTheme(colorScheme = colors) {
-      CompositionLocalProvider(LocalContentColor provides colors.onBackground, LocalMotionEnabled provides accessibility.animations) {
-        Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).onPreviewKeyEvent { event ->
+    val systemTypography = MaterialTheme.typography
+    val typography = remember(state.preferences.font) {
+        if (state.preferences.font == FontStyle.SERIF) systemTypography.withFamily(FontFamily.Serif) else systemTypography
+    }
+    MaterialTheme(colorScheme = colors, typography = typography) {
+      CompositionLocalProvider(LocalContentColor provides colors.onBackground, LocalMotionEnabled provides accessibility.animations, LocalShelfColor provides shelfColor(dark, state.preferences.woodBackground)) {
+        Box(Modifier.fillMaxSize().onPreviewKeyEvent { event ->
             if (suppressedKey == event.key) {
                 if (event.type == KeyEventType.KeyUp) suppressedKey = null
                 true
@@ -173,6 +192,7 @@ fun BookwormsApp(repository: LibraryRepository, artwork: ArtworkRepository) {
                 true
             } else false
         }) {
+            if (!ambient) AppBackground(dark, state.preferences.woodBackground)
             if (ambient) {
                 AmbientDisplay(state, data, artwork, accessibility.animations, ::stopDisplay)
             } else {
@@ -208,7 +228,7 @@ fun BookwormsApp(repository: LibraryRepository, artwork: ArtworkRepository) {
                             verticalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
                             Spacer(Modifier.height(32.dp))
-                            Destination.entries.filter { it == Destination.SETTINGS || it in state.preferences.enabledViews }.forEach { target ->
+                            Destination.entries.filter { it == Destination.SETTINGS || it == Destination.AMBIENT || it in state.preferences.enabledViews }.forEach { target ->
                                 val select = { destinationName = target.name; pendingContentFocus = true }
                                 val fontScale = LocalDensity.current.fontScale
                                 if (fontScale > 1.1f) {
@@ -243,19 +263,6 @@ fun BookwormsApp(repository: LibraryRepository, artwork: ArtworkRepository) {
                                     Spacer(Modifier.width(6.dp))
                                     Text(if (state.isRefreshing) "Refreshing…" else "Refresh")
                                 }
-                                Button(onClick = {
-                                    if (accessibility.talkBack) model.message("Display mode is unavailable while TalkBack is active.")
-                                    else { model.display(true); ambient = true }
-                                }, enabled = !state.isRefreshing && !state.isPreparingArtwork && !state.isLoading && state.preferences.enabledViews.any { target -> when (target) {
-                                    Destination.SHELF -> data.shelf.isNotEmpty()
-                                    Destination.FOLLOWING -> !state.social?.activities.isNullOrEmpty()
-                                    Destination.COMPARISON -> data.mine.isNotEmpty() || data.theirs.isNotEmpty()
-                                    Destination.SHARED -> data.shared.isNotEmpty()
-                                    Destination.SETTINGS -> false
-                                } }) {
-                                    Icon(Icons.Default.PlayArrow, contentDescription = null, Modifier.size(18.dp))
-                                    Text("Start display")
-                                }
                             }
                         }
                         Spacer(Modifier.height(16.dp))
@@ -274,7 +281,11 @@ fun BookwormsApp(repository: LibraryRepository, artwork: ArtworkRepository) {
                             Destination.FOLLOWING -> FollowingScreen(state, artwork, model) { detailsJson = Json.encodeToString(it) }
                             Destination.COMPARISON -> ComparisonScreen(state, data, artwork, model) { detailsJson = Json.encodeToString(it) }
                             Destination.SHARED -> SharedScreen(state, data.shared, artwork, model) { detailsJson = Json.encodeToString(it) }
-                            Destination.SETTINGS -> SettingsScreen(state, model, busy, onConnect = { credentials = it },
+                            Destination.AMBIENT -> AmbientScreen(state, model, canDisplay) {
+                                if (accessibility.talkBack) model.message("Ambient mode is unavailable while TalkBack is active.")
+                                else { model.display(true); ambient = true }
+                            }
+                            Destination.SETTINGS -> SettingsScreen(state, model, busy, systemTypography, onConnect = { credentials = it },
                                 onExport = {
                                     try { exportLauncher.launch("bookworms-backup.json") }
                                     catch (_: ActivityNotFoundException) { model.message("No document picker is installed. Install a compatible file manager to export a backup.") }
@@ -305,6 +316,7 @@ internal fun Destination.title(): String = when (this) {
     Destination.FOLLOWING -> "Following"
     Destination.COMPARISON -> "Side by Side"
     Destination.SHARED -> "Shared Reads"
+    Destination.AMBIENT -> "Ambient"
     Destination.SETTINGS -> "Settings"
 }
 private fun Destination.icon() = when (this) {
@@ -312,6 +324,7 @@ private fun Destination.icon() = when (this) {
     Destination.FOLLOWING -> Icons.Default.People
     Destination.COMPARISON -> Icons.Default.ViewWeek
     Destination.SHARED -> Icons.AutoMirrored.Filled.CompareArrows
+    Destination.AMBIENT -> Icons.Default.Slideshow
     Destination.SETTINGS -> Icons.Default.Settings
 }
 private val exitKeys = setOf(Key.DirectionUp, Key.DirectionDown, Key.DirectionLeft, Key.DirectionRight, Key.DirectionCenter, Key.Enter, Key.NumPadEnter, Key.Back, Key.Escape, Key.Spacebar, Key.MediaPlayPause, Key.MediaPlay, Key.MediaPause)
@@ -348,4 +361,37 @@ private fun rememberAccessibilityPreferences(): AccessibilityPreferences {
         }
     }
     return AccessibilityPreferences(talkBack, animations)
+}
+
+/** Applies one font family to every text style while keeping sizes and weights. */
+internal fun Typography.withFamily(family: FontFamily) = Typography(
+    displayLarge = displayLarge.copy(fontFamily = family), displayMedium = displayMedium.copy(fontFamily = family),
+    displaySmall = displaySmall.copy(fontFamily = family), headlineLarge = headlineLarge.copy(fontFamily = family),
+    headlineMedium = headlineMedium.copy(fontFamily = family), headlineSmall = headlineSmall.copy(fontFamily = family),
+    titleLarge = titleLarge.copy(fontFamily = family), titleMedium = titleMedium.copy(fontFamily = family),
+    titleSmall = titleSmall.copy(fontFamily = family), bodyLarge = bodyLarge.copy(fontFamily = family),
+    bodyMedium = bodyMedium.copy(fontFamily = family), bodySmall = bodySmall.copy(fontFamily = family),
+    labelLarge = labelLarge.copy(fontFamily = family), labelMedium = labelMedium.copy(fontFamily = family),
+    labelSmall = labelSmall.copy(fontFamily = family),
+)
+
+/**
+ * Draws the wall behind every browsing view: a warm gradient under a faint walnut or oak texture,
+ * or the plain theme background when wood is off. The 2K texture is decoded at 1024 px because it
+ * is blended at low opacity.
+ */
+@Composable
+private fun AppBackground(dark: Boolean, wood: Boolean) {
+    if (!wood) {
+        Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background))
+        return
+    }
+    val wall = if (dark) listOf(Color(0xFF30241A), Color(0xFF1F160F)) else listOf(Color(0xFFE8D9BD), Color(0xFFC4AB8A))
+    val context = LocalContext.current
+    val texture = remember(dark) {
+        ImageRequest.Builder(context).data(if (dark) R.drawable.wood_walnut else R.drawable.wood_oak).size(1024).build()
+    }
+    Box(Modifier.fillMaxSize().background(Brush.verticalGradient(wall))) {
+        AsyncImage(texture, contentDescription = null, contentScale = ContentScale.Crop, alpha = if (dark) .24f else .42f, modifier = Modifier.fillMaxSize())
+    }
 }

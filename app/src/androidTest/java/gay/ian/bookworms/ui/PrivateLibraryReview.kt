@@ -83,7 +83,7 @@ internal class PrivateLibraryReview(
         destination("Side by Side")
         val mine = LibraryRules.comparison(fixture.social.ownBooks, repository.state.value.preferences)
         val theirs = LibraryRules.comparison(fixture.social.readerBooks[fixture.preferences.readerId].orEmpty(), repository.state.value.preferences)
-        val comparisonMatcher = if (mine.isEmpty() && theirs.isEmpty()) hasText("Compare your shelves") else hasText("Your shelf")
+        val comparisonMatcher = if (mine.isEmpty() && theirs.isEmpty()) hasText("Compare your shelves") else hasText("You")
         if (mine.isNotEmpty()) compose.onAllNodesWithContentDescription(description(mine.first().book)).onFirst().focus()
         else if (theirs.isNotEmpty()) compose.onNodeWithContentDescription(description(theirs.first().book)).focus()
         assertSourceStatus(Destination.COMPARISON)
@@ -98,12 +98,12 @@ internal class PrivateLibraryReview(
         capture("private-06-shared-reads", "Private shared reads · spoilers hidden", sharedMatcher)
 
         destination("Settings")
+        compose.onNodeWithText("Sources").focus()
         compose.onNodeWithText("Verify account").focus()
         capture("private-07-settings-sources", "Private source · credentials absent", hasText("Verify account"))
 
-        destination("My Shelf")
-        awaitShelf(first)
-        val start = compose.onNodeWithText("Start display")
+        destination("Ambient")
+        val start = compose.onNodeWithText("Start ambient mode")
         if (runCatching { start.assertIsEnabled() }.isSuccess) {
             start.remoteSelect()
             capture("private-08-ambient-display", "Private ambient display", hasText("Press a direction, Select, or Back to return"))
@@ -111,8 +111,10 @@ internal class PrivateLibraryReview(
             compose.waitForIdle()
             compose.onNodeWithText("Back to shelf").assertDoesNotExist()
         } else {
-            capture("private-08-ambient-display", "Private ambient unavailable · no display content", shelfMatcher(first))
+            capture("private-08-ambient-display", "Private ambient unavailable · no display content", hasText("Start ambient mode"))
         }
+        destination("My Shelf")
+        awaitShelf(first)
 
         updatePresentation(Appearance.LIGHT, 1f)
         focusShelf(first)
@@ -122,7 +124,7 @@ internal class PrivateLibraryReview(
         updatePresentation(Appearance.DARK, 1.5f)
         try {
             focusShelf(first)
-            assertTextScale("Start display", 1.5f)
+            assertTextScale("Refresh", 1.5f)
             capture("private-11-large-text-shelf", "Private shelf · 150% text", shelfMatcher(first))
             captureDetails("private-12-large-text-details", "Private details · 150% text", first, assertLargeText = true)
         } finally {

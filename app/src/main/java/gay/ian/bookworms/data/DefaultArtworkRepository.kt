@@ -63,37 +63,56 @@ class DefaultArtworkRepository(
         val batchEpochs = epochs.mapValues { it.value.get() }
         gate.withLock {
             val selected = books.take(MAX_ENTRIES).mapNotNull { book -> target(book, configurations)?.let { book to it } }
-            for ((book, destination) in selected) {
-                coroutineContext.ensureActive()
-                val epoch = batchEpochs.getValue(book.coverSource)
-                if (epoch != epochs.getValue(book.coverSource).get()) continue
-                if (!destination.exists()) {
-                    try {
-                        val url = book.coverUrl?.toHttpUrlOrNull() ?: continue
-                        val config = configurations.firstOrNull { it.source == book.coverSource && it.enabled }
-                        val authorization = if (book.coverSource == Source.CWA) {
-                            if (config == null || config.requiresVerification) continue
-                            val origin = config.server.toHttpUrlOrNull() ?: continue
-                            if (!CwaClient.safeWithinBase(origin, url)) continue
-                            val secret = credentials.read(Source.CWA) ?: continue
-                            Credentials.basic(config.username, secret, Charsets.UTF_8)
-                        } else null
-                        val bytes = download(url, authorization, config?.server?.toHttpUrlOrNull())
-                        coroutineContext.ensureActive()
-                        if (epoch != epochs.getValue(book.coverSource).get()) continue
-                        writePrepared(bytes, destination)
-                    } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
-                    catch (_: Exception) { continue } // A missing cover is represented by the book's native placeholder.
-                }
-                if (epoch != epochs.getValue(book.coverSource).get()) continue
+            fun current(book: Book) = batchEpochs.getValue(book.coverSource) == epochs.getValue(book.coverSource).get()
+            // Network failures get one more attempt after the rest of the batch; policy rejections do not.
+            val failed = selected.filter { (book, destination) -> current(book) && !destination.exists() && store(book, destination, configurations, ::current) == Stored.RETRY }
+            failed.forEach { (book, destination) -> if (current(book)) store(book, destination, configurations, ::current) }
+            for ((index, entry) in selected.withIndex()) {
+                val (book, destination) = entry
+                if (!current(book) || !destination.exists()) continue
                 destination.setLastModified(System.currentTimeMillis())
                 // Pre-decode the first visible covers; memory stays bounded even with a large source library.
-                if (selected.indexOf(book to destination) < 8) {
+                if (index < 8) {
                     imageLoader.execute(ImageRequest.Builder(appContext).data(destination).size(480, 720).allowHardware(false).build())
                 }
             }
             trim(selected.map { it.second.absolutePath }.toSet())
         }
+    }
+
+    private enum class Stored { YES, RETRY, NO }
+
+    /**
+     * Downloads the book's cover, or its alternate when the preferred image fails, into
+     * `destination`. Returns [Stored.RETRY] when a candidate failed only on the network; the book
+     * shows its native placeholder until a cover is stored. The alternate is stored under the
+     * preferred URL's key, so lookups stay stable.
+     */
+    private suspend fun store(book: Book, destination: File, configurations: List<SourceConfiguration>, current: (Book) -> Boolean): Stored {
+        var result = Stored.NO
+        val config = configurations.firstOrNull { it.source == book.coverSource && it.enabled }
+        for (candidate in listOfNotNull(book.coverUrl, book.alternateCoverUrl.takeIf { book.coverSource == Source.HARDCOVER })) {
+            coroutineContext.ensureActive()
+            try {
+                val url = candidate.toHttpUrlOrNull() ?: continue
+                if (!url.isHttps || url.username.isNotEmpty() || url.password.isNotEmpty()) continue
+                val authorization = if (book.coverSource == Source.CWA) {
+                    if (config == null || config.requiresVerification) return Stored.NO
+                    val origin = config.server.toHttpUrlOrNull() ?: return Stored.NO
+                    if (!CwaClient.safeWithinBase(origin, url)) return Stored.NO
+                    val secret = credentials.read(Source.CWA) ?: return Stored.NO
+                    Credentials.basic(config.username, secret, Charsets.UTF_8)
+                } else null
+                val bytes = download(url, authorization, config?.server?.toHttpUrlOrNull())
+                coroutineContext.ensureActive()
+                if (!current(book)) return Stored.NO
+                writePrepared(bytes, destination)
+                return Stored.YES
+            } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+            catch (_: IOException) { result = Stored.RETRY }
+            catch (_: Exception) { continue }
+        }
+        return result
     }
 
     override suspend fun invalidate(source: Source) {
@@ -210,7 +229,8 @@ class DefaultArtworkRepository(
     }
 
     companion object {
-        const val MAX_ENTRIES = 120
+        // Four 40-book views, the Following feed, and 40 reader photos.
+        const val MAX_ENTRIES = 240
         const val MAX_DOWNLOAD = 12 * 1024 * 1024L
         const val MAX_DISK = 160 * 1024 * 1024L
         fun sameOrigin(a: HttpUrl, b: HttpUrl) = a.scheme == b.scheme && a.host == b.host && a.port == b.port

@@ -12,6 +12,10 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -21,10 +25,43 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.IntOffset
+import androidx.tv.material3.Button
+import androidx.tv.material3.Icon
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import gay.ian.bookworms.domain.*
 import kotlinx.coroutines.delay
+
+/** The Ambient drawer page. Timing choices live here, and only its button starts a presentation. */
+@Composable
+internal fun AmbientScreen(state: LibraryState, model: BookwormsViewModel, canStart: Boolean, start: () -> Unit) {
+    val prefs = state.preferences
+    // Two columns keep Start above the fold at TV resolutions and larger text sizes.
+    Row(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(48.dp)) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(20.dp)) {
+            Text("Ambient mode", style = MaterialTheme.typography.headlineMedium)
+            FocusableParagraph("Shows books from the views you choose here and changes them every minute. Press any remote button to return. Reviews with spoilers stay hidden, and TalkBack turns ambient mode off.")
+            Button(onClick = start, enabled = canStart) {
+                Icon(Icons.Default.PlayArrow, contentDescription = null, Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("Start ambient mode")
+            }
+            if (!canStart) Text("Available when a chosen view has books and covers are ready.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+            Text("Views", style = MaterialTheme.typography.titleSmall)
+            // Independent of the drawer; My Shelf is always included.
+            listOf(Destination.FOLLOWING, Destination.COMPARISON, Destination.SHARED).forEach { view ->
+                val included = view in prefs.ambientDestinations
+                ToggleRow(view.title(), included) {
+                    model.preferences { it.copy(ambientViews = if (included) it.ambientDestinations - view else it.ambientDestinations + view) }
+                }
+            }
+            ChoiceRow("Switch views every", listOf(5, 10, 15), prefs.viewMinutes, { "$it minutes" }) { choice -> model.preferences { it.copy(viewMinutes = choice) } }
+            ChoiceRow("Stop after", listOf(30, 60, 120, 0), prefs.sessionMinutes, { if (it == 0) "Until stopped" else if (it < 60) "$it minutes" else "${it / 60} hour${if (it > 60) "s" else ""}" }) { choice -> model.preferences { it.copy(sessionMinutes = choice) } }
+        }
+    }
+}
 
 /** A user-started presentation of already prepared data, with no repository or network actions. */
 @Composable
@@ -32,14 +69,14 @@ internal fun AmbientDisplay(state: LibraryState, data: DisplayCollections, artwo
     val focus = remember { FocusRequester() }
     var minute by remember { mutableIntStateOf(0) }
     val started = remember { SystemClock.elapsedRealtime() }
-    val destinations = remember(state.preferences.enabledViews, data, state.social) {
-        state.preferences.enabledViews.sortedBy { it.ordinal }.filter {
+    val destinations = remember(state.preferences.ambientDestinations, data, state.social) {
+        state.preferences.ambientDestinations.sortedBy { it.ordinal }.filter {
             when (it) {
                 Destination.SHELF -> data.shelf.isNotEmpty()
                 Destination.FOLLOWING -> !state.social?.activities.isNullOrEmpty()
                 Destination.COMPARISON -> data.mine.isNotEmpty() || data.theirs.isNotEmpty()
                 Destination.SHARED -> data.shared.isNotEmpty()
-                Destination.SETTINGS -> false
+                Destination.AMBIENT, Destination.SETTINGS -> false
             }
         }
     }
@@ -122,8 +159,11 @@ private fun AmbientBooks(books: List<Book>, state: LibraryState, artwork: Artwor
             val count = books.size.coerceAtMost(5)
             val gap = 24.dp
             val availableWidth = ((maxWidth - gap * (count - 1)) / count).coerceAtLeast(1.dp)
-            val coverHeight = minOf(maxHeight, 292.dp, availableWidth * 1.5f)
-            Row(horizontalArrangement = Arrangement.spacedBy(gap), verticalAlignment = Alignment.CenterVertically) {
+            val base = shelfBaseInset(compact = false) + 8.dp
+            val coverHeight = minOf(maxHeight - base, 292.dp, availableWidth * 1.5f)
+            // Ambient mode is always dark, so its board uses the dark wood color.
+            ShelfBoard(Modifier.align(Alignment.BottomCenter), color = shelfColor(dark = true, wood = true))
+            Row(Modifier.align(Alignment.BottomCenter).padding(bottom = base), horizontalArrangement = Arrangement.spacedBy(gap), verticalAlignment = Alignment.Bottom) {
                 repeat(count) { index ->
                     val book = books[(index + offset) % books.size]
                     BookArtwork(book, state, artwork, Modifier.width(coverHeight / 1.5f).height(coverHeight))

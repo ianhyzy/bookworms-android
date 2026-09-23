@@ -129,6 +129,22 @@ class DefaultArtworkRepositoryTest {
         assertEquals(1, credentialReads.get())
     }
 
+    @Test fun hardcoverCoverFallsBackToAlternateAndRetriesNetworkFailuresOnce() = runBlocking {
+        var failures = 1
+        createArtwork { request ->
+            when {
+                request.url.encodedPath == "/missing.png" -> Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(404).message("Missing").body(ByteArray(0).toResponseBody()).build()
+                failures-- > 0 -> throw java.io.IOException("Fixture network failure")
+                else -> imageResponse(request)
+            }
+        }
+        val config = SourceConfiguration(Source.HARDCOVER, "123")
+        val book = Book(1, "Fallback", coverUrl = "https://covers.example.test/missing.png", alternateCoverUrl = "https://covers.example.test/alternate.png")
+        artwork.prepare(listOf(book), listOf(config))
+        assertNotNull(artwork.cachedPath(book, listOf(config)))
+        assertEquals(listOf("/missing.png", "/alternate.png", "/missing.png", "/alternate.png"), requests.map { it.url.encodedPath })
+    }
+
     @Test fun authenticatedRedirectsCannotLeaveOriginOrConfiguredBasePath() = runBlocking {
         val destinations = listOf(
             "https://other.example.test/books/cover.jpg",

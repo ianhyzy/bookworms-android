@@ -8,6 +8,7 @@ import gay.ian.bookworms.data.DefaultArtworkRepository
 import gay.ian.bookworms.data.DefaultLibraryRepository
 import gay.ian.bookworms.data.network.CwaClient
 import gay.ian.bookworms.data.network.HardcoverClient
+import gay.ian.bookworms.data.network.HardcoverLinkClient
 import gay.ian.bookworms.data.storage.BookwormsDatabase
 import gay.ian.bookworms.data.storage.DataStorePreferencesRepository
 import gay.ian.bookworms.data.storage.KeystoreCredentialRepository
@@ -29,6 +30,7 @@ class AppContainer(application: Application) {
         .callTimeout(60, TimeUnit.SECONDS)
         .build()
     val artwork = DefaultArtworkRepository(application, credentials, client)
+    val hardcoverLink = HardcoverLinkClient(client)
     private var requestSink: ((RequestRecord) -> Unit)? = null
     val repository = DefaultLibraryRepository(
         database = BookwormsDatabase.create(application),
