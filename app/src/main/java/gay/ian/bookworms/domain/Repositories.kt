@@ -28,6 +28,8 @@ interface PreferencesRepository {
 interface ArtworkRepository {
     suspend fun prepare(books: List<Book>, configurations: List<SourceConfiguration>)
     fun cachedPath(book: Book, configurations: List<SourceConfiguration>): String?
+    /** Width/height of a prepared cover when already known, so layout never waits on file I/O. */
+    fun cachedAspectRatio(path: String): Float? = null
     suspend fun invalidate(source: Source)
 }
 interface HardcoverGateway {

@@ -94,13 +94,13 @@ private fun CoverCard(
     description: String = "${book.title}, ${book.author}. Open details",
 ) {
     val path = artwork.cachedPath(book, state.configurations)
-    val ratio by produceState(2f / 3f, path) {
-        value = withContext(Dispatchers.IO) {
-            if (path == null) 2f / 3f else {
-                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                BitmapFactory.decodeFile(path, bounds)
-                if (bounds.outWidth > 0 && bounds.outHeight > 0) bounds.outWidth.toFloat() / bounds.outHeight else 2f / 3f
-            }
+    // Prepared covers carry a known ratio; decoding here would resize the card after its first layout.
+    val known = path?.let(artwork::cachedAspectRatio)
+    val ratio by produceState(known ?: 2f / 3f, path) {
+        if (known == null && path != null) value = withContext(Dispatchers.IO) {
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeFile(path, bounds)
+            if (bounds.outWidth > 0 && bounds.outHeight > 0) bounds.outWidth.toFloat() / bounds.outHeight else 2f / 3f
         }
     }
     Card(
@@ -190,10 +190,10 @@ internal fun ComparisonScreen(state: LibraryState, data: DisplayCollections, art
         else {
             ComparisonLabel("Your shelf", mine)
             if (data.mine.isEmpty()) Text("No rated books available.")
-            else BookShelf(data.mine.map { it.book.copy(personalRating = it.rating) }, state, artwork, onFocus = { mineId = it.id }, open = open, modifier = Modifier.weight(1f), compact = true)
+            else BookShelf(remember(data.mine) { data.mine.map { it.book.copy(personalRating = it.rating) } }, state, artwork, onFocus = { mineId = it.id }, open = open, modifier = Modifier.weight(1f), compact = true)
             ComparisonLabel(state.readerName() ?: "Choose a reader", theirs)
             if (data.theirs.isEmpty()) Text("No rated books available for this reader.")
-            else BookShelf(data.theirs.map { it.book }, state, artwork, onFocus = { theirsId = it.id }, open = { open(state.bookWithOwnReadingMetadata(it)) }, modifier = Modifier.weight(1f), compact = true)
+            else BookShelf(remember(data.theirs) { data.theirs.map { it.book } }, state, artwork, onFocus = { theirsId = it.id }, open = { open(state.bookWithOwnReadingMetadata(it)) }, modifier = Modifier.weight(1f), compact = true)
         }
     }
     if (picker) ReaderDialog(state, model) { picker = false }
@@ -222,7 +222,7 @@ internal fun SharedScreen(state: LibraryState, shared: List<SharedRead>, artwork
         SocialStatus(state, Destination.SHARED, model)
         if (selected == null) SocialEmpty(state, "Find your shared reads", "Books both readers have rated appear here. Choose a followed reader, then refresh if needed.")
         else {
-            BookShelf(shared.map { it.book }, state, artwork, onFocus = { selectedId = it.id }, open = open, modifier = Modifier.weight(1f), compact = true)
+            BookShelf(remember(shared) { shared.map { it.book } }, state, artwork, onFocus = { selectedId = it.id }, open = open, modifier = Modifier.weight(1f), compact = true)
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(20.dp)) {
                 Column(Modifier.weight(1f).background(MaterialTheme.colorScheme.surface, RoundedCornerShape(12.dp)).padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text("You: ${selected.mine.rating?.score() ?: "Unrated"} / 5", style = MaterialTheme.typography.titleMedium)

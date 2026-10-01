@@ -146,7 +146,9 @@ fun BookwormsApp(repository: LibraryRepository, artwork: ArtworkRepository) {
             mode != android.content.res.Configuration.UI_MODE_NIGHT_NO
         }
     }
-    val colors = if (dark) darkColorScheme(
+    // ColorScheme has identity equality; a new instance per recomposition would invalidate every
+    // theme reader, so state emissions and tab focus would recompose the whole screen.
+    val colors = remember(dark) { if (dark) darkColorScheme(
         primary = Color(0xFFF1CAA0), onPrimary = Color(0xFF33220D),
         background = Color(0xFF151411), onBackground = Color(0xFFF5F0E8),
         surface = Color(0xFF24231F), onSurface = Color(0xFFF5F0E8),
@@ -160,7 +162,7 @@ fun BookwormsApp(repository: LibraryRepository, artwork: ArtworkRepository) {
         surfaceVariant = Color(0xFFE0D6C8), onSurfaceVariant = Color(0xFF594F42),
         secondaryContainer = Color(0xFFE8D3B5), onSecondaryContainer = Color(0xFF483213),
         inverseSurface = Color(0xFF332D24), inverseOnSurface = Color(0xFFF5F0E8),
-    )
+    ) }
     MaterialTheme(colorScheme = colors) {
       CompositionLocalProvider(LocalContentColor provides colors.onBackground, LocalMotionEnabled provides accessibility.animations) {
         Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).onPreviewKeyEvent { event ->

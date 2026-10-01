@@ -27,6 +27,7 @@ import okhttp3.Request
 import java.io.File
 import java.io.IOException
 import java.security.MessageDigest
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.coroutines.coroutineContext
@@ -54,10 +55,19 @@ class DefaultArtworkRepository(
         .diskCache(null) // Prepared images already have a bounded disk store and are safe local inputs.
         .build()
 
+    // Composition calls cachedPath for every visible cover, so hashing and disk checks are memoized;
+    // prepare, trim and invalidate keep `covers` current. Values: width/height, UNKNOWN or MISSING.
+    // ponytail: unbounded memo keyed by source, account and cover URL; libraries are thousands of entries.
+    private val targets = ConcurrentHashMap<Triple<Source, String, String>, String>()
+    private val covers = ConcurrentHashMap<String, Float>()
+
     override fun cachedPath(book: Book, configurations: List<SourceConfiguration>): String? {
-        val target = target(book, configurations) ?: return null
-        return target.takeIf { it.isFile && it.length() > 0 }?.absolutePath
+        val path = target(book, configurations)?.path ?: return null
+        val state = covers.getOrPut(path) { File(path).let { if (it.isFile && it.length() > 0) UNKNOWN else MISSING } }
+        return path.takeIf { state != MISSING }
     }
+
+    override fun cachedAspectRatio(path: String): Float? = covers[path]?.takeIf { it > 0f }
 
     override suspend fun prepare(books: List<Book>, configurations: List<SourceConfiguration>) = withContext(Dispatchers.IO) {
         val batchEpochs = epochs.mapValues { it.value.get() }
@@ -87,6 +97,9 @@ class DefaultArtworkRepository(
                 }
                 if (epoch != epochs.getValue(book.coverSource).get()) continue
                 destination.setLastModified(System.currentTimeMillis())
+                covers[destination.path] = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                    .also { BitmapFactory.decodeFile(destination.path, it) }
+                    .let { if (it.outWidth > 0 && it.outHeight > 0) it.outWidth.toFloat() / it.outHeight else UNKNOWN }
                 // Pre-decode the first visible covers; memory stays bounded even with a large source library.
                 if (selected.indexOf(book to destination) < 8) {
                     imageLoader.execute(ImageRequest.Builder(appContext).data(destination).size(480, 720).allowHardware(false).build())
@@ -101,6 +114,7 @@ class DefaultArtworkRepository(
         withContext(Dispatchers.IO) {
             gate.withLock {
                 directory.listFiles()?.filter { it.name.startsWith(source.name.lowercase() + "_") }?.forEach { it.delete() }
+                covers.clear()
                 imageLoader.memoryCache?.clear()
             }
         }
@@ -116,9 +130,12 @@ class DefaultArtworkRepository(
             if (!CwaClient.safeWithinBase(origin, url)) return null
         }
         val account = config?.accountId ?: "public"
-        val key = MessageDigest.getInstance("SHA-256").digest((account + "\n" + url).toByteArray())
-            .joinToString("") { "%02x".format(it) }
-        return File(directory, book.coverSource.name.lowercase() + "_" + key + ".jpg")
+        val path = targets.getOrPut(Triple(book.coverSource, account, url.toString())) {
+            val key = MessageDigest.getInstance("SHA-256").digest((account + "\n" + url).toByteArray())
+                .joinToString("") { "%02x".format(it) }
+            File(directory, book.coverSource.name.lowercase() + "_" + key + ".jpg").path
+        }
+        return File(path)
     }
 
     private suspend fun download(original: HttpUrl, authorization: String?, credentialBase: HttpUrl?): ByteArray {
@@ -205,7 +222,7 @@ class DefaultArtworkRepository(
         for (file in all.sortedBy { if (it.absolutePath in retained) 1 else 0 }) {
             if (count <= MAX_ENTRIES && bytes <= MAX_DISK) break
             val size = file.length()
-            if (file.delete()) { bytes -= size; count-- }
+            if (file.delete()) { bytes -= size; count--; covers.remove(file.path) }
         }
     }
 
@@ -213,6 +230,8 @@ class DefaultArtworkRepository(
         const val MAX_ENTRIES = 120
         const val MAX_DOWNLOAD = 12 * 1024 * 1024L
         const val MAX_DISK = 160 * 1024 * 1024L
+        private const val UNKNOWN = 0f
+        private const val MISSING = -1f
         fun sameOrigin(a: HttpUrl, b: HttpUrl) = a.scheme == b.scheme && a.host == b.host && a.port == b.port
     }
 }

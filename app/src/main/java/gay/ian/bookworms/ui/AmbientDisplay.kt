@@ -43,11 +43,11 @@ internal fun AmbientDisplay(state: LibraryState, data: DisplayCollections, artwo
             }
         }
     }
-    val drift = if (animations) {
-        val transition = rememberInfiniteTransition(label = "Display drift")
-        val value by transition.animateFloat(initialValue = -3f, targetValue = 3f, animationSpec = infiniteRepeatable(tween(60_000, easing = LinearEasing), RepeatMode.Reverse), label = "Horizontal display drift")
-        value
-    } else 0f
+    // Keep the State unread here: offset {} reads it in the layout phase, so drift never recomposes.
+    val drift: State<Float> = if (animations) {
+        rememberInfiniteTransition(label = "Display drift")
+            .animateFloat(initialValue = -3f, targetValue = 3f, animationSpec = infiniteRepeatable(tween(60_000, easing = LinearEasing), RepeatMode.Reverse), label = "Horizontal display drift")
+    } else remember { mutableFloatStateOf(0f) }
     LaunchedEffect(Unit) { focus.requestFocus() }
     LaunchedEffect(started, state.preferences.sessionMinutes) {
         while (true) {
@@ -60,7 +60,7 @@ internal fun AmbientDisplay(state: LibraryState, data: DisplayCollections, artwo
     val frame = DisplayTimeline.frame(minute.toLong() * 60_000, state.preferences.viewMinutes, state.preferences.sessionMinutes, destinations.size)
     val destination = destinations.getOrNull(frame.viewIndex) ?: Destination.SHELF
     Box(Modifier.fillMaxSize().background(Color(0xFF151411)).focusRequester(focus).focusable()) {
-        Column(Modifier.fillMaxSize().padding(horizontal = 48.dp, vertical = 32.dp).offset { IntOffset(drift.dp.roundToPx(), 0) }, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Column(Modifier.fillMaxSize().padding(horizontal = 48.dp, vertical = 32.dp).offset { IntOffset(drift.value.dp.roundToPx(), 0) }, verticalArrangement = Arrangement.spacedBy(12.dp)) {
             if (state.sample) Text("Fictional sample library", color = Color(0xFFBBAF9B), style = MaterialTheme.typography.labelMedium)
             when (destination) {
                 Destination.FOLLOWING -> {
@@ -80,9 +80,9 @@ internal fun AmbientDisplay(state: LibraryState, data: DisplayCollections, artwo
                 }
                 Destination.COMPARISON -> {
                     Text("Your shelf", color = Color(0xFFD9D0BF), style = MaterialTheme.typography.titleSmall)
-                    AmbientBooks(data.mine.map { it.book }, state, artwork, minute, Modifier.weight(1f))
+                    AmbientBooks(remember(data.mine) { data.mine.map { it.book } }, state, artwork, minute, Modifier.weight(1f))
                     Text(state.readerName() ?: "Followed reader", color = Color(0xFFD9D0BF), style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    AmbientBooks(data.theirs.map { it.book }, state, artwork, minute, Modifier.weight(1f))
+                    AmbientBooks(remember(data.theirs) { data.theirs.map { it.book } }, state, artwork, minute, Modifier.weight(1f))
                 }
                 Destination.SHARED -> {
                     val shared = data.shared.getOrNull(minute % data.shared.size.coerceAtLeast(1))
