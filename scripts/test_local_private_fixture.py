@@ -28,6 +28,7 @@ class PrivateFixtureTests(unittest.TestCase):
             "schemaVersion": 1, "preparedAt": 1700000000000,
             "owner": {"id": 10, "username": "fictional"}, "preferences": {"count": 20},
             "books": [book],
+            "series": [{"id": 30, "name": "A Fictional Cycle", "books": [{"id": 100, "title": "The Token of Friendship", "position": 1}]}],
             "social": {
                 "ownerId": "10", "following": [{"id": 20}],
                 "activities": [{"id": 1, "book": book}],
@@ -50,7 +51,7 @@ class PrivateFixtureTests(unittest.TestCase):
     def test_valid_fixture_returns_only_summary_and_fingerprint(self):
         result = self.load()
         self.assertEqual({k: v for k, v in result.items() if k != "fingerprint"}, {
-            "preparedAt": 1700000000000, "books": 1, "following": 1, "activities": 1,
+            "preparedAt": 1700000000000, "books": 1, "series": 1, "following": 1, "activities": 1,
             "ownRated": 1, "comparisonBooks": 1, "artworkCount": 1, "warnings": 0,
         })
         self.assertRegex(result["fingerprint"], r"^[0-9a-f]{64}$")
@@ -63,6 +64,22 @@ class PrivateFixtureTests(unittest.TestCase):
         self.cover.unlink()
         self.write()
         self.assertEqual(self.load()["artworkCount"], 0)
+
+    def test_snapshot_without_series_is_valid(self):
+        del self.fixture["series"]
+        self.write()
+        self.assertEqual(self.load()["series"], 0)
+
+    def test_rejects_invalid_series(self):
+        for change in ({"id": 0}, {"id": True}, {"name": " "}, {"name": None}, {"books": None},
+                       {"books": [{"id": -1, "title": "Invalid"}]}, {"books": [{"id": 101, "title": ""}]}):
+            with self.subTest(change=change):
+                before = copy.deepcopy(self.fixture["series"])
+                self.fixture["series"][0].update(change)
+                self.write()
+                with self.assertRaises(PrivateFixtureError):
+                    self.load()
+                self.fixture["series"] = before
 
     def test_ordinary_book_text_about_tokens_is_allowed(self):
         self.fixture["books"][0]["description"] = "The character loses a token and password in the story."

@@ -18,5 +18,8 @@ class MainActivity : ComponentActivity() {
         }
         val container = (application as BookwormsApplication).container
         setContent { BookwormsApp(container.repository, container.artwork, container.hardcoverLink) }
+        // The content covers the whole window in every state, so the theme background only serves the
+        // starting window; left under the content, it adds a full-screen fill to every frame.
+        window.setBackgroundDrawable(null)
     }
 }

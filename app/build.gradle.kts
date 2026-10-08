@@ -32,11 +32,23 @@ android {
     testOptions { unitTests.isIncludeAndroidResources = true }
     packaging { resources.excludes += setOf("/META-INF/{AL2.0,LGPL2.1}") }
     lint { abortOnError = true; checkReleaseBuilds = true }
+    // Room migration tests read the exported schemas.
+    sourceSets.getByName("androidTest").assets.srcDir("$projectDir/schemas")
 }
 kotlin { compilerOptions { jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17) } }
 ksp { arg("room.schemaLocation", "$projectDir/schemas") }
 
 baselineProfile { automaticGenerationDuringBuild = false }
+
+// ART compiles only hot (H) methods ahead of time. Captures mark most methods startup or
+// post-startup only, so their code would run interpreted until the TV profiles it; mark them hot.
+val generatedProfiles = layout.projectDirectory.dir("src/release/generated/baselineProfiles")
+tasks.matching { it.name == "copyReleaseBaselineProfileIntoSrc" }.configureEach {
+    doLast {
+        val profile = generatedProfiles.file("baseline-prof.txt").asFile
+        profile.writeText(profile.readText().replace(Regex("(?m)^(?=[SP]+L.*->)"), "H"))
+    }
+}
 
 dependencies {
     baselineProfile(project(":baselineprofile"))

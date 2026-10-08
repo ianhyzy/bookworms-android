@@ -10,9 +10,10 @@
     <string name="hardcover_paste_help">Select the token field below to open the TV keyboard. In the Google TV phone remote, open the keyboard and paste your token. Press Back on the TV remote to close the keyboard, then select Verify and connect. You can also type with the TV remote.</string>
     <string name="hardcover_token_help">Use a Personal Access Token from hardcover.app/account/api. Your token is encrypted and stored only on this TV.</string>
     <string name="hardcover_setup_instructions">Setup instructions</string>
-    <string name="hardcover_link_title">Connect Hardcover</string>
-    <string name="hardcover_link_steps">1. On your phone or computer, go to hardcover.app/link or scan the QR code.\n2. Enter the code below and select Authorize.\n3. Bookworms connects automatically after you approve.</string>
-    <string name="hardcover_link_qr_description">QR code: open hardcover.app/link on your phone</string>
+    <string name="hardcover_link_title">Sign in to Hardcover</string>
+    <string name="hardcover_link_reverify">Sign in again with the same Hardcover account to resume syncing.</string>
+    <string name="hardcover_link_instructions">Scan the code with your phone, or go to hardcover.app/link and enter:</string>
+    <string name="hardcover_link_qr_description">QR code that opens hardcover.app/link</string>
     <string name="hardcover_new_code">Get a new code</string>
     <string name="hardcover_use_token">Use an access token instead</string>
 </resources>

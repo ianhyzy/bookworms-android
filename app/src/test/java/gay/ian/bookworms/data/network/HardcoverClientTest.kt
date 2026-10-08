@@ -21,6 +21,8 @@ class HardcoverClientTest {
     private fun enqueue(data: String) { server.enqueue(MockResponse().setHeader("Content-Type", "application/json").setBody("{\"data\":$data}")) }
     private fun owner() = enqueue("""{"me":[{"id":9007199254740991,"username":"reader","name":"Test Reader"}]}""")
     private fun row(id: Int, bookId: Long = id.toLong()) = """{"id":$id,"book":{"id":$bookId,"title":"Book $id"}}"""
+    private fun noBlocks() = enqueue("""{"user_blocks":[]}""")
+    private fun body() = Json.parseToJsonElement(server.takeRequest().body.readUtf8()).jsonObject
     private suspend fun expectFailure(kind: SourceFailure.Kind, action: suspend () -> Unit) {
         try { action(); fail("Expected $kind") } catch (error: SourceFailure) { assertEquals(kind, error.kind) }
     }
@@ -37,6 +39,114 @@ class HardcoverClientTest {
         val owner = client.owner(token)!!
         assertEquals(Triple(9L, "Test Reader", "https://images.test/me.jpg"), Triple(owner.id, owner.name, owner.avatarUrl))
         assertTrue(server.takeRequest().body.readUtf8().contains("SocialOwner"))
+    }
+    @Test fun `community reviews skip empty text and show private reviewers anonymously`() = runBlocking {
+        noBlocks()
+        enqueue("""{"user_books":[
+          {"id":1,"rating":4.5,"review":"<p>Loved it</p>","review_has_spoilers":false,"user":{"id":9,"username":"reader","name":"A Reader"}},
+          {"id":2,"rating":2,"review":"Twist ending","review_has_spoilers":true,"user":null},
+          {"id":3,"rating":3,"review":"   ","user":{"id":10,"username":"blank"}}
+        ]}""")
+        val reviews = client.reviews(token, 42, 1)
+        assertEquals(listOf(1L, 2L), reviews.map { it.id })
+        assertEquals("Loved it", reviews[0].text)
+        assertEquals("Hardcover reader", reviews[1].reader.name)
+        assertTrue(reviews[1].spoiler)
+        server.takeRequest()
+        val request = body()
+        assertEquals(42, request["variables"]!!.jsonObject["book"]!!.jsonPrimitive.int)
+        assertEquals(JsonArray(emptyList()), request["variables"]!!.jsonObject["blocked"])
+        assertTrue(request["query"]!!.jsonPrimitive.content.contains("limit: 50"))
+    }
+    @Test fun `community reviews preserve likes and hide unknown spoilers`() = runBlocking {
+        noBlocks()
+        enqueue("""{"user_books":[{"id":1,"review":"A surprise","likes_count":12}]}""")
+        val review = client.reviews(token, 42, 1).single()
+        assertEquals(12, review.likes)
+        assertTrue(review.spoiler)
+    }
+    @Test fun `community reviews leave out blocked readers even without profiles`() = runBlocking {
+        enqueue("""{"user_blocks":[{"id":1,"blocked_user_id":3}]}""")
+        enqueue("""{"user_books":[
+          {"id":10,"review":"Kept","user_id":2,"user":{"id":2,"username":"two"}},
+          {"id":11,"review":"Blocked","user_id":3,"user":{"id":3,"username":"three"}},
+          {"id":12,"review":"Blocked without a profile","user_id":3,"user":null},
+          {"id":13,"review":"No reviewer IDs","user":null}
+        ]}""")
+        val reviews = client.reviews(token, 42, 9007199254740991)
+        assertEquals(listOf(10L, 13L), reviews.map { it.id })
+        assertEquals("Hardcover reader", reviews[1].reader.name)
+        val blocks = body()
+        assertTrue(blocks["query"]!!.jsonPrimitive.content.startsWith("query SocialBlocked"))
+        assertEquals(9007199254740991L, blocks["variables"]!!.jsonObject["user"]!!.jsonPrimitive.long)
+        val request = body()
+        assertTrue(request["query"]!!.jsonPrimitive.content.contains("user_id user {"))
+        assertTrue(request["query"]!!.jsonPrimitive.content.contains("user_id: {_nin: \$blocked}"))
+        assertEquals(listOf(3L), request["variables"]!!.jsonObject["blocked"]!!.jsonArray.map { it.jsonPrimitive.long })
+    }
+    @Test fun `following leaves out blocked readers after reading the complete block list`() = runBlocking {
+        enqueue("{\"user_blocks\":[" + (1..100).joinToString(",") { "{\"id\":$it,\"blocked_user_id\":${1000 + it}}" } + "]}")
+        enqueue("""{"user_blocks":[{"id":101,"blocked_user_id":3},{"id":102,"blocked_user_id":null}]}""")
+        enqueue("""{"followed_users":[{"followed_user":{"id":2,"username":"b"}},{"followed_user":{"id":3,"username":"c"}},{"followed_user":{"id":4,"username":"d"}}]}""")
+        assertEquals(listOf(2L, 4L), client.following(token, 1).map { it.id })
+        val first = body()
+        val second = body()
+        assertEquals(listOf(0, 100), listOf(first, second).map { it["variables"]!!.jsonObject["offset"]!!.jsonPrimitive.int })
+        assertFalse(first["query"]!!.jsonPrimitive.content.contains("mutation"))
+        assertTrue(body()["query"]!!.jsonPrimitive.content.startsWith("query SocialFollowing"))
+    }
+    @Test fun `a block list that cannot load fails following and reviews instead of showing everyone`() = runBlocking {
+        enqueue("""{"user_blocks":null}""")
+        expectFailure(SourceFailure.Kind.INVALID_DATA) { client.following(token, 1) }
+        server.enqueue(MockResponse().setResponseCode(403))
+        expectFailure(SourceFailure.Kind.PERMISSION) { client.reviews(token, 42, 1) }
+        server.enqueue(MockResponse().setResponseCode(403))
+        expectFailure(SourceFailure.Kind.PERMISSION) { client.activities(token, 1) }
+        assertEquals(3, server.requestCount)
+    }
+    @Test fun `social library requests device language editions and preserves review likes`() = runBlocking {
+        val localized = HardcoverClient(endpoint = server.url("/graphql").toString(), pacingMillis = 0, language = "fr")
+        enqueue("""{"user_books":[{"id":1,"rating":4,"review":"Good","likes_count":7,
+          "book":{"id":42,"title":"Example","editions":[{"image":{"url":"https://images.test/french.jpg","width":600,"height":900}}]},
+          "edition":{"language":{"code2":"en"},"image":{"url":"https://images.test/english.jpg","width":1000,"height":1500}}}]}""")
+        val rated = localized.ratedBooks(token, 1).single()
+        assertEquals(7, rated.likes)
+        assertEquals("https://images.test/french.jpg", rated.book.coverUrl)
+        val request = Json.parseToJsonElement(server.takeRequest().body.readUtf8()).jsonObject
+        assertEquals("fr", request["variables"]!!.jsonObject["language"]!!.jsonPrimitive.content)
+        assertTrue(request["query"]!!.jsonPrimitive.content.contains("limit: 5"))
+    }
+    @Test fun `server errors and dropped responses retry, then give up`() = runBlocking {
+        val retrying = HardcoverClient(endpoint = server.url("/graphql").toString(), pacingMillis = 0, retryDelaysMillis = listOf(0, 0))
+        server.enqueue(MockResponse().setResponseCode(503))
+        server.enqueue(MockResponse().setResponseCode(502))
+        owner()
+        assertEquals(9007199254740991L, retrying.verify(token).id)
+        repeat(3) { server.enqueue(MockResponse().setResponseCode(500)) }
+        expectFailure(SourceFailure.Kind.NETWORK) { retrying.verify(token) }
+        assertEquals(6, server.requestCount)
+    }
+    @Test fun `short rate limits retry after their wait and long ones end the request`() = runBlocking {
+        val retrying = HardcoverClient(endpoint = server.url("/graphql").toString(), pacingMillis = 0, retryDelaysMillis = listOf(0, 0))
+        server.enqueue(MockResponse().setResponseCode(429).setHeader("Retry-After", "1"))
+        owner()
+        assertEquals(9007199254740991L, retrying.verify(token).id)
+        server.enqueue(MockResponse().setResponseCode(429).setHeader("Retry-After", "120"))
+        expectFailure(SourceFailure.Kind.RATE_LIMIT) { retrying.verify(token) }
+        assertEquals(3, server.requestCount)
+    }
+    @Test fun `covers consider other editions, demote foreign logged editions, and fall back to square art`() {
+        fun image(name: String, width: Int?, height: Int?) = buildJsonObject {
+            put("url", "https://images.test/$name.jpg"); width?.let { put("width", it) }; height?.let { put("height", it) }
+        }
+        val url = { name: String -> "https://images.test/$name.jpg" }
+        // A popular edition's portrait cover beats square audiobook art on the reader's edition.
+        assertEquals(url("popular"), HardcoverClient.coverUrls(image("edition", 1000, 1000), image("book", 100, 100), listOf(image("popular", 600, 900))).first)
+        // A logged edition in another language loses to any other usable cover.
+        assertEquals(url("book"), HardcoverClient.coverUrls(image("edition", 800, 1200), image("book", 400, 600), editionInLanguage = false).first)
+        assertEquals(url("edition"), HardcoverClient.coverUrls(image("edition", 800, 1200), null, editionInLanguage = false).first)
+        // With no portrait cover, the largest square image of at least 300 pixels is used.
+        assertEquals(url("square"), HardcoverClient.coverUrls(image("small", 300, 300), image("square", 800, 800)).first)
     }
     @Test fun `account verification only needs core account scope`() = runBlocking {
         enqueue("{\"me\":[{\"id\":123}]}")
@@ -59,21 +169,100 @@ class HardcoverClientTest {
         assertEquals(100, second["variables"]!!.jsonObject["offset"]!!.jsonPrimitive.int)
         assertFalse(first["query"]!!.jsonPrimitive.content.contains("mutation"))
     }
-    @Test fun `reading edition overrides generic edition and reread keeps most recent completion`() = runBlocking {
+    @Test fun `reading edition overrides generic edition, reread keeps most recent completion, and author names collapse spaces and repeats`() = runBlocking {
         owner()
         enqueue("""{"user_books":[
-          {"id":1,"rating":4.5,"last_read_date":"2025-01-01","book":{"id":42,"title":"A Book","pages":100,"image":{"url":"https://images.test/base.jpg"}},
+          {"id":1,"rating":4.5,"last_read_date":"2025-01-01","book":{"id":42,"title":"A Book","pages":100,
+           "cached_contributors":[{"author":{"name":"Ada Quill"}},{"author":{"name":" Bo    Fenwick"}},{"author":{"name":"Ada  Quill"}}],"image":{"url":"https://images.test/base.jpg"}},
            "edition":{"pages":200,"reading_format":{"format":"Paperback"}},
            "user_book_reads":[{"finished_at":"2026-08-01","edition":{"pages":300,"reading_format":{"format":"Ebook"},"image":{"url":"https://images.test/read.jpg"}}}]},
           {"id":2,"rating":2,"last_read_date":"2024-01-01","book":{"id":42,"title":"A Book"}}
         ]}""")
         val book = client.library(token).single()
+        // Hardcover can store a name with repeated spaces, and list a contributor twice.
+        assertEquals("Ada Quill, Bo Fenwick", book.author)
         assertEquals(300, book.pageCount)
         assertEquals("Ebook", book.format)
         assertEquals("2026-08-01", book.finishedDate)
         assertEquals("https://images.test/read.jpg", book.coverUrl)
         assertEquals("https://images.test/base.jpg", book.alternateCoverUrl)
         assertEquals(4.5, book.personalRating)
+    }
+    @Test fun `library reads audio length, current reads, and featured series from one fixed document`() = runBlocking {
+        owner()
+        enqueue("""{"user_books":[
+          {"id":1,"status_id":2,"book":{"id":42,"title":"Listening","pages":100,
+            "book_series":[{"featured":false,"position":4,"series":{"id":5}},{"featured":true,"position":2.5,"series":{"id":9007199254740991}}]},
+           "edition":{"pages":null,"audio_seconds":44550,"reading_format":{"format":"Listened"}},
+           "current_read":[{"started_at":"2026-09-22","progress":84.5,"progress_pages":null,"progress_seconds":72505,"edition":{"pages":null,"audio_seconds":85800}}]},
+          {"id":2,"status_id":3,"last_read_date":"2026-01-01","book":{"id":43,"title":"Finished"},
+           "current_read":[{"started_at":"2026-09-01","progress":10}]}
+        ]}""")
+        val books = client.library(token).associateBy { it.id }
+        val reading = books.getValue(42)
+        assertTrue(reading.isReading)
+        assertEquals(0.845, reading.progress!!, 0.0001)
+        assertEquals("2026-09-22", reading.startedDate)
+        assertEquals(44550, reading.audioSeconds)
+        assertEquals("743 minutes", reading.lengthLabel)
+        assertEquals(9007199254740991L to 2.5, reading.seriesId to reading.seriesPosition)
+        val finished = books.getValue(43)
+        assertFalse(finished.isReading)
+        assertNull(finished.progress); assertNull(finished.startedDate); assertNull(finished.seriesId)
+        server.takeRequest()
+        val query = Json.parseToJsonElement(server.takeRequest().body.readUtf8()).jsonObject["query"]!!.jsonPrimitive.content
+        assertTrue(query.contains("current_read: user_book_reads") && query.contains("audio_seconds") && query.contains("book_series { featured position series { id } }"))
+        assertFalse(query.contains("mutation"))
+    }
+    @Test fun `another reader's current read is never kept`() = runBlocking {
+        enqueue("""{"user_books":[{"id":1,"rating":4,"status_id":2,"book":{"id":42,"title":"A Book"},"current_read":[{"progress":50}]}]}""")
+        val book = client.ratedBooks(token, 1).single().book
+        assertFalse(book.isReading)
+        assertNull(book.progress)
+    }
+    @Test fun `current read progress prefers percent, then pages, then seconds, and clamps`() {
+        fun read(vararg values: Pair<String, Number?>, edition: JsonObject? = null) = buildJsonObject {
+            values.forEach { (key, value) -> put(key, value) }; edition?.let { put("edition", it) }
+        }
+        fun length(pages: Int? = null, audio: Int? = null) = buildJsonObject { put("pages", pages); put("audio_seconds", audio) }
+        assertEquals(0.25, HardcoverClient.progress(read("progress_pages" to 50, edition = length(pages = 200)), 100, null)!!, 0.0)
+        assertEquals(0.5, HardcoverClient.progress(read("progress_pages" to 50), 100, null)!!, 0.0)
+        assertEquals(1.0, HardcoverClient.progress(read("progress_pages" to 500), 100, null)!!, 0.0)
+        assertNull(HardcoverClient.progress(read("progress_pages" to null), 100, null))
+        assertNull(HardcoverClient.progress(read("progress_pages" to 10), null, null))
+        assertNull(HardcoverClient.progress(null, 100, 100))
+        assertEquals(0.845, HardcoverClient.progress(read("progress" to 84.5, "progress_pages" to 10), 100, null)!!, 0.0001)
+        assertEquals(0.5, HardcoverClient.progress(read("progress_seconds" to 1800, edition = length(audio = 3600)), null, null)!!, 0.0)
+        assertEquals(0.25, HardcoverClient.progress(read("progress_seconds" to 900), null, 3600)!!, 0.0)
+        assertEquals(1.0, HardcoverClient.progress(read("progress" to 120), 100, null)!!, 0.0)
+        assertNull(HardcoverClient.progress(read("progress" to Double.NaN), 100, null))
+    }
+    @Test fun `series keep one main book per position in order`() {
+        val series = HardcoverClient.normalizeSeries(Json.parseToJsonElement("""{"id":7,"name":"A Fictional Cycle","book_series":[
+          {"position":1,"book":{"id":11,"title":"First","release_year":2024,"image":{"url":"https://images.test/1.jpg"}}},
+          {"position":1,"book":{"id":99,"title":"First (Large Print)"}},
+          {"position":1.5,"book":{"id":15,"title":"A Novella"}},
+          {"position":2,"book":{"id":12,"title":"Second","image":{"url":"http://images.test/2.jpg"}}},
+          {"position":3,"book":null}
+        ]}""").jsonObject)!!
+        assertEquals("A Fictional Cycle", series.name)
+        assertEquals(listOf(11L, 12L), series.books.map { it.id })
+        assertEquals(2024, series.books[0].releaseYear)
+        assertEquals("https://images.test/1.jpg", series.books[0].coverUrl)
+        assertNull(series.books[1].coverUrl)
+        assertNull(HardcoverClient.normalizeSeries(Json.parseToJsonElement("""{"id":8,"name":" "}""").jsonObject))
+    }
+    @Test fun `series load in sorted batches of fifty with a fixed document`() = runBlocking {
+        enqueue("""{"series":[{"id":1,"name":"One","book_series":[]}]}""")
+        enqueue("""{"series":[{"id":51,"name":"Fifty-one","book_series":[]}]}""")
+        assertEquals(listOf(1L, 51L), client.series(token, (51L downTo 1L).toSet()).map { it.id })
+        val first = Json.parseToJsonElement(server.takeRequest().body.readUtf8()).jsonObject
+        val second = Json.parseToJsonElement(server.takeRequest().body.readUtf8()).jsonObject
+        assertEquals((1..50).toList(), first["variables"]!!.jsonObject["ids"]!!.jsonArray.map { it.jsonPrimitive.int })
+        assertEquals(listOf(51), second["variables"]!!.jsonObject["ids"]!!.jsonArray.map { it.jsonPrimitive.int })
+        assertTrue(first["query"]!!.jsonPrimitive.content.startsWith("query ShelfSeries"))
+        assertTrue(client.series(token, emptySet()).isEmpty())
+        assertEquals(2, server.requestCount)
     }
     @Test fun `covers prefer sharp portrait images and reject photos and square art`() {
         fun image(name: String, width: Int?, height: Int?) = buildJsonObject {
@@ -85,10 +274,13 @@ class HardcoverClientTest {
         assertEquals(url("book") to url("edition"), HardcoverClient.coverUrls(image("edition", 400, 600), image("book", 1000, 1500)))
         // Portrait beats a larger landscape image.
         assertEquals(url("edition") to url("book"), HardcoverClient.coverUrls(image("edition", 400, 600), image("book", 3000, 2000)))
-        // Small or nearly square images are never chosen; images without dimensions stay eligible.
+        // Small images lose to full-size covers; images without dimensions stay eligible.
         assertEquals(url("book") to null, HardcoverClient.coverUrls(image("edition", 200, 300), image("book", null, null)))
         assertEquals(url("book") to null, HardcoverClient.coverUrls(image("edition", 1000, 1010), image("book", 600, 900)))
-        assertEquals(null to null, HardcoverClient.coverUrls(image("edition", 100, 150), null))
+        // With no full-size cover, a small portrait image is used; square and landscape art is not.
+        assertEquals(url("edition") to null, HardcoverClient.coverUrls(image("edition", 98, 130), null))
+        assertEquals(url("book") to null, HardcoverClient.coverUrls(image("edition", 200, 200), image("book", 291, 475)))
+        assertEquals(null to null, HardcoverClient.coverUrls(image("edition", 250, 250), image("book", 280, 180)))
     }
     @Test fun `malformed second page does not return a partial snapshot`() = runBlocking {
         owner()
@@ -118,6 +310,7 @@ class HardcoverClientTest {
         assertEquals(1, server.requestCount)
     }
     @Test fun `feed reads status review and conservatively hides unknown spoilers`() = runBlocking {
+        noBlocks()
         enqueue("""{"followed_users":[{"followed_user":{"id":2,"username":"friend"}}]}""")
         enqueue("""{"activities":[{"id":5,"created_at":"2026-09-01","event":"UserBookActivity","likes_count":3,
           "user":{"id":2,"username":"friend"},"book":{"id":10,"title":"Ten"},
@@ -129,10 +322,41 @@ class HardcoverClientTest {
         assertEquals("A good book", activity.review?.text)
         assertTrue(activity.review!!.spoiler)
     }
+    @Test fun `feed books carry catalog details and edition covers from a fixed document`() = runBlocking {
+        val localized = HardcoverClient(endpoint = server.url("/graphql").toString(), pacingMillis = 0, language = "fr")
+        noBlocks()
+        enqueue("""{"followed_users":[{"followed_user":{"id":2,"username":"friend"}}]}""")
+        enqueue("""{"activities":[{"id":5,"created_at":"2026-09-01","event":"RatingActivity","user":{"id":2,"username":"friend"},"data":{"rating":4},
+          "book":{"id":10,"title":"Ten","release_year":2024,"rating":4.2,"ratings_count":12,"ratings_distribution":[{"rating":4,"count":12}],
+            "cached_tags":{"Genre":[{"tag":"Fiction","count":9},{"tag":"Fantasy","count":5}]},
+            "editions":[{"image":{"url":"https://images.test/edition.jpg","width":600,"height":900}}]}}]}""")
+        val book = localized.activities(token, 1).single().book!!
+        assertEquals(listOf<Any?>(2024, 4.2, 12, listOf("Fantasy")), listOf(book.publicationYear, book.communityRating, book.ratingsCount, book.genres))
+        assertEquals(12, book.ratingDistribution[7])
+        assertEquals("https://images.test/edition.jpg", book.coverUrl)
+        repeat(2) { server.takeRequest() }
+        val feed = body()
+        assertEquals("fr", feed["variables"]!!.jsonObject["language"]!!.jsonPrimitive.content)
+        val query = feed["query"]!!.jsonPrimitive.content
+        assertTrue(query.startsWith("query SocialFeed") && query.contains("limit: 100") && query.contains("ratings_distribution") && query.contains("editions("))
+        assertFalse(query.contains("mutation"))
+    }
+    @Test fun `feed keeps the newest event per book and leaves out events without a book`() = runBlocking {
+        noBlocks()
+        enqueue("""{"followed_users":[{"followed_user":{"id":2,"username":"friend"}}]}""")
+        fun event(id: Int, date: String, book: Int?) = "{\"id\":$id,\"created_at\":\"$date\",\"event\":\"RatingActivity\",\"user\":{\"id\":2,\"username\":\"friend\"}," +
+            "\"data\":{\"rating\":5},\"book\":" + (book?.let { "{\"id\":$it,\"title\":\"Book $it\"}" } ?: "null") + "}"
+        val events = listOf(event(1, "2026-09-01", 10), event(2, "2026-09-03", 10), event(3, "2026-09-05", null), event(4, "2026-09-03", 11)) +
+            (5..30).map { event(it, "2026-01-01", it + 100) }
+        enqueue("{\"activities\":[" + events.joinToString(",") + "]}")
+        // Ties order by ID; the limit of 20 applies after older events for the same book are dropped.
+        assertEquals(listOf(4L, 2L) + (30L downTo 13L), client.activities(token, 1).map { it.id })
+    }
     @Test fun `empty follow list does not issue feed query`() = runBlocking {
+        noBlocks()
         enqueue("""{"followed_users":[]}""")
         assertTrue(client.activities(token, 1).isEmpty())
-        assertEquals(1, server.requestCount)
+        assertEquals(2, server.requestCount)
     }
     @Test fun `social library retains full rated collection and review spoiler flag`() = runBlocking {
         enqueue("""{"user_books":[{"id":1,"rating":5,"review":"<p>Hello &amp; goodbye.</p>","review_has_spoilers":false,"last_read_date":"2026-01-01","book":{"id":4,"title":"Four"}}]}""")
@@ -177,16 +401,17 @@ class HardcoverClientTest {
     }
     @Test fun `large following list retains newest activities from every feed chunk`() = runBlocking {
         fun followers(ids: IntRange) = "{\"followed_users\":[" + ids.joinToString(",") { "{\"followed_user\":{\"id\":$it,\"username\":\"reader$it\"}}" } + "]}"
+        noBlocks()
         enqueue(followers(1..100))
         enqueue(followers(101..200))
         enqueue(followers(201..201))
-        fun event(id: Int, date: String) = "{\"id\":$id,\"created_at\":\"$date\",\"event\":\"RatingActivity\",\"user\":{\"id\":$id,\"username\":\"reader$id\"},\"data\":{\"rating\":5}}"
+        fun event(id: Int, date: String) = "{\"id\":$id,\"created_at\":\"$date\",\"event\":\"RatingActivity\",\"user\":{\"id\":$id,\"username\":\"reader$id\"},\"data\":{\"rating\":5},\"book\":{\"id\":$id,\"title\":\"Book $id\"}}"
         enqueue("{\"activities\":[" + (1..20).joinToString(",") { event(it, "2026-01-01") } + "]}")
         enqueue("{\"activities\":[" + event(201, "2026-09-01") + "]}")
         val activities = client.activities(token, 999)
         assertEquals(20, activities.size)
         assertEquals(201L, activities.first().id)
-        assertEquals(5, server.requestCount)
+        assertEquals(6, server.requestCount)
     }
     @Test fun `reviews are bounded inert text without image or link markup`() {
         assertEquals("A link and image", cleanReview("A [link](https://example.test) and ![image](https://example.test/private.jpg)<script>ignored()</script>"))

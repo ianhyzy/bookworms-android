@@ -8,7 +8,7 @@ For hardware testing through Google Play, follow [Internal testing](INTERNAL_TES
 
 1. Run the local checks and TV instrumentation described in [testing](TESTING.md).
 2. Generate the Baseline Profile, build the optimized release bundle, and run `scripts/verify-release.py` on that exact artifact.
-3. Test a release-equivalent build on a physical Android/Google TV. Cover remote focus, accessibility, source login, offline recovery, authenticated covers, restore, and display lifecycle.
+3. Test a release-equivalent build on a physical Android/Google TV. Cover remote focus, accessibility, source login, offline recovery, authenticated covers, and display lifecycle.
 4. Sign with the existing upload key using the [local signing helper](INTERNAL_TESTING.md#signing) or Android Studio. Never regenerate the key for routine updates or commit a keystore, password, or token. Keep a secure backup of the signing key and record its certificate fingerprint.
 5. Validate the signed Android App Bundle and its manifest with Play Console when upload is authorized. App bundles are required for TV distribution. Verify target SDK eligibility, both ARM architectures for any bundled native libraries, and 16 KB page compatibility.
 

@@ -25,7 +25,8 @@ class RepositoryStorageTest {
     private val artwork = FakeArtwork()
     private var time = 1_000_000L
     private var cwaCalls = 0
-    private val shelfOnly = Preferences(enabledViews = setOf(Destination.SHELF))
+    // Already offered Year in Review and Friends' Picks, so saving it does not add those views.
+    private val shelfOnly = Preferences(enabledViews = setOf(Destination.SHELF), yearInReviewOffered = true, friendsPicksOffered = true)
     private val json = Json { encodeDefaults = true }
 
     @Before fun setup() = runBlocking {
@@ -40,6 +41,21 @@ class RepositoryStorageTest {
     private fun createRepository() = DefaultLibraryRepository(database, preferences, credentials, source,
         object : CwaGateway { override suspend fun library(server: String, username: String, password: String): List<Book> { cwaCalls++; return emptyList() } },
         artwork, now = { time })
+
+    @Test fun communityReviewsCannotReturnAfterDisconnect() = runBlocking {
+        repository.connectHardcover("fixture")
+        val started = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        source.beforeReviews = { started.complete(Unit); release.await() }
+        val reviews = async { repository.communityReviews(repository.state.value.books.first()) }
+        started.await()
+        repository.disconnect(Source.HARDCOVER)
+        release.complete(Unit)
+        try {
+            reviews.await()
+            fail("Reviews from the disconnected account must be discarded")
+        } catch (_: CancellationException) { }
+    }
 
     @Test fun sampleSocialDataDoesNotPersistOrLeakIntoConnectedAccount() = runBlocking {
         assertTrue(repository.state.value.sample)
@@ -101,15 +117,19 @@ class RepositoryStorageTest {
         assertNull(credentials.read(Source.HARDCOVER))
         assertTrue(Source.HARDCOVER in artwork.invalidated)
     }
-    @Test fun restoredAccountRequiresIdentityMatchAndContainsNoCredential() = runBlocking {
+    @Test fun loginNeedingVerificationReconnectsOnlyItsOwnAccount() = runBlocking {
         repository.connectHardcover("fixture")
-        val archive = repository.inspectBackup(repository.exportBackup())
-        repository.restoreBackup(archive)
+        // The saved login now belongs to another reader, so sync marks the source for verification.
+        source.reader = Reader(99, "different")
+        repository.refresh(manual = true)
         assertTrue(repository.state.value.configurations.single().requiresVerification)
-        assertNull(credentials.read(Source.HARDCOVER))
+        // Sync skips it, even after the manual cooldown and with its own reader signed in again.
+        source.reader = Reader(7, "fictional")
+        time += DefaultLibraryRepository.MANUAL_COOLDOWN
         val before = source.libraryCalls
         repository.refresh(manual = true)
         assertEquals(before, source.libraryCalls)
+        assertTrue(repository.state.value.configurations.single().requiresVerification)
         source.reader = Reader(99, "different")
         try { repository.connectHardcover("different fixture"); fail("Expected account mismatch") }
         catch (_: SourceFailure) { }
@@ -118,23 +138,6 @@ class RepositoryStorageTest {
         source.reader = Reader(7, "same")
         repository.connectHardcover("same fixture")
         assertFalse(repository.state.value.configurations.single().requiresVerification)
-    }
-    @Test fun pendingRestoreRollsBackBothStoresOnRestart() = runBlocking {
-        repository.connectHardcover("fixture")
-        val oldRows = database.records().sources()
-        val previous = buildJsonObject {
-            put("preferences", json.encodeToJsonElement(shelfOnly))
-            put("sources", json.encodeToJsonElement(oldRows))
-            put("social", JsonNull)
-        }
-        database.records().putJournal(RestoreJournal(previous = previous.toString()))
-        database.records().clearSources()
-        preferences.update(Preferences(count = 3))
-        val restarted = createRepository()
-        restarted.initialize()
-        assertEquals("7", restarted.state.value.configurations.single().accountId)
-        assertEquals(shelfOnly, restarted.state.value.preferences)
-        assertNull(database.records().journal())
     }
     @Test fun socialIsFetchedOnlyWhenEnabled() = runBlocking {
         repository.connectHardcover("fixture")
@@ -228,7 +231,8 @@ class RepositoryStorageTest {
         assertEquals(listOf(7L, 8L), source.ratedCalls)
         assertEquals(1, state.social!!.ownBooks.size)
         assertEquals(1, state.social.readerBooks[8]!!.size)
-        assertEquals(setOf(Destination.FOLLOWING), state.socialErrors.keys)
+        // Default preferences include Friends' Picks, which also reads the feed.
+        assertEquals(setOf(Destination.FOLLOWING, Destination.FRIENDS_PICKS), state.socialErrors.keys)
         assertFalse(state.socialErrors.toString().contains("private fixture detail"))
         repository.refresh()
         assertEquals(1, source.activitiesCalls)
@@ -245,7 +249,73 @@ class RepositoryStorageTest {
         assertEquals(0L, state.social.activitiesSyncedAt)
         assertFalse(state.social.ownBooks.isEmpty())
         assertFalse(state.social.readerBooks[8]!!.isEmpty())
-        assertEquals(setOf(Destination.FOLLOWING), state.socialErrors.keys)
+        assertEquals(setOf(Destination.FOLLOWING, Destination.FRIENDS_PICKS), state.socialErrors.keys)
+    }
+    @Test fun friendsPicksSyncsUpToTenReadersAndTurningItOffPrunesThemWithoutADownload() = runBlocking {
+        repository.connectHardcover("fixture")
+        source.readers = (8L..19L).map { Reader(it, "reader$it") }
+        val views = setOf(Destination.SHELF, Destination.COMPARISON, Destination.FRIENDS_PICKS)
+        repository.updatePreferences(shelfOnly.copy(enabledViews = views, readerId = 8))
+        // Following, the feed, the reader's own library, then the selected reader and the first ten followed readers without feed activity.
+        assertEquals(1, source.activitiesCalls)
+        assertEquals(listOf(7L) + (8L..17L), source.ratedCalls)
+        assertEquals((8L..17L).toSet(), repository.state.value.social!!.readerBooks.keys)
+        // Reader 8 is still fresh, so turning Friends' Picks off only drops the other libraries.
+        repository.updatePreferences(shelfOnly.copy(enabledViews = views - Destination.FRIENDS_PICKS, readerId = 8))
+        assertEquals(listOf(7L) + (8L..17L), source.ratedCalls)
+        assertEquals(setOf(8L), repository.state.value.social!!.readerBooks.keys)
+        assertEquals(setOf(8L), repository.state.value.social!!.readerSyncedAt.keys)
+        // With no social view on, no reader library remains.
+        repository.updatePreferences(shelfOnly.copy(readerId = 8))
+        assertTrue(repository.state.value.social!!.readerBooks.isEmpty())
+        assertTrue(repository.state.value.social!!.readerSyncedAt.isEmpty())
+    }
+    @Test fun picksOnlyReaderKeepsHighRatingsAndComparisonDownloadsItsFullLibrary() = runBlocking {
+        repository.connectHardcover("fixture")
+        source.rated = listOf(
+            RatedBook(Book(1, "Fictional loved book"), rating = 4.5, review = Review("A fictional review.")),
+            RatedBook(Book(2, "Fictional middling book"), rating = 3.0),
+        )
+        repository.updatePreferences(shelfOnly.copy(enabledViews = setOf(Destination.SHELF, Destination.FRIENDS_PICKS)))
+        val picksOnly = repository.state.value.social!!
+        assertEquals(listOf(1L), picksOnly.readerBooks.getValue(8).map { it.book.id })
+        assertNull(picksOnly.readerBooks.getValue(8).single().review)
+        assertEquals(setOf(8L), picksOnly.pickOnlyReaders)
+        // Reader 8's daily gate is fresh, but Compare Shelves needs every rating.
+        repository.updatePreferences(shelfOnly.copy(enabledViews = setOf(Destination.SHELF, Destination.COMPARISON, Destination.FRIENDS_PICKS), readerId = 8))
+        assertEquals(listOf(7L, 8L, 8L), source.ratedCalls)
+        val full = repository.state.value.social!!
+        assertEquals(listOf(1L, 2L), full.readerBooks.getValue(8).map { it.book.id })
+        assertTrue(full.pickOnlyReaders.isEmpty())
+    }
+    @Test fun pickReaderFailureClearsWhenThatReaderLeavesTheSyncedSet() = runBlocking {
+        repository.connectHardcover("fixture")
+        source.readers = listOf(Reader(8, "kept"), Reader(9, "unfollowed"))
+        source.ratedFailures[9] = SourceFailure(SourceFailure.Kind.NETWORK, "private fixture detail")
+        repository.updatePreferences(shelfOnly.copy(enabledViews = setOf(Destination.SHELF, Destination.FRIENDS_PICKS)))
+        assertEquals(setOf(Destination.FRIENDS_PICKS), repository.state.value.socialErrors.keys)
+        source.readers = listOf(Reader(8, "kept"))
+        time += DefaultLibraryRepository.FRESHNESS
+        repository.refresh()
+        assertTrue(repository.state.value.socialErrors.isEmpty())
+    }
+    @Test fun failedSeriesRequestKeepsTheSameAccountsSeriesQuietly() = runBlocking {
+        source.books = listOf(Book(1, "Fictional series book", isRead = true, seriesId = 5, seriesPosition = 1.0))
+        source.series = listOf(SeriesInfo(5, "Fictional cycle", listOf(SeriesInfo.SeriesBook(1, "Fictional series book", 1.0), SeriesInfo.SeriesBook(2, "Fictional sequel", 2.0))))
+        repository.connectHardcover("fixture")
+        assertEquals(setOf(5L), repository.state.value.series.keys)
+        source.seriesFailure = SourceFailure(SourceFailure.Kind.NETWORK, "private fixture detail")
+        time += DefaultLibraryRepository.FRESHNESS
+        repository.refresh()
+        assertEquals(2, source.libraryCalls)
+        assertNull(repository.state.value.message)
+        val restarted = createRepository()
+        restarted.initialize()
+        assertEquals(source.series, restarted.state.value.series.values.toList())
+        // Another account never inherits the previous account's series.
+        source.reader = Reader(99, "another")
+        repository.connectHardcover("another fixture")
+        assertTrue(repository.state.value.series.isEmpty())
     }
     @Test fun newReaderDoesNotInheritPreviousReadersFailureBackoff() = runBlocking {
         repository.connectHardcover("fixture")
@@ -326,10 +396,8 @@ class RepositoryStorageTest {
         val row = SourceRow("HARDCOVER", "{}", payload)
         database.records().putSource(row)
         database.records().putSocial(SocialRow(payload = payload))
-        database.records().putJournal(RestoreJournal(previous = payload))
         assertEquals(row, database.records().sources().single())
         assertEquals(payload, database.records().social()!!.payload)
-        assertEquals(payload, database.records().journal()!!.previous)
     }
     @Test fun largeLibraryAndSocialSnapshotsSurviveOfflineRestart() = runBlocking {
         repository.connectHardcover("fixture")
@@ -347,17 +415,6 @@ class RepositoryStorageTest {
         assertEquals(1, source.libraryCalls)
         assertEquals(books.first().description, restarted.state.value.books.first { it.id == 1L }.description)
     }
-    @Test fun invalidRestoreCannotChangeCurrentData() = runBlocking {
-        repository.connectHardcover("fixture")
-        val before = repository.state.value.snapshots
-        try {
-            repository.restoreBackup(BackupArchive(schemaVersion = 99, exportedAt = time, preferences = Preferences(), configurations = emptyList(), snapshots = emptyList()))
-            fail("Expected validation failure")
-        } catch (_: IllegalArgumentException) { }
-        assertEquals(before, repository.state.value.snapshots)
-        assertEquals("fixture", credentials.read(Source.HARDCOVER))
-    }
-
     private class FakeCredentials : CredentialRepository {
         private val values = mutableMapOf<Source, String>()
         var afterWrite: suspend () -> Unit = {}
@@ -383,6 +440,15 @@ class RepositoryStorageTest {
         val ratedCalls = mutableListOf<Long>()
         val ratedFailures = mutableMapOf<Long, Exception>()
         var readers = listOf(Reader(8, "reader"))
+        var rated = listOf(RatedBook(Book(1, "Fictional shared book"), rating = 4.0))
+        var books = listOf(Book(1, "Fictional test book", isRead = true))
+        var series = emptyList<SeriesInfo>()
+        var seriesFailure: Exception? = null
+        var beforeReviews: suspend () -> Unit = {}
+        override suspend fun reviews(token: String, bookId: Long, ownerId: Long): List<CommunityReview> {
+            beforeReviews()
+            return SampleLibrary.reviews
+        }
         var beforeLibrary: suspend () -> Unit = {}
         var beforeRated: suspend (Long) -> Unit = {}
         override suspend fun verify(token: String) = reader
@@ -390,7 +456,11 @@ class RepositoryStorageTest {
             libraryCalls++
             beforeLibrary()
             failure?.let { throw it }
-            return listOf(Book(1, "Fictional test book", isRead = true))
+            return books
+        }
+        override suspend fun series(token: String, ids: Set<Long>): List<SeriesInfo> {
+            seriesFailure?.let { throw it }
+            return series.filter { it.id in ids }
         }
         var owner: Reader? = Reader(7, "fictional", avatarUrl = "https://images.test/owner.jpg")
         override suspend fun owner(token: String): Reader? = owner
@@ -404,7 +474,7 @@ class RepositoryStorageTest {
             socialCalls++; ratedCalls += readerId
             beforeRated(readerId)
             ratedFailures[readerId]?.let { throw it }
-            return listOf(RatedBook(Book(1, "Fictional shared book"), rating = 4.0))
+            return rated
         }
     }
 }

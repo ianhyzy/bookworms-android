@@ -102,8 +102,5 @@ class BookwormsInitializationTest {
         override suspend fun connectCwa(server: String, username: String, password: String) = error("Unexpected mutation")
         override suspend fun setSourceEnabled(source: Source, enabled: Boolean) = error("Unexpected mutation")
         override suspend fun disconnect(source: Source) = error("Unexpected mutation")
-        override suspend fun exportBackup(): ByteArray = error("Unexpected export")
-        override suspend fun inspectBackup(bytes: ByteArray): BackupArchive = error("Unexpected import")
-        override suspend fun restoreBackup(archive: BackupArchive) = error("Unexpected mutation")
     }
 }

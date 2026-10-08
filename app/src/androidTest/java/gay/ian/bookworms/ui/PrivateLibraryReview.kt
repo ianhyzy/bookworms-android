@@ -64,13 +64,13 @@ internal class PrivateLibraryReview(
         capture("private-01-my-shelf", "Private shelf", shelfMatcher(first))
 
         compose.onNodeWithContentDescription("My Shelf").focus()
-        capture("private-02-expanded-drawer", "Private expanded drawer", hasText("Shared Reads"))
+        capture("private-02-expanded-drawer", "Private expanded drawer", hasText("Book Club"))
         focusShelf(first)
         captureDetails("private-03-book-details", "Private book details", first)
 
-        destination("Following")
+        destination("Feed")
         val activity = fixture.social.activities.firstOrNull()
-        val followingMatcher = if (activity == null) hasText("Following") else hasText("Latest from your readers")
+        val feedMatcher = if (activity == null) hasText("Feed") else hasText("Latest from your readers")
         if (activity != null) {
             val description = activity.book?.let { "${activity.reader.name}: ${activity.summary}, ${it.title}. Open details" }
             if (description != null) compose.onNodeWithContentDescription(description).focus()
@@ -78,9 +78,9 @@ internal class PrivateLibraryReview(
         }
         assertSourceStatus(Destination.FOLLOWING)
         assertSpoilersHidden(listOf(activity?.review))
-        capture("private-04-following", "Private following · spoilers hidden", followingMatcher)
+        capture("private-04-feed", "Private feed · spoilers hidden", feedMatcher)
 
-        destination("Side by Side")
+        destination("Compare Shelves")
         val mine = LibraryRules.comparison(fixture.social.ownBooks, repository.state.value.preferences)
         val theirs = LibraryRules.comparison(fixture.social.readerBooks[fixture.preferences.readerId].orEmpty(), repository.state.value.preferences)
         val comparisonMatcher = if (mine.isEmpty() && theirs.isEmpty()) hasText("Compare your shelves") else hasText("You")
@@ -89,18 +89,26 @@ internal class PrivateLibraryReview(
         assertSourceStatus(Destination.COMPARISON)
         capture("private-05-side-by-side", "Private comparison", comparisonMatcher)
 
-        destination("Shared Reads")
+        destination("Book Club")
         val shared = LibraryRules.shared(fixture.social.ownBooks, fixture.social.readerBooks[fixture.preferences.readerId].orEmpty(), fixture.preferences.comparisonCount)
-        val sharedMatcher = shared.firstOrNull()?.let { hasContentDescription(description(it.book)) } ?: hasText("Find your shared reads")
+        val sharedMatcher = shared.firstOrNull()?.let { hasContentDescription(description(it.book)) } ?: hasText("Find your Book Club")
         shared.firstOrNull()?.let { compose.onNodeWithContentDescription(description(it.book)).focus() }
         assertSourceStatus(Destination.SHARED)
         assertSpoilersHidden(listOf(shared.firstOrNull()?.mine?.review, shared.firstOrNull()?.theirs?.review))
-        capture("private-06-shared-reads", "Private shared reads · spoilers hidden", sharedMatcher)
+        capture("private-06-shared-reads", "Private Book Club · spoilers hidden", sharedMatcher)
+
+        destination("Friends' Picks")
+        // Each pick's cover names its fans and average after the title and author.
+        val pickMatcher = LibraryRules.friendPicks(fixture.social).firstOrNull()
+            ?.let { hasContentDescription("${it.book.title}, ${it.book.author}. Loved by", substring = true) }
+        pickMatcher?.let { compose.onAllNodes(it).onFirst().focus() }
+        assertSourceStatus(Destination.FRIENDS_PICKS)
+        capture("private-13-friends-picks", "Private Friends' Picks", pickMatcher ?: hasText("Friends' picks"))
 
         destination("Settings")
         compose.onNodeWithText("Sources").focus()
-        compose.onNodeWithText("Verify account").focus()
-        capture("private-07-settings-sources", "Private source · credentials absent", hasText("Verify account"))
+        compose.onNodeWithText("Reconnect Hardcover").focus()
+        capture("private-07-settings-sources", "Private source · credentials absent", hasText("Reconnect Hardcover"))
 
         destination("Ambient")
         val start = compose.onNodeWithText("Start ambient mode")
@@ -115,6 +123,7 @@ internal class PrivateLibraryReview(
         }
         destination("My Shelf")
         awaitShelf(first)
+        captureSeries(first)
 
         updatePresentation(Appearance.LIGHT, 1f)
         focusShelf(first)
@@ -124,7 +133,7 @@ internal class PrivateLibraryReview(
         updatePresentation(Appearance.DARK, 1.5f)
         try {
             focusShelf(first)
-            assertTextScale("Refresh", 1.5f)
+            repository.state.value.preferences.let { assertTextScale("${it.collection.label()} · ${it.sort.label()}", 1.5f) }
             capture("private-11-large-text-shelf", "Private shelf · 150% text", shelfMatcher(first))
             captureDetails("private-12-large-text-details", "Private details · 150% text", first, assertLargeText = true)
         } finally {
@@ -192,8 +201,29 @@ internal class PrivateLibraryReview(
         compose.onNodeWithText("Back to shelf").remoteSelect()
     }
 
+    /** Opens the series pop-up of the first shelf book in a series, moving to it with the D-pad because the row composes only visible covers. */
+    private fun captureSeries(first: Book?) {
+        val state = repository.state.value
+        val shelf = LibraryRules.select(state.books, state.preferences)
+        val index = shelf.indexOfFirst { state.seriesOf(it)?.books.orEmpty().size > 1 }
+        if (first == null || index < 0) {
+            capture("private-14-series", "Private series unavailable · no shelf book in a series", shelfMatcher(first))
+            return
+        }
+        focusShelf(first)
+        repeat(index) { device.pressDPadRight(); compose.waitForIdle() }
+        compose.onNode(hasContentDescription(description(shelf[index])) and isFocused()).assertExists()
+        device.pressDPadCenter()
+        compose.waitForIdle()
+        compose.onNodeWithTag("detail-series").remoteSelect()
+        capture("private-14-series", "Private series pop-up", hasTestTag("series-book-${shelf[index].id}"))
+        device.pressBack()
+        compose.waitForIdle()
+        compose.onNodeWithText("Back to shelf").remoteSelect()
+    }
+
     private fun assertSourceStatus(destination: Destination) {
-        repository.state.value.socialErrors[destination]?.let { compose.onNodeWithText(it).assertIsDisplayed() }
+        repository.state.value.socialErrors[destination]?.let { compose.onNodeWithText(it, substring = true).assertIsDisplayed() }
     }
 
     private fun assertSpoilersHidden(reviews: List<Review?>) {
@@ -211,7 +241,6 @@ internal class PrivateLibraryReview(
     private fun focusShelf(book: Book?) {
         awaitShelf(book)
         if (book != null) compose.onAllNodesWithContentDescription(description(book)).onFirst().focus()
-        else compose.onNodeWithText("Refresh").focus()
     }
 
     private fun shelfMatcher(book: Book?) = book?.let { hasContentDescription(description(it)) } ?: hasText("No books in this collection")
@@ -284,6 +313,8 @@ private data class PrivateReviewFixture(
     val owner: Reader,
     val preferences: Preferences,
     val books: List<Book>,
+    /** Absent from snapshots prepared before series were saved. */
+    val series: List<SeriesInfo> = emptyList(),
     val social: SocialSnapshot,
     val artwork: Map<String, String>,
     val warnings: List<String> = emptyList(),
@@ -294,7 +325,8 @@ private class PrivateFixtureRepository(fixture: PrivateReviewFixture) : LibraryR
         books = fixture.books,
         social = fixture.social,
         socialErrors = privateSocialErrors(fixture.warnings),
-        snapshots = listOf(SourceSnapshot(Source.HARDCOVER, fixture.owner.id.toString(), fixture.books, fixture.preparedAt)),
+        snapshots = listOf(SourceSnapshot(Source.HARDCOVER, fixture.owner.id.toString(), fixture.books, fixture.preparedAt, fixture.series)),
+        series = fixture.series.associateBy { it.id },
         configurations = listOf(SourceConfiguration(Source.HARDCOVER, fixture.owner.id.toString(), username = fixture.owner.username, requiresVerification = true)),
         preferences = fixture.preferences.validated().copy(
             appearance = Appearance.DARK,
@@ -314,9 +346,6 @@ private class PrivateFixtureRepository(fixture: PrivateReviewFixture) : LibraryR
     override suspend fun connectCwa(server: String, username: String, password: String) = error("Private review cannot connect accounts")
     override suspend fun setSourceEnabled(source: Source, enabled: Boolean) = Unit
     override suspend fun disconnect(source: Source) = Unit
-    override suspend fun exportBackup(): ByteArray = error("Private review cannot export data")
-    override suspend fun inspectBackup(bytes: ByteArray): BackupArchive = error("Private review cannot import data")
-    override suspend fun restoreBackup(archive: BackupArchive) = error("Private review cannot replace data")
     override fun clearMessage() { state.value = state.value.copy(message = null) }
 }
 
@@ -327,7 +356,9 @@ private fun privateWarning(warning: String): String? {
         "following" -> "Followed readers"
         "activities" -> "Reading activity"
         "ownBooks" -> "Your rated books"
-        "readerBooks" -> "Comparison reader's rated books"
+        "readerBooks" -> "Followed readers' rated books"
+        "pickReaderBooks" -> "Friends' Picks readers' rated books"
+        "series" -> "Book series"
         "artwork" -> "Some cover artwork"
         else -> return null
     }
@@ -348,6 +379,7 @@ private fun privateSocialErrors(warnings: List<String>): Map<Destination, String
         Destination.FOLLOWING to setOf("activities"),
         Destination.COMPARISON to setOf("following", "ownBooks", "readerBooks"),
         Destination.SHARED to setOf("following", "ownBooks", "readerBooks"),
+        Destination.FRIENDS_PICKS to setOf("following", "activities", "ownBooks", "readerBooks", "pickReaderBooks"),
     )
     return dependencies.mapNotNull { (destination, datasets) ->
         val issues = warnings.filter { it.substringBefore(':') in datasets }.mapNotNull(::privateWarning).distinct()

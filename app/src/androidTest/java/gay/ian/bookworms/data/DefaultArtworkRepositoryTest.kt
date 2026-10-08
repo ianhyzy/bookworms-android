@@ -115,6 +115,23 @@ class DefaultArtworkRepositoryTest {
         assertNull(requests.single().header("Authorization"))
     }
 
+    @Test fun preparedCoversKnowTheirProportionsUntilInvalidated() = runBlocking {
+        // Not 2:3, so the measured ratio cannot be mistaken for the default.
+        val bitmap = Bitmap.createBitmap(64, 80, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.rgb(30, 60, 120)) }
+        imageBytes = try { ByteArrayOutputStream().use { output -> check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, output)); output.toByteArray() } } finally { bitmap.recycle() }
+        createArtwork()
+        val book = Book(1, "A fictional cover", coverUrl = "https://covers.example.test/book.png")
+        val config = SourceConfiguration(Source.HARDCOVER, "123")
+        artwork.prepare(listOf(book), listOf(config))
+        val cover = requireNotNull(artwork.cachedCover(book, listOf(config)))
+        assertEquals(cover.path, artwork.cachedPath(book, listOf(config)))
+        assertEquals(.8f, requireNotNull(cover.ratio), .001f)
+        // Another account's lookup misses the index and that account's partition.
+        assertNull(artwork.cachedCover(book, listOf(config.copy(accountId = "456"))))
+        artwork.invalidate(Source.HARDCOVER)
+        assertNull(artwork.cachedCover(book, listOf(config)))
+    }
+
     @Test fun authenticatedRedirectWithinConfiguredBaseKeepsCredentials() = runBlocking {
         createArtwork { request ->
             if (request.url.encodedPath.endsWith(".png")) redirectResponse(request, "/books/prepared/cover.jpg")
@@ -171,16 +188,16 @@ class DefaultArtworkRepositoryTest {
         }
     }
 
-    @Test fun restoredUnverifiedAccountCannotReuseProtectedArtworkOrReadItsCredential() = runBlocking {
+    @Test fun unverifiedAccountCannotReuseProtectedArtworkOrReadItsCredential() = runBlocking {
         createArtwork()
         val book = cwaBook()
         artwork.prepare(listOf(book), listOf(configuration))
         assertNotNull(artwork.cachedPath(book, listOf(configuration)))
         assertEquals(1, requests.size)
         assertEquals(1, credentialReads.get())
-        val restored = configuration.copy(requiresVerification = true)
-        repeat(10) { assertNull(artwork.cachedPath(book, listOf(restored))) }
-        artwork.prepare(listOf(book, cwaBook(2)), listOf(restored))
+        val unverified = configuration.copy(requiresVerification = true)
+        repeat(10) { assertNull(artwork.cachedPath(book, listOf(unverified))) }
+        artwork.prepare(listOf(book, cwaBook(2)), listOf(unverified))
         assertEquals(1, requests.size)
         assertEquals(1, credentialReads.get())
         // A different account using the same cover URL also cannot reuse the existing partition.

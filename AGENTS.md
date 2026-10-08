@@ -14,7 +14,7 @@ Bookworms is a Kotlin and Compose for TV app for Android 12/API 31 and later. Us
 | Sources, refresh, and account isolation | [DefaultLibraryRepository.kt](app/src/main/java/gay/ian/bookworms/data/DefaultLibraryRepository.kt), [network adapters](app/src/main/java/gay/ian/bookworms/data/network) |
 | Models, sorting, and intersections | [Models.kt](app/src/main/java/gay/ian/bookworms/domain/Models.kt), [LibraryRules.kt](app/src/main/java/gay/ian/bookworms/domain/LibraryRules.kt) |
 | Artwork preparation | [DefaultArtworkRepository.kt](app/src/main/java/gay/ian/bookworms/data/DefaultArtworkRepository.kt) |
-| Persistence, credentials, and restore | [Storage implementations](app/src/main/java/gay/ian/bookworms/data/storage), [Room schemas](app/schemas) |
+| Persistence and credentials | [Storage implementations](app/src/main/java/gay/ian/bookworms/data/storage), [Room schemas](app/schemas) |
 | Ambient presentation | [AmbientDisplay.kt](app/src/main/java/gay/ian/bookworms/ui/AmbientDisplay.kt), [DisplayTimeline.kt](app/src/main/java/gay/ian/bookworms/ui/DisplayTimeline.kt) |
 | Build, versions, and profiles | [app/build.gradle.kts](app/build.gradle.kts), [dependency catalog](gradle/libs.versions.toml), [baselineprofile](baselineprofile) |
 
@@ -38,23 +38,24 @@ Use the checked-in wrapper and pinned dependency catalog. Build the release bund
 
 ## Product and native TV behavior
 
-- Preserve My Shelf, Following, Side by Side, Shared Reads, and Settings. Use native Compose for TV controls (`androidx.tv.material3`) with Compose Foundation scrolling layouts.
-- Keep standalone uncropped covers, warm charcoal/cream/amber styling, one displayed genre, and a compact accessible rating distribution. Preserve System/Light/Dark appearance.
+- Preserve My Shelf, Year in Review, Feed (`Destination.FOLLOWING`), Compare Shelves, Book Club, Friends' Picks, Ambient, and Settings. Use native Compose for TV controls (`androidx.tv.material3`) with Compose Foundation scrolling layouts.
+- Keep standalone uncropped covers, warm charcoal/cream/amber styling, one genre in shelf captions (up to three in details), and a compact accessible rating distribution. Preserve System/Light/Dark appearance.
 - Every action must work with D-pad, Select, and Back. Keep the left drawer reachable, preserve independent comparison-row selection, and restore book focus and scroll position after details. Back must reach Android Home without loops.
 - Respect TalkBack, increased text size, and disabled animations. Provide text equivalents for charts, focusable scrolling text, and explicit spoiler reveal. Use stable book keys and native focus APIs; do not repair focus with arbitrary delays or synthetic key injection in production.
-- Ambient display starts only through an explicit action. Use cached content; consume the first exit input, stop on backgrounding/session expiry/TalkBack, and clear screen-on flags on every exit. Respect device Energy Saver.
+- In-app ambient display starts only through an explicit action; the system screensaver (`BookwormsDream`) starts only from the TV's own idle timer. Both use cached content with no network requests; consume the first exit input, stop on backgrounding/session expiry/TalkBack, and clear screen-on flags on every exit. Respect device Energy Saver.
 - AI/generated spines, cloud synchronization, ebook reading, and home-screen book carousels are outside the implemented Android scope. Do not enable or invent them while translating another platform's behavior.
 
 ## Data, concurrency, and privacy
 
 - Support one active Hardcover account and one CWA account. Combine enabled libraries with source provenance; never mix prior-account data after credential replacement.
+- Leave out readers the user blocked on Hardcover wherever other readers' content appears, including future views, settings, and pickers. `HardcoverClient.following()` and `reviews()` apply the block list; if it fails to load, fail the request rather than show unfiltered content.
 - Keep access read-only. Use fixed allowlisted Hardcover GraphQL queries, verified account identities, Kotlin `Long` identifiers, complete pagination, and reading-edition metadata. CWA ownership must not invent reading dates or ratings.
 - Require HTTPS, bounded OPDS pagination, same-origin CWA credential delivery, and disabled XML external entities. Credentials must not follow cross-origin redirects.
 - Preserve complete prior snapshots after failed or partial refreshes. Keep the 24-hour freshness window, five-minute failure backoff, ten-second manual cooldown, concurrent-request coalescing, and stale-response/account-generation guards. Fetch social datasets only for enabled views and isolate their failures.
-- Retain complete libraries for sorting and shared-read intersections before applying display limits. Preserve bounded transactional reads for large Room snapshots and the restore journal.
+- Retain complete libraries for sorting and shared-read intersections before applying display limits. Preserve bounded transactional reads for large Room snapshots.
 - Prepare bounded artwork collections before browsing. Focus movement, details, and display rotation read cached artwork without network requests. Keep expensive parsing, merging, sorting, image preparation, and decoding off the main thread with structured coroutines; do not swallow cancellation.
 - Store credentials only in the device-only Android Keystore-backed vault. Keep literal secrets out of source, arguments, logs, screenshots, exports, fixtures, and Git. Account replacement invalidates social data, pending work, and protected artwork.
-- Manual backups contain preferences, non-secret source configuration, and source snapshots. Exclude credentials, social caches, artwork, and diagnostics. Validate the complete archive before confirmed replacement; interrupted restore must preserve coherent previous data. Require matching account verification before restored sources refresh.
+- A source that requires verification, for example after Hardcover rejects its login or a sync finds a different account, keeps its snapshot and skips refresh. Only the same account can reconnect it; connecting another account requires Disconnect first.
 - Keep diagnostics sanitized and local. No analytics, advertising, remote crash-reporting SDK, automatic cloud backup, or device credential transfer.
 
 ## Writing and documentation
@@ -72,7 +73,7 @@ Use the checked-in wrapper and pinned dependency catalog. Build the release bund
 - `--private` changes the screenshot dataset only; other tests retain fake boundaries. Review uses the prepared snapshot and cached covers without live library requests. Preserve explicit denied/empty data states and inspect preparation warnings. Private screenshots contain personal and followed-reader data: keep them and their reports local, excluded from Git and store assets. Never replace committed fictional fixtures with private data.
 - Prefer `scripts/test-local.sh` for the full local suite and `--ui` for focused UI iteration. Read the fresh report and inspect relevant screenshots; a generated gallery does not itself constitute visual approval. Finish source edits before the final run.
 - Run lint, JVM tests, a debug build, and relevant TV instrumentation for behavior changes. Major navigation/data changes require minimum-API and current Google TV coverage. Keep real D-pad journeys that do not first inject semantic focus.
-- Verify account changes, denied access, partial refreshes, large snapshots, corrupt/interrupted backup, Keystore invalidation, missing/canceled document pickers, focus restoration, spoiler controls, recreation, and display exit when affected.
+- Verify account changes, denied access, partial refreshes, large snapshots, Keystore invalidation, focus restoration, spoiler controls, recreation, and display exit when affected.
 - Regenerate Baseline Profiles after material UI changes. Check optimized artifacts, ABI coverage, and 16 KB compatibility. Separate functional tests and profile collection from repeatable physical-TV performance measurements.
 - Documentation-only changes need command/path/link and staged-content review; do not claim new runtime tests unless they ran. Record skipped, blocked, emulator, physical-device, and Play results separately.
 - Do not reset, uninstall, replace credentials, or run fixture instrumentation on a physical user's app to make a test pass. Use a matching-certificate update when authorized and preserve saved data.

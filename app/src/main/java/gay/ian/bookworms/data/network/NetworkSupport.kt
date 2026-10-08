@@ -38,3 +38,8 @@ internal fun retryDelayMillis(header: String?, now: Long): Long {
     } catch (_: Exception) { 60_000L }
     return milliseconds.coerceIn(1000, 3_600_000)
 }
+
+private val WHITESPACE = Regex("\\s+")
+
+/** A catalog name with its runs of spaces, tabs, and line breaks collapsed to single spaces. */
+internal fun String.collapseWhitespace() = trim().replace(WHITESPACE, " ")

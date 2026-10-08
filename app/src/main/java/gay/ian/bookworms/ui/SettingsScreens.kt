@@ -35,6 +35,12 @@ import androidx.compose.foundation.ScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Remove
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.animation.core.*
+import androidx.compose.foundation.Canvas
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.FocusDirection
@@ -55,6 +61,12 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.tv.material3.*
 import gay.ian.bookworms.domain.*
 
+/**
+ * Offers Calibre Web Automated in Settings. Off while the published privacy policy names Hardcover
+ * as the only source; the client, storage, and sync code remain for when it returns.
+ */
+private const val OFFERS_CWA = false
+
 private enum class SettingsSection(val title: String) { VIEWS("Views"), SHELF("Shelf"), SOURCES("Sources"), GENERAL("General") }
 
 /**
@@ -63,9 +75,9 @@ private enum class SettingsSection(val title: String) { VIEWS("Views"), SHELF("S
  * Settings always uses the system font so the font choice can be compared against it.
  */
 @Composable
-internal fun SettingsScreen(state: LibraryState, model: BookwormsViewModel, busy: Boolean, systemTypography: Typography, onConnect: (Source) -> Unit, onExport: () -> Unit, onImport: () -> Unit) {
+internal fun SettingsScreen(state: LibraryState, model: BookwormsViewModel, busy: Boolean, systemTypography: Typography, onConnect: (Source) -> Unit) {
     var disconnect by remember { mutableStateOf<Source?>(null) }
-    var sectionName by rememberSaveable { mutableStateOf(SettingsSection.SHELF.name) }
+    var sectionName by rememberSaveable { mutableStateOf(SettingsSection.VIEWS.name) }
     val section = SettingsSection.valueOf(sectionName)
     val prefs = state.preferences
     MaterialTheme(colorScheme = MaterialTheme.colorScheme, typography = systemTypography) {
@@ -82,59 +94,60 @@ internal fun SettingsScreen(state: LibraryState, model: BookwormsViewModel, busy
             Column(Modifier.fillMaxSize().verticalScroll(remember(section) { ScrollState(0) }).padding(horizontal = 8.dp, vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(20.dp)) {
                 when (section) {
                     SettingsSection.VIEWS -> Columns({
-                        SettingLabel("Views", "Choose which views appear in the menu. My Shelf stays on. Choose ambient views on the Ambient page.")
-                        listOf(Destination.FOLLOWING, Destination.COMPARISON, Destination.SHARED).forEach { destination ->
-                            val enabled = destination in prefs.enabledViews
-                            ToggleRow(destination.title(), enabled) { model.preferences { it.copy(enabledViews = if (enabled) it.enabledViews - destination else it.enabledViews + destination) } }
+                        SettingLabel("Views", "Choose which views appear in the menu. At least one stays on. Choose ambient views on the Ambient page.")
+                        prefs.drawerViews.size.let { shown ->
+                            Destination.entries.filter { it != Destination.AMBIENT && it != Destination.SETTINGS }.forEach { destination ->
+                                val enabled = destination in prefs.enabledViews
+                                // The last visible view stays on.
+                                ToggleRow(destination.title(), enabled, enabled = !(enabled && shown == 1)) { model.preferences { it.copy(enabledViews = if (enabled) it.enabledViews - destination else it.enabledViews + destination) } }
+                            }
                         }
                     }) {
-                        CountCard("Comparison limit", "Books per reader in Side by Side and Shared Reads. Choose the reader and order on each view.", prefs.comparisonCount) { value -> model.preferences { it.copy(comparisonCount = value) } }
+                        SettingLabel("Spoilers", "Control review spoilers across views.")
+                        ToggleRow("Show spoilers for read books", prefs.spoilersForRead) { model.preferences { it.copy(spoilersForRead = !it.spoilersForRead) } }
+                        Note(if (prefs.spoilersForRead) "Showing spoilers for books you have read on Hardcover. Ambient mode always hides them." else "Always hiding review spoilers. Select Reveal spoilers on a review to read it.")
+                        CountCard("Comparison limit", "Books per reader in Compare Shelves and Book Club. Choose the reader and order on each view.", prefs.comparisonCount) { value -> model.preferences { it.copy(comparisonCount = value) } }
                     }
                     SettingsSection.SHELF -> Columns({
-                        SettingLabel("Collection", "Choose which books appear.")
+                        SettingLabel("Collection", "Choose which books appear. Default and All books lead with up to ${LibraryRules.READING_LIMIT} current reads; Default then shows read books.")
                         ChoiceRow(null, gay.ian.bookworms.domain.Collection.entries, prefs.collection, { it.label() }) { choice -> model.preferences { it.copy(collection = choice) } }
                         SettingLabel("Order", "Unknown dates, ratings, and lengths stay last in either order.")
                         ChoiceRow(null, Sort.entries, prefs.sort, { it.label() }) { choice -> model.preferences { it.copy(sort = choice) } }
                         ToggleRow("Reverse order", prefs.reversed) { model.preferences { it.copy(reversed = !it.reversed) } }
+                        SettingLabel("Progress bars", "How current reads show progress on My Shelf and in ambient mode.")
+                        ChoiceRow(null, ProgressStyle.entries, prefs.progressStyle, { it.label() }) { choice -> model.preferences { it.copy(progressStyle = choice) } }
                     }) {
                         CountCard("Books shown", "Books from enabled sources on My Shelf.", prefs.count) { value -> model.preferences { it.copy(count = value) } }
-                        Button(onClick = { model.preferences { it.copy(collection = gay.ian.bookworms.domain.Collection.READ, sort = Sort.DATE_READ, reversed = false, count = BOOK_LIMIT) } }) { Text("Reset shelf choices") }
+                        Button(onClick = {
+                            val defaults = Preferences()
+                            model.preferences { it.copy(collection = defaults.collection, sort = defaults.sort, reversed = defaults.reversed, count = defaults.count, progressStyle = defaults.progressStyle) }
+                        }) { Text("Reset shelf choices") }
                     }
                     SettingsSection.SOURCES -> {
-                        Note("One account per source. Libraries are read-only and combined on your shelf. The app refreshes when it opens if your library is more than a day old.")
+                        Note(if (OFFERS_CWA) "One account per source. Libraries are read-only and combined on your shelf. The app refreshes when it opens if your library is more than a day old."
+                            else "Your library is read-only. The app refreshes when it opens if your library is more than a day old.")
                         Columns({ SourcePanel(Source.HARDCOVER, state, busy, model, onConnect) { disconnect = it } }) {
-                            SourcePanel(Source.CWA, state, busy, model, onConnect) { disconnect = it }
+                            if (OFFERS_CWA) SourcePanel(Source.CWA, state, busy, model, onConnect) { disconnect = it }
                         }
-                        Button(onClick = model::refresh, enabled = !state.isRefreshing && !busy) { Text(if (state.isRefreshing) "Syncing…" else "Sync now") }
-                        Columns({
-                            SettingLabel("Local storage", "Backups include settings, source configuration, and library snapshots. Credentials, social data, artwork, and diagnostics stay out of exports.")
-                            FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                                Button(onClick = onExport, enabled = !busy) { Text("Export backup") }
-                                Button(onClick = onImport, enabled = !busy) { Text("Import backup") }
-                            }
-                            Note("${state.snapshots.sumOf { it.books.size }} source books stored locally · No cloud synchronization")
-                        }) {
-                            SettingLabel("Request status", "Recent sanitized status is kept locally. No analytics or remote crash reporting.")
-                            if (state.requests.isEmpty()) Note("No requests in this session.")
-                            state.requests.takeLast(20).reversed().forEach { request ->
-                                FocusableParagraph("${request.service} · ${request.status} · ${request.durationMs} ms")
-                            }
+                        // Unavailable while no enabled source has a working login, such as after Hardcover rejects it.
+                        Button(onClick = model::refresh, enabled = !state.isRefreshing && !busy && state.canSync) {
+                            if (state.isRefreshing) BusyIndicator() else Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(20.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text(if (state.isRefreshing) "Syncing…" else "Sync now")
                         }
+                        Note("${state.snapshots.sumOf { it.books.size }} source books stored locally · No cloud synchronization")
                     }
                     SettingsSection.GENERAL -> Columns({
                         SettingLabel("Appearance", "Follow the system or choose a color scheme.")
                         ChoiceRow(null, Appearance.entries, prefs.appearance, { it.name.lowercase().replaceFirstChar(Char::uppercase) }) { choice -> model.preferences { it.copy(appearance = choice) } }
                         ToggleRow("Wood background", prefs.woodBackground) { model.preferences { it.copy(woodBackground = !it.woodBackground) } }
                         Note("Turn off for a plain dark or light background across all views.")
-                        SettingLabel("Font", "Used throughout the app except Settings.")
+                        SettingLabel("Font", "Used throughout the app except Settings and the Ambient page.")
                         ChoiceRow(null, FontStyle.entries, prefs.font, { if (it == FontStyle.SERIF) "Serif" else "Sans-serif" }) { choice -> model.preferences { it.copy(font = choice) } }
                         Text("Hardcover.app is a great way to discover new books and share your favorite reads with friends.", style = MaterialTheme.typography.bodyLarge.copy(fontFamily = FontFamily.Serif))
+                    }) {
                         SettingLabel("Date format", "Choose how dates appear.")
                         ChoiceRow(null, DateStyle.entries, prefs.dateStyle, { it.label }) { choice -> model.preferences { it.copy(dateStyle = choice) } }
-                    }) {
-                        SettingLabel("Spoilers", "Control review spoilers across views.")
-                        ToggleRow("Show spoilers for read books", prefs.spoilersForRead) { model.preferences { it.copy(spoilersForRead = !it.spoilersForRead) } }
-                        Note(if (prefs.spoilersForRead) "Showing spoilers for books you have read on Hardcover. Ambient mode always hides them." else "Always hiding review spoilers. Select Reveal spoilers on a review to read it.")
                     }
                 }
                 Spacer(Modifier.height(12.dp))
@@ -149,12 +162,26 @@ private fun SourcePanel(source: Source, state: LibraryState, busy: Boolean, mode
     val config = state.configurations.firstOrNull { it.source == source }
     SettingsPanel {
         Text(source.label(), style = MaterialTheme.typography.titleMedium)
-        Note(if (source == Source.HARDCOVER) "Reading history, ratings, and followed readers." else "Owned ebooks from your server.")
         Note(config?.let { "${it.username.ifBlank { it.accountId }}${if (it.requiresVerification) " · Account verification required" else ""}" } ?: "Not connected")
+        // Sync marks a login Hardcover rejected as needing verification; the saved login stays until a new link replaces it.
+        if (source == Source.HARDCOVER && config?.requiresVerification == true) {
+            Text("Your Hardcover login expired or needs to be confirmed. Select Reconnect Hardcover to resume syncing.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary)
+        }
         if (config != null) ToggleRow("Enabled", config.enabled, enabled = !busy) { model.enable(source, !config.enabled) }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Button(onClick = { onConnect(source) }, enabled = !busy) { Text(if (config == null) "Connect" else if (config.requiresVerification) "Verify account" else "Replace credentials") }
-            if (config != null) Button(onClick = { onDisconnect(source) }, enabled = !busy) { Text("Disconnect") }
+            if (source == Source.HARDCOVER) {
+                // One account button that keeps its slot, so focus stays on it as its label changes. A working
+                // login offers only Disconnect. A login needing verification also offers Disconnect, because only
+                // the same account can reconnect it.
+                val reconnect = config?.requiresVerification == true
+                Button(onClick = { if (config == null || reconnect) onConnect(source) else onDisconnect(source) }, enabled = !busy) {
+                    Text(if (config == null) "Connect Hardcover" else if (reconnect) "Reconnect Hardcover" else "Disconnect Hardcover")
+                }
+                if (reconnect) Button(onClick = { onDisconnect(source) }, enabled = !busy) { Text("Disconnect Hardcover") }
+            } else {
+                Button(onClick = { onConnect(source) }, enabled = !busy) { Text(if (config == null) "Connect" else if (config.requiresVerification) "Verify account" else "Replace credentials") }
+                if (config != null) Button(onClick = { onDisconnect(source) }, enabled = !busy) { Text("Disconnect") }
+            }
         }
     }
 }
@@ -238,7 +265,7 @@ private fun Note(text: String) {
 @Composable
 internal fun CredentialDialog(source: Source, configuration: SourceConfiguration?, busy: Boolean, model: BookwormsViewModel, dismiss: () -> Unit) {
     if (source == Source.HARDCOVER) {
-        HardcoverCredentialDialog(busy, model, dismiss)
+        HardcoverCredentialDialog(busy, configuration?.requiresVerification == true, model, dismiss)
         return
     }
     // Credential text is intentionally absent from saved instance state and ViewModel state.
@@ -333,7 +360,7 @@ internal fun ReaderDialog(state: LibraryState, model: BookwormsViewModel, artwor
                 errors.isNotEmpty() -> errors.joinToString(" ")
                 configuration == null -> "Connect Hardcover and refresh to load readers you follow."
                 !configuration.enabled -> "Enable Hardcover in Settings → Sources to load readers you follow."
-                configuration.requiresVerification -> "Verify your Hardcover account in Settings → Sources to load readers you follow."
+                configuration.requiresVerification -> "Select Reconnect Hardcover in Settings → Sources to load readers you follow."
                 state.social?.followingSyncedAt?.let { it > 0 } == true -> "No followed readers are available. Follow a reader on Hardcover, then refresh."
                 else -> "Refresh to load readers you follow."
             }
@@ -345,6 +372,22 @@ internal fun ReaderDialog(state: LibraryState, model: BookwormsViewModel, artwor
             }
         }
         Button(onClick = dismiss, modifier = if (readers.isEmpty()) Modifier.focusRequester(initialFocus) else Modifier) { Text("Cancel") }
+    }
+    LaunchedEffect(Unit) { initialFocus.requestFocus() }
+}
+
+/** Lists `options` with a check on `selected`, which takes focus; choosing one closes the dialog. */
+@Composable
+internal fun <T> OptionDialog(title: String, options: List<T>, selected: T, label: (T) -> String, dismiss: () -> Unit, choose: (T) -> Unit) {
+    val initialFocus = remember { FocusRequester() }
+    TvDialog(dismiss) {
+        Text(title, style = MaterialTheme.typography.headlineSmall)
+        options.forEach { option ->
+            Button(onClick = { choose(option) }, scale = ButtonDefaults.scale(focusedScale = 1f),
+                modifier = Modifier.fillMaxWidth().then(if (option == selected) Modifier.focusRequester(initialFocus) else Modifier)) {
+                Text("${label(option)}${if (option == selected) " ✓" else ""}")
+            }
+        }
     }
     LaunchedEffect(Unit) { initialFocus.requestFocus() }
 }
@@ -375,13 +418,13 @@ internal fun MessageDialog(message: String, dismiss: () -> Unit) {
 }
 
 @Composable
-internal fun TvDialog(dismiss: () -> Unit, scrollResetKey: Any? = Unit, content: @Composable ColumnScope.() -> Unit) {
+internal fun TvDialog(dismiss: () -> Unit, scrollResetKey: Any? = Unit, scroll: androidx.compose.foundation.ScrollState? = null, content: @Composable ColumnScope.() -> Unit) {
     val density = LocalDensity.current
     val maximumHeight = with(density) { LocalWindowInfo.current.containerSize.height.toDp() } - 64.dp
     Dialog(onDismissRequest = dismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurface, LocalDensity provides density) {
             Column(Modifier.fillMaxWidth(.86f).widthIn(max = 820.dp).heightIn(max = maximumHeight).background(MaterialTheme.colorScheme.surface, RoundedCornerShape(20.dp)).padding(24.dp)) {
-                remember(scrollResetKey) { androidx.compose.foundation.ScrollState(0) }.let { scroll ->
+                (scroll ?: remember(scrollResetKey) { androidx.compose.foundation.ScrollState(0) }).let { scroll ->
                     Column(Modifier.fillMaxWidth().weight(1f, fill = false).verticalScroll(scroll), verticalArrangement = Arrangement.spacedBy(18.dp), content = content)
                 }
             }
@@ -390,3 +433,18 @@ internal fun TvDialog(dismiss: () -> Unit, scrollResetKey: Any? = Unit, content:
 }
 
 internal fun Source.label() = if (this == Source.HARDCOVER) "Hardcover" else "Calibre-Web Automated"
+
+/** Shows work in progress, without animating when the TV's animation setting is off. */
+@Composable
+internal fun BusyIndicator(size: androidx.compose.ui.unit.Dp = 20.dp) {
+    val rotation = if (LocalMotionEnabled.current) {
+        val transition = rememberInfiniteTransition(label = "Sync progress")
+        val angle by transition.animateFloat(0f, 360f,
+            infiniteRepeatable(tween(1000, easing = LinearEasing)), label = "Sync rotation")
+        angle
+    } else 0f
+    val color = LocalContentColor.current
+    Canvas(Modifier.size(size).semantics { progressBarRangeInfo = ProgressBarRangeInfo.Indeterminate }) {
+        drawArc(color, rotation, 270f, useCenter = false, style = Stroke(width = 2.dp.toPx()))
+    }
+}

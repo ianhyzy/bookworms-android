@@ -9,11 +9,12 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import java.security.MessageDigest
+import java.time.Instant
+import java.time.ZoneId
 
 /** Coordinates complete snapshots, account generations and a bounded, non-sensitive request ledger. */
 class DefaultLibraryRepository(
@@ -23,7 +24,6 @@ class DefaultLibraryRepository(
     private val hardcover: HardcoverGateway,
     private val cwa: CwaGateway,
     private val artwork: ArtworkRepository,
-    private val backup: BackupRepository = JsonBackupRepository(),
     private val now: () -> Long = System::currentTimeMillis,
 ) : LibraryRepository {
     private val mutable = MutableStateFlow(LibraryState())
@@ -37,20 +37,27 @@ class DefaultLibraryRepository(
     private val refreshGate = Mutex()
     private var initialized = false
     private var refreshTask: Deferred<Unit>? = null
+    /** Series cover downloads after artwork preparation; guarded by [artworkAccounts]. */
+    private var browsingJob: Job? = null
     private var generation = 0L
     private var lastManual = 0L
     private val socialFailures = mutableMapOf<String, SocialFailure>()
 
-    override suspend fun initialize() = withContext(Dispatchers.IO) {
+    override suspend fun initialize() = initialize(prepareArtwork = true)
+
+    /**
+     * Opens saved preferences and snapshots. The screensaver passes `false` so that starting it
+     * never downloads artwork; it shows only covers already prepared.
+     */
+    suspend fun initialize(prepareArtwork: Boolean) = withContext(Dispatchers.IO) {
         initialization.withLock {
             if (initialized) return@withLock
             preferences.initialize()
             mutations.withLock {
-                recoverRestore()
                 publish()
                 initialized = true
             }
-            prepareArtwork()
+            if (prepareArtwork) prepareArtwork()
         }
     }
 
@@ -87,15 +94,15 @@ class DefaultLibraryRepository(
                     val secret = credentials.read(config.source) ?: throw SourceFailure(
                         SourceFailure.Kind.AUTHENTICATION, "Reconnect this source to refresh its library.",
                     )
-                    val books = when (config.source) {
+                    val (books, series) = when (config.source) {
                         Source.HARDCOVER -> {
                             val reader = hardcover.verify(secret)
                             if (reader.id.toString() != config.accountId) throw AccountMismatch()
-                            hardcover.library(secret)
+                            hardcover.library(secret).let { it to series(secret, it, old?.takeIf { it.accountId == config.accountId }) }
                         }
-                        Source.CWA -> cwa.library(config.server, config.username, secret)
+                        Source.CWA -> cwa.library(config.server, config.username, secret) to null
                     }
-                    val replacement = SourceSnapshot(config.source, config.accountId, books, now())
+                    val replacement = SourceSnapshot(config.source, config.accountId, books, now(), series)
                     mutations.withLock {
                         if (generation != expected) return
                         dao.putSource(row.copy(snapshot = json.encodeToString(replacement), failedAt = 0))
@@ -126,18 +133,42 @@ class DefaultLibraryRepository(
         val config = current.configurations.firstOrNull { it.source == Source.HARDCOVER && it.enabled && !it.requiresVerification } ?: return
         val settings = current.preferences
         val comparisonViews = settings.activeViews.intersect(setOf(Destination.COMPARISON, Destination.SHARED))
-        val socialViews = comparisonViews + settings.activeViews.intersect(setOf(Destination.FOLLOWING))
-        if (socialViews.isEmpty()) return
-        val token = credentials.read(Source.HARDCOVER) ?: return
+        // Friends' Picks ranks feed ratings and followed readers' libraries against the reader's own library.
+        val pickViews = settings.activeViews.intersect(setOf(Destination.FRIENDS_PICKS))
+        val feedViews = settings.activeViews.intersect(setOf(Destination.FOLLOWING, Destination.FRIENDS_PICKS))
+        val socialViews = comparisonViews + feedViews
         var social = current.social?.takeIf { it.ownerId == config.accountId } ?: SocialSnapshot(config.accountId)
         suspend fun persist(next: SocialSnapshot) {
             mutations.withLock {
                 if (generation != expected) throw CancellationException("Source changed")
                 dao.putSocial(SocialRow(payload = json.encodeToString(next)))
                 social = next
-                publish()
+                publish(next)
             }
         }
+        /**
+         * Keeps only the libraries and failures of `readers`, the synced readers and their views, so
+         * turning a view off or a reader leaving the set drops that reader's data and errors without
+         * a download. A saved library now used only by Friends' Picks keeps only what picks read.
+         */
+        suspend fun retainReaders(readers: Map<Long, Set<Destination>>) {
+            mutations.withLock {
+                if (generation != expected) throw CancellationException("Source changed")
+                val failed = socialFailures.keys.removeAll { it.startsWith("reader.") && it.removePrefix("reader.").toLongOrNull() !in readers.keys }
+                val trimmed = readers.filter { (id, views) -> views == PICKS_ONLY && id in social.readerBooks && id !in social.pickOnlyReaders }.keys
+                if (trimmed.isNotEmpty() || (social.readerBooks.keys + social.readerSyncedAt.keys + social.pickOnlyReaders).any { it !in readers }) {
+                    social = social.copy(
+                        readerBooks = social.readerBooks.filterKeys { it in readers }.mapValues { (id, books) -> if (id in trimmed) pickRatings(books) else books },
+                        readerSyncedAt = social.readerSyncedAt.filterKeys { it in readers },
+                        pickOnlyReaders = social.pickOnlyReaders.intersect(readers.keys) + trimmed,
+                    )
+                    dao.putSocial(SocialRow(payload = json.encodeToString(social)))
+                    publish(social)
+                } else if (failed) publish()
+            }
+        }
+        if (socialViews.isEmpty()) return retainReaders(emptyMap())
+        val token = credentials.read(Source.HARDCOVER) ?: return
         suspend fun load(
             dataset: String,
             syncedAt: Long,
@@ -150,7 +181,7 @@ class DefaultLibraryRepository(
                 val failure = socialFailures[dataset]
                 val backingOff = failure != null && now() - failure.at in 0 until FAILURE_BACKOFF
                 (manual || ((syncedAt == 0L || now() - syncedAt !in 0 until FRESHNESS) && !backingOff)) to
-                    (backingOff && failure?.blocksRefresh == true)
+                    (backingOff && failure.blocksRefresh)
             }
             if (!due) return !blocked
             try {
@@ -158,7 +189,8 @@ class DefaultLibraryRepository(
                 mutations.withLock {
                     if (generation != expected) throw CancellationException("Source changed")
                     socialFailures.remove(dataset)
-                    publish()
+                    // Every request persists `social`, so it matches the saved row.
+                    publish(social)
                 }
             } catch (cancelled: CancellationException) { throw cancelled }
             catch (failure: Exception) {
@@ -204,17 +236,17 @@ class DefaultLibraryRepository(
                 readerBooks = social.readerBooks.filterKeys { it in allowed },
                 readerSyncedAt = social.readerSyncedAt.filterKeys { it in allowed }))
         }) return
-        // Independent datasets retain their own backoff. A feed failure must not block shelves,
-        // and selecting another reader must not inherit the previous reader's failed request.
-        if (Destination.FOLLOWING in settings.activeViews && !load(
-            "activities", social.activitiesSyncedAt, setOf(Destination.FOLLOWING),
+        // Independent datasets retain their own backoff. A feed failure must not block shelves or
+        // picks, and selecting another reader must not inherit the previous reader's failed request.
+        if (feedViews.isNotEmpty() && !load(
+            "activities", social.activitiesSyncedAt, feedViews,
             denied = { it.copy(activities = emptyList(), activitiesSyncedAt = 0) },
         ) {
             val activities = hardcover.activities(token, config.accountId.toLong()).take(20)
             persist(social.copy(activities = activities, activitiesSyncedAt = now(), syncedAt = now()))
         }) return
-        if (comparisonViews.isNotEmpty() && !load(
-            "own", social.ownBooksSyncedAt, comparisonViews,
+        if ((comparisonViews + pickViews).isNotEmpty() && !load(
+            "own", social.ownBooksSyncedAt, comparisonViews + pickViews,
             denied = { it.copy(ownBooks = emptyList(), ownBooksSyncedAt = 0) },
         ) {
             val books = hardcover.ratedBooks(token, config.accountId.toLong())
@@ -231,13 +263,23 @@ class DefaultLibraryRepository(
             }
             chosen
         }
-        if (comparisonViews.isNotEmpty() && reader != null) load(
-            "reader.$reader", social.readerSyncedAt[reader] ?: 0, comparisonViews,
-            denied = { it.copy(readerBooks = it.readerBooks - reader, readerSyncedAt = it.readerSyncedAt - reader) },
-        ) {
-            val books = hardcover.ratedBooks(token, reader)
-            // Only the selected reader is retained; stale readers cannot expand the disk cache indefinitely.
-            persist(social.copy(readerBooks = mapOf(reader to books), readerSyncedAt = mapOf(reader to now()), syncedAt = now()))
+        // Each library has its own reader.<id> daily gate, shared by Compare Shelves and Friends' Picks.
+        val readers = LibraryRules.syncedReaders(social, reader, settings.activeViews)
+        // Only these readers are retained; stale readers cannot expand the disk cache indefinitely.
+        retainReaders(readers)
+        for ((id, views) in readers) {
+            val picksOnly = views == PICKS_ONLY
+            // A picks-only library lacks lower-rated reads, so Compare Shelves and Book Club download it again.
+            val syncedAt = if (!picksOnly && id in social.pickOnlyReaders) 0L else social.readerSyncedAt[id] ?: 0L
+            if (!load(
+                "reader.$id", syncedAt, views,
+                denied = { it.copy(readerBooks = it.readerBooks - id, readerSyncedAt = it.readerSyncedAt - id, pickOnlyReaders = it.pickOnlyReaders - id) },
+            ) {
+                val library = hardcover.ratedBooks(token, id)
+                val books = if (picksOnly) pickRatings(library) else library
+                persist(social.copy(readerBooks = social.readerBooks + (id to books), readerSyncedAt = social.readerSyncedAt + (id to now()),
+                    pickOnlyReaders = if (picksOnly) social.pickOnlyReaders + id else social.pickOnlyReaders - id, syncedAt = now()))
+            }) return
         }
     }
 
@@ -249,9 +291,10 @@ class DefaultLibraryRepository(
         mutable.update { it.copy(isRefreshing = true, message = null) }
         try {
             val reader = hardcover.verify(trimmed)
-            ensureRestoreIdentity(Source.HARDCOVER, reader.id.toString())
+            ensureSameAccount(Source.HARDCOVER, reader.id.toString())
             val books = hardcover.library(trimmed)
-            install(expected, SourceConfiguration(Source.HARDCOVER, reader.id.toString(), username = reader.username), books, trimmed)
+            val previous = mutable.value.snapshots.firstOrNull { it.source == Source.HARDCOVER && it.accountId == reader.id.toString() }
+            install(expected, SourceConfiguration(Source.HARDCOVER, reader.id.toString(), username = reader.username), books, trimmed, series(trimmed, books, previous))
             refreshSocial(expected, true)
             prepareArtwork()
         } catch (cancelled: CancellationException) { throw cancelled }
@@ -274,7 +317,7 @@ class DefaultLibraryRepository(
         val expected = beginAccountChange()
         mutable.update { it.copy(isRefreshing = true, message = null) }
         try {
-            ensureRestoreIdentity(Source.CWA, identity)
+            ensureSameAccount(Source.CWA, identity)
             val books = cwa.library(canonical, username, password)
             install(expected, SourceConfiguration(Source.CWA, identity, server = canonical, username = username), books, password)
             prepareArtwork()
@@ -287,7 +330,20 @@ class DefaultLibraryRepository(
         finally { mutable.update { it.copy(isRefreshing = false) } }
     }
 
-    private fun ensureRestoreIdentity(source: Source, identity: String) {
+    /**
+     * Fetches the series of `books`. Series are an enhancement: a failure keeps the sync complete,
+     * without a message, and keeps the series of `previous`, which callers pass only for the same account.
+     */
+    private suspend fun series(token: String, books: List<Book>, previous: SourceSnapshot?): List<SeriesInfo>? =
+        try { hardcover.series(token, books.mapNotNull { it.seriesId }.toSet()) }
+        catch (cancelled: CancellationException) { throw cancelled }
+        catch (_: Exception) { previous?.series }
+
+    /**
+     * A source that needs verification, such as after Hardcover rejected its login, keeps its
+     * snapshot for the account it belongs to; only that account can verify it.
+     */
+    private fun ensureSameAccount(source: Source, identity: String) {
         val previous = mutable.value.configurations.firstOrNull { it.source == source }
         if (previous != null && previous.requiresVerification && previous.accountId != identity) throw AccountMismatch()
     }
@@ -303,7 +359,7 @@ class DefaultLibraryRepository(
         artworkAccounts.withLock { withContext(NonCancellable) { block() } }
     }
 
-    private suspend fun install(expected: Long, config: SourceConfiguration, books: List<Book>, secret: String) {
+    private suspend fun install(expected: Long, config: SourceConfiguration, books: List<Book>, secret: String, series: List<SeriesInfo>? = null) {
         mutateAccounts {
             if (generation != expected) throw CancellationException("A newer connection superseded this one")
             val oldRow = dao.sources().firstOrNull { it.source == config.source.name }
@@ -318,7 +374,7 @@ class DefaultLibraryRepository(
             try {
                 credentials.write(config.source, secret)
                 database.withTransaction {
-                    dao.putSource(SourceRow(config.source.name, json.encodeToString(config), json.encodeToString(SourceSnapshot(config.source, config.accountId, books, now()))))
+                    dao.putSource(SourceRow(config.source.name, json.encodeToString(config), json.encodeToString(SourceSnapshot(config.source, config.accountId, books, now(), series))))
                     if (config.source == Source.HARDCOVER) dao.clearSocial()
                 }
             } catch (failure: Exception) {
@@ -364,84 +420,78 @@ class DefaultLibraryRepository(
         prepareArtwork()
     }
 
-    override suspend fun updatePreferences(preferences: Preferences) = withContext(Dispatchers.IO) {
-        initialize()
-        val previous = mutable.value.preferences
-        val socialChanged = previous.readerId != preferences.readerId || previous.activeViews != preferences.activeViews
-        val expected = if (socialChanged) beginAccountChange() else null
-        mutations.withLock {
-            if (expected != null && generation != expected) return@withContext
-            this@DefaultLibraryRepository.preferences.update(preferences)
-            if (previous.readerId != preferences.readerId) socialFailures.keys.removeAll { it.startsWith("reader.") }
-            publish()
+    /** The Year in Review year whose covers are prepared; `null` means the most recent year. */
+    @Volatile private var reviewYear: Int? = null
+
+    override suspend fun selectReviewYear(year: Int?) = withContext(Dispatchers.IO) {
+        if (reviewYear == year) return@withContext
+        reviewYear = year
+        prepareArtwork()
+    }
+
+    /** The My Shelf filter whose books are prepared with the unfiltered shelf; held in memory only. */
+    @Volatile private var shelfFilter: ShelfFilter? = null
+
+    override suspend fun filterShelf(filter: ShelfFilter?) = withContext(Dispatchers.IO) {
+        if (shelfFilter == filter) return@withContext
+        shelfFilter = filter
+        prepareArtwork()
+    }
+
+    override suspend fun communityReviews(book: Book): List<CommunityReview> = withContext(Dispatchers.IO) {
+        val (expected, state) = mutations.withLock { generation to mutable.value }
+        if (state.sample) return@withContext SampleLibrary.reviews
+        if (Source.HARDCOVER !in book.sources) return@withContext emptyList()
+        val config = state.configurations.firstOrNull { it.source == Source.HARDCOVER && it.enabled && !it.requiresVerification }
+        val token = config?.let { credentials.read(Source.HARDCOVER) }
+        if (config == null || token == null) throw SourceFailure(SourceFailure.Kind.AUTHENTICATION, "Connect Hardcover in Settings → Sources to read community reviews.")
+        try {
+            // The verified account's block list filters the reviews.
+            val reviews = hardcover.reviews(token, book.id, config.accountId.toLong())
+            mutations.withLock {
+                // Reviews belong to the account that requested them, just like saved social data.
+                if (generation != expected) throw CancellationException("The source changed while reviews loaded")
+                reviews
+            }
         }
+        catch (cancelled: CancellationException) { throw cancelled }
+        catch (failure: Exception) { throw SourceFailure((failure as? SourceFailure)?.kind ?: SourceFailure.Kind.NETWORK, safeMessage(failure, Source.HARDCOVER)) }
+    }
+
+    override suspend fun updatePreferences(preferences: Preferences) = updatePreferences { preferences }
+
+    /**
+     * Applies `transform` to the current preferences atomically and publishes the result without
+     * re-reading saved libraries, so a remote press changes the screen at once. Artwork preparation
+     * and any social refresh the change needs follow afterward, outside the lock.
+     */
+    override suspend fun updatePreferences(transform: (Preferences) -> Preferences) = withContext(Dispatchers.IO) {
+        initialize()
+        val socialChanged = mutations.withLock {
+            val previous = mutable.value.preferences
+            val next = transform(previous)
+            if (next == previous) return@withContext
+            val socialChanged = previous.readerId != next.readerId || previous.activeViews != next.activeViews
+            // Like an account change, a new reader or view set makes in-flight social results stale.
+            if (socialChanged) ++generation
+            preferences.update(next)
+            if (previous.readerId != next.readerId) socialFailures.keys.removeAll { it.startsWith("reader.") }
+            mutable.update { it.copy(preferences = preferences.preferences.value.let { saved -> if (it.sample) saved.copy(readerId = SampleLibrary.reader.id) else saved }, socialErrors = socialErrors()) }
+            socialChanged
+        }
+        if (socialChanged) refreshGate.withLock { refreshTask?.cancelAndJoin(); refreshTask = null }
         prepareArtwork()
         if (socialChanged) refresh(socialOnly = true)
     }
 
-    override suspend fun exportBackup(): ByteArray = withContext(Dispatchers.IO) {
-        initialize()
-        mutations.withLock {
-            val current = mutable.value
-            backup.encode(BackupArchive(exportedAt = now(), preferences = current.preferences,
-                configurations = current.configurations.map { it.copy(requiresVerification = true) }, snapshots = current.snapshots))
-        }
-    }
-    override suspend fun inspectBackup(bytes: ByteArray): BackupArchive = withContext(Dispatchers.Default) { backup.decode(bytes) }
+    /**
+     * Publishes the saved state. `saved` is the social snapshot just written to Room, which spares
+     * decoding the row again; callers pass it only while holding [mutations].
+     */
+    /** What Friends' Picks reads from a followed reader's library: high ratings, without reviews. This bounds the saved row. */
+    private fun pickRatings(books: List<RatedBook>) = books.filter { (it.rating ?: 0.0) >= LibraryRules.PICK_MINIMUM_RATING }.map { it.copy(review = null) }
 
-    override suspend fun restoreBackup(archive: BackupArchive) = withContext(Dispatchers.IO) {
-        initialize()
-        // Revalidate public callers, even if they skipped inspectBackup.
-        val checked = backup.decode(backup.encode(archive))
-        beginAccountChange()
-        mutateAccounts {
-            val previous = PreviousData(preferences.preferences.value, dao.sources(), dao.social())
-            database.withTransaction {
-                dao.putJournal(RestoreJournal(previous = json.encodeToString(previous)))
-                dao.clearSources()
-                dao.clearSocial()
-                checked.configurations.forEach { config ->
-                    val snapshot = checked.snapshots.firstOrNull { it.source == config.source }
-                    dao.putSource(SourceRow(config.source.name, json.encodeToString(config.copy(requiresVerification = true)), snapshot?.let { json.encodeToString(it) }))
-                }
-            }
-            withContext(NonCancellable) {
-                try {
-                    preferences.update(checked.preferences)
-                    dao.clearJournal()
-                } catch (failure: Exception) {
-                    recoverRestore()
-                    throw failure
-                }
-                // Once committed, finish invalidation/publication even if the document caller goes away.
-                // Verification flags prevent an old credential from being used if vault cleanup fails.
-                for (source in Source.entries) {
-                    runCatching { credentials.remove(source) }
-                    runCatching { artwork.invalidate(source) }
-                }
-                socialFailures.clear()
-                publish()
-                mutable.update { it.copy(message = "Backup restored. Reconnect matching source accounts to refresh.") }
-            }
-        }
-        prepareArtwork()
-    }
-
-    private suspend fun recoverRestore() {
-        val journal = dao.journal() ?: return
-        val old = json.decodeFromString<PreviousData>(journal.previous)
-        // The journal stays until both stores are restored, so repeating recovery is safe.
-        preferences.update(old.preferences)
-        database.withTransaction {
-            dao.clearSources()
-            old.sources.forEach { dao.putSource(it) }
-            dao.clearSocial()
-            old.social?.let { dao.putSocial(it) }
-            dao.clearJournal()
-        }
-    }
-
-    private suspend fun publish() {
+    private suspend fun publish(saved: SocialSnapshot? = null) {
         val rows = dao.sources()
         val configs = rows.map { json.decodeFromString<SourceConfiguration>(it.configuration) }
         val snapshots = rows.mapNotNull { it.snapshot?.let { encoded -> json.decodeFromString<SourceSnapshot>(encoded) } }
@@ -449,17 +499,26 @@ class DefaultLibraryRepository(
         val sample = configs.isEmpty()
         val books = if (sample) SampleLibrary.books else LibraryRules.merge(active)
         val owner = configs.firstOrNull { it.source == Source.HARDCOVER && it.enabled }?.accountId
-        val social = if (sample) SampleLibrary.social else dao.social()?.let { json.decodeFromString<SocialSnapshot>(it.payload) }?.takeIf { it.ownerId == owner }
+        val social = if (sample) SampleLibrary.social else (saved ?: dao.social()?.let { json.decodeFromString<SocialSnapshot>(it.payload) })?.takeIf { it.ownerId == owner }
         val settings = preferences.preferences.value.let { if (sample) it.copy(readerId = SampleLibrary.reader.id) else it }
+        val series = if (sample) listOf(SampleLibrary.series) else active.filter { it.source == Source.HARDCOVER }.flatMap { it.series.orEmpty() }
+        val bySeries = series.associateBy { it.id }
+        // Equal values keep the published instances, so Compose keys compare by identity instead of
+        // walking whole libraries on the main thread.
         mutable.update { it.copy(preferences = settings, configurations = configs, snapshots = snapshots,
-            books = books, social = social, sample = sample, isLoading = false,
-            socialErrors = Destination.entries.mapNotNull { view ->
-                socialFailures.values.filter { view in it.views }.map { it.message }.distinct()
-                    .takeIf { it.isNotEmpty() }?.let { view to it.joinToString(" ") }
-            }.toMap()) }
+            books = if (books == it.books) it.books else books, social = if (social == it.social) it.social else social,
+            sample = sample, isLoading = false, series = if (bySeries == it.series) it.series else bySeries,
+            socialErrors = socialErrors()) }
     }
 
+    private fun socialErrors() = Destination.entries.mapNotNull { view ->
+        socialFailures.values.filter { view in it.views }.map { it.message }.distinct()
+            .takeIf { it.isNotEmpty() }?.let { view to it.joinToString(" ") }
+    }.toMap()
+
     private suspend fun prepareArtwork() = artworkAccounts.withLock {
+        // Library covers come first; a newer preparation replaces pending series cover downloads.
+        browsingJob?.cancel()
         mutable.update { it.copy(isPreparingArtwork = true) }
         try {
             val snapshot = mutable.value
@@ -467,21 +526,51 @@ class DefaultLibraryRepository(
             val social = snapshot.social
             val views = snapshot.preferences.activeViews
             val reader = snapshot.preferences.readerId
+            val picks = if (Destination.FRIENDS_PICKS in views && social != null) LibraryRules.friendPicks(social) else emptyList()
             val extras = buildList {
+                // The filter applies before the shelf's limit, so it can reach books past the unfiltered 40.
+                shelfFilter?.let { filter -> addAll(LibraryRules.select(snapshot.books.filter(filter::matches), snapshot.preferences)) }
                 if (Destination.FOLLOWING in views) addAll(social?.activities.orEmpty().mapNotNull { it.book }.take(20))
                 if (Destination.COMPARISON in views) {
                     addAll(LibraryRules.comparison(social?.ownBooks.orEmpty(), snapshot.preferences).map { it.book })
                     addAll(LibraryRules.comparison(social?.readerBooks?.get(reader).orEmpty(), snapshot.preferences).map { it.book })
                 }
+                if (Destination.YEAR_IN_REVIEW in views) {
+                    val years = YearInReview.all(snapshot.books)
+                    addAll((years.firstOrNull { it.year == reviewYear } ?: years.firstOrNull())?.shelf.orEmpty())
+                }
                 if (Destination.SHARED in views) addAll(LibraryRules.shared(social?.ownBooks.orEmpty(), social?.readerBooks?.get(reader).orEmpty(), snapshot.preferences.comparisonCount, snapshot.preferences.sharedSort).map { it.book })
+                addAll(picks.map { it.book })
+                if (Destination.SHELF in snapshot.preferences.ambientDestinations) {
+                    addAll(finishedOnThisDay(snapshot.books, Instant.ofEpochMilli(now()).atZone(ZoneId.systemDefault()).toLocalDate()).take(ON_THIS_DAY_LIMIT))
+                }
             }
-            // Photos for the readers the views name: the selected reader first, then feed authors and other follows.
+            // Photos for the readers the views name: the selected reader first, then each pick's first fans, feed authors, and other follows.
             val readers = social?.following.orEmpty().sortedByDescending { it.id == reader }
-            val avatars = (listOfNotNull(social?.owner) + readers.take(1) + social?.activities.orEmpty().map { it.reader } + readers).distinctBy { it.id }.take(40).mapNotNull { it.avatarArtwork() }
+            val avatars = (listOfNotNull(social?.owner) + readers.take(1) + picks.flatMap { it.fans.take(3) } + social?.activities.orEmpty().map { it.reader } + readers)
+                .distinctBy { it.id }.take(40).mapNotNull { it.avatarArtwork() }
             artwork.prepare((selected + extras).distinctBy { Triple(it.id, it.coverSource, it.coverUrl) } + avatars, snapshot.configurations)
+            val browsing = browsingCovers(snapshot, selected)
+            // Not tracked by isPreparingArtwork, so ambient and the shelf never wait for series covers.
+            browsingJob = scope.launch {
+                try { artwork.prefetchBrowsing(browsing, snapshot.configurations) }
+                catch (cancelled: CancellationException) { throw cancelled }
+                catch (_: Exception) { } // Optional covers; details show placeholders until a later preparation.
+            }
         } catch (cancelled: CancellationException) { throw cancelled }
         catch (_: Exception) { mutable.update { it.copy(message = "Some covers could not be prepared. Cached books remain available.") } }
         finally { mutable.update { it.copy(isPreparingArtwork = false) } }
+    }
+
+    /**
+     * Series covers in download order: series of the shelf's books first, then the rest by ID. An
+     * owned Hardcover book uses its own cover; one with a CWA cover needs credentials and is skipped.
+     */
+    private fun browsingCovers(state: LibraryState, shelf: List<Book>): List<String> {
+        val owned = state.books.filter { Source.HARDCOVER in it.sources }.associateBy { it.id }
+        return (shelf.mapNotNull { it.seriesId } + state.series.keys.sorted()).distinct().mapNotNull { state.series[it] }.flatMap { it.books }
+            .mapNotNull { entry -> val own = owned[entry.id]; if (own == null) entry.coverUrl else own.coverUrl.takeIf { own.coverSource == Source.HARDCOVER } }
+            .distinct()
     }
 
     fun recordRequest(record: RequestRecord) {
@@ -509,10 +598,10 @@ class DefaultLibraryRepository(
     }
     private data class SocialFailure(val at: Long, val message: String, val views: Set<Destination>, val blocksRefresh: Boolean)
     private class AccountMismatch : Exception()
-    @Serializable private data class PreviousData(val preferences: Preferences, val sources: List<SourceRow>, val social: SocialRow?)
     companion object {
         const val FRESHNESS = 24 * 60 * 60 * 1000L
         const val FAILURE_BACKOFF = 5 * 60 * 1000L
         const val MANUAL_COOLDOWN = 10 * 1000L
+        private val PICKS_ONLY = setOf(Destination.FRIENDS_PICKS)
     }
 }

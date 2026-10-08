@@ -3,8 +3,22 @@
 package gay.ian.bookworms.ui
 
 import android.accessibilityservice.AccessibilityServiceInfo
+import android.graphics.Bitmap
+import android.graphics.Picture
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Canvas
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.toSize
+import coil3.toBitmap
+import kotlin.math.roundToInt
 import android.app.Activity
-import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.ContextWrapper
 import android.database.ContentObserver
@@ -15,8 +29,6 @@ import android.view.WindowManager
 import android.view.accessibility.AccessibilityManager
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.ReportDrawnWhen
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.verticalScroll
@@ -28,15 +40,20 @@ import androidx.compose.material.icons.filled.*
 import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.automirrored.filled.CompareArrows
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.PinnableContainer
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.LocalConfiguration
@@ -57,6 +74,7 @@ import gay.ian.bookworms.domain.*
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
+import java.time.LocalDate
 
 internal val LocalMotionEnabled = staticCompositionLocalOf { true }
 
@@ -65,7 +83,31 @@ internal data class DisplayCollections(
     val mine: List<RatedBook> = emptyList(),
     val theirs: List<RatedBook> = emptyList(),
     val shared: List<SharedRead> = emptyList(),
+    /** Year in Review statistics for every year with a finished book, most recent first. */
+    val years: List<YearInReview> = emptyList(),
+    /** Friends' Picks in ranked order; empty while neither the drawer nor ambient mode uses the view. */
+    val picks: List<FriendPick> = emptyList(),
+    /** Up to [ON_THIS_DAY_LIMIT] books finished on this date in earlier years; empty unless ambient mode shows My Shelf. */
+    val onThisDay: List<Book> = emptyList(),
+    /** The year of the date [onThisDay] was chosen for, for "years ago" labels. */
+    val onThisDayYear: Int = 0,
+    /** The filter [shelf] was selected with. */
+    val shelfFilter: ShelfFilter? = null,
+    /** The preferences these collections were prepared with; views compare them to show pending choices. */
+    val preferences: Preferences? = null,
     val preparedFor: Any? = null,
+)
+
+/**
+ * A view change waiting for its prepared books; `entry` is the book the view focuses first. With
+ * `closesDetails`, the open details close only after the changed view takes focus.
+ */
+private data class ShelfChange(val filter: ShelfFilter?, val entry: Book?, val closesDetails: Boolean = false)
+
+/** Saves open details as JSON only when the activity saves its state. */
+private val DetailsSaver = Saver<Book?, String>(
+    save = { book -> book?.let { Json.encodeToString(it) } },
+    restore = { runCatching { Json.decodeFromString<Book>(it) }.getOrNull() },
 )
 
 @Composable
@@ -75,49 +117,69 @@ fun BookwormsApp(repository: LibraryRepository, artwork: ArtworkRepository, hard
     val notice by model.notice.collectAsStateWithLifecycle()
     val busy by model.busy.collectAsStateWithLifecycle()
     val initializationFailed by model.initializationFailed.collectAsStateWithLifecycle()
-    val pendingBackup by model.pendingBackup.collectAsStateWithLifecycle()
+    val shelfFilter by model.shelfFilter.collectAsStateWithLifecycle()
+    val filterOrigin by model.filterOrigin.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     var destinationName by rememberSaveable { mutableStateOf(Destination.SHELF.name) }
     val destination = Destination.valueOf(destinationName)
-    var detailsJson by rememberSaveable { mutableStateOf<String?>(null) }
-    val details = remember(detailsJson) { detailsJson?.let { runCatching { Json.decodeFromString<Book>(it) }.getOrNull() } }
+    var details by rememberSaveable(stateSaver = DetailsSaver) { mutableStateOf<Book?>(null) }
+    // The cover whose Select opened the details, and its pinned lazy item. They are not saved: after
+    // recreation, closing enters the view.
+    var detailsOrigin by remember { mutableStateOf<FocusRequester?>(null) }
+    val originPin = remember { arrayOfNulls<PinnableContainer.PinnedHandle>(1) }
+    val recordOrigin = remember {
+        { cover: FocusRequester, item: PinnableContainer? ->
+            originPin[0]?.release()
+            originPin[0] = item?.pin()
+            detailsOrigin = cover
+        }
+    }
+    fun clearOrigin() {
+        originPin[0]?.release()
+        originPin[0] = null
+        detailsOrigin = null
+    }
+    val contentFocus = remember { FocusRequester() }
+    // True only while focus returns from details to the view, the one time it may leave the page.
+    val leavingDetails = remember { BooleanArray(1) }
+    /** Moves focus from the page into the view while the page still covers it. */
+    fun focusViewUnderDetails(target: FocusRequester?) {
+        leavingDetails[0] = true
+        try { if (target?.requestFocus() != true) contentFocus.requestFocus() } finally { leavingDetails[0] = false }
+    }
+    /** Returns focus to the cover that opened the details, or enters the view, before the page leaves, so focus never drops to the drawer. */
+    fun closeDetails() {
+        if (details == null) return
+        focusViewUnderDetails(detailsOrigin)
+        clearOrigin()
+        details = null
+    }
     var credentials by remember { mutableStateOf<Source?>(null) }
     var ambient by remember { mutableStateOf(false) }
     var suppressedKey by remember { mutableStateOf<Key?>(null) }
     val accessibility = LocalAccessibilityPreferences.current ?: rememberAccessibilityPreferences()
     val input = state
-    val preparation = remember(input.books, input.social, input.preferences) { Any() }
+    // Read again when the app returns and when a presentation starts, so a new day is picked up but never changes mid-presentation.
+    var today by remember { mutableStateOf(LocalDate.now()) }
+    val preparation = remember(input.books, input.social, input.preferences, today, shelfFilter) { Any() }
     val data by produceState(DisplayCollections(), preparation) {
-        value = withContext(Dispatchers.Default) {
-            val social = input.social
-            val theirs = social?.readerBooks?.get(input.preferences.readerId).orEmpty()
-            DisplayCollections(
-                LibraryRules.select(input.books, input.preferences),
-                LibraryRules.comparison(social?.ownBooks.orEmpty(), input.preferences),
-                LibraryRules.comparison(theirs, input.preferences),
-                LibraryRules.shared(social?.ownBooks.orEmpty(), theirs, input.preferences.comparisonCount, input.preferences.sharedSort),
-                preparedFor = preparation,
-            )
-        }
+        value = withContext(Dispatchers.Default) { input.displayCollections(preparation, today, shelfFilter) }
     }
+    var shelfChange by remember { mutableStateOf<ShelfChange?>(null) }
+    val shelfReady = shelfChange.let { it == null || data.shelfFilter == it.filter }
     val canDisplay = !state.isRefreshing && !state.isPreparingArtwork && !state.isLoading && state.preferences.ambientDestinations.any { target ->
         when (target) {
             Destination.SHELF -> data.shelf.isNotEmpty()
             Destination.FOLLOWING -> !state.social?.activities.isNullOrEmpty()
             Destination.COMPARISON -> data.mine.isNotEmpty() || data.theirs.isNotEmpty()
             Destination.SHARED -> data.shared.isNotEmpty()
-            Destination.AMBIENT, Destination.SETTINGS -> false
+            Destination.FRIENDS_PICKS -> data.picks.isNotEmpty()
+            Destination.YEAR_IN_REVIEW, Destination.AMBIENT, Destination.SETTINGS -> false
         }
     }
     ReportDrawnWhen {
         !state.isLoading && data.preparedFor === preparation
-    }
-    val exportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) {
-        model.export(context.contentResolver, it)
-    }
-    val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) {
-        model.inspectImport(context.contentResolver, it)
     }
     fun stopDisplay() {
         // ON_STOP can pause recomposition, so release the window request synchronously.
@@ -129,7 +191,7 @@ fun BookwormsApp(repository: LibraryRepository, artwork: ArtworkRepository, hard
         var observedStart = false
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
-                Lifecycle.Event.ON_START -> { observedStart = true; model.foreground() }
+                Lifecycle.Event.ON_START -> { observedStart = true; today = LocalDate.now(); model.foreground() }
                 Lifecycle.Event.ON_STOP -> stopDisplay()
                 else -> Unit
             }
@@ -147,11 +209,24 @@ fun BookwormsApp(repository: LibraryRepository, artwork: ArtworkRepository, hard
         onDispose { window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
     }
     LaunchedEffect(state.preferences.enabledViews) {
-        if (destination != Destination.SETTINGS && destination != Destination.AMBIENT && destination !in state.preferences.enabledViews) destinationName = Destination.SHELF.name
+        // A hidden view moves to the first one still in the drawer.
+        if (destination != Destination.SETTINGS && destination != Destination.AMBIENT && destination !in state.preferences.enabledViews) destinationName = state.preferences.drawerViews.first().name
     }
     BackHandler(enabled = ambient) { stopDisplay() }
-    BackHandler(enabled = !ambient && details == null && credentials == null && destination != Destination.SHELF) {
-        destinationName = Destination.SHELF.name
+    // Back returns to the first drawer view, then leaves the app.
+    val homeView = state.preferences.drawerViews.first()
+    BackHandler(enabled = !ambient && details == null && credentials == null && destination != homeView) {
+        destinationName = homeView.name
+    }
+    // Back on a shelf that details filtered clears the filter and reopens those details over their view, once.
+    BackHandler(enabled = !ambient && details == null && credentials == null && destination == Destination.SHELF && shelfFilter != null && filterOrigin != null) {
+        val (book, view) = filterOrigin ?: return@BackHandler
+        model.filterShelf(null)
+        shelfChange = ShelfChange(null, book)
+        destinationName = view.name
+        // The view composes again under the details; closing them enters it at `book`.
+        clearOrigin()
+        details = book
     }
     val dark = when (state.preferences.appearance) {
         Appearance.LIGHT -> false
@@ -181,7 +256,8 @@ fun BookwormsApp(repository: LibraryRepository, artwork: ArtworkRepository, hard
         if (state.preferences.font == FontStyle.SERIF) systemTypography.withFamily(FontFamily.Serif) else systemTypography
     }
     MaterialTheme(colorScheme = colors, typography = typography) {
-      CompositionLocalProvider(LocalContentColor provides colors.onBackground, LocalMotionEnabled provides accessibility.animations, LocalShelfColor provides shelfColor(dark, state.preferences.woodBackground)) {
+      CompositionLocalProvider(LocalContentColor provides colors.onBackground, LocalMotionEnabled provides accessibility.animations,
+          LocalAccessibilityPreferences provides accessibility, LocalShelfColor provides shelfColor(dark, state.preferences.woodBackground)) {
         Box(Modifier.fillMaxSize().onPreviewKeyEvent { event ->
             if (suppressedKey == event.key) {
                 if (event.type == KeyEventType.KeyUp) suppressedKey = null
@@ -192,12 +268,15 @@ fun BookwormsApp(repository: LibraryRepository, artwork: ArtworkRepository, hard
                 true
             } else false
         }) {
-            if (!ambient) AppBackground(dark, state.preferences.woodBackground)
             if (ambient) {
-                AmbientDisplay(state, data, artwork, accessibility.animations, ::stopDisplay)
-            } else {
+                AmbientDisplay(state, data, artwork, ::stopDisplay)
+            } else Box(Modifier.fillMaxSize().graphicsLayer {
+                // Open details are an opaque page. The views beneath stay composed with their scroll and
+                // focus state, skip drawing, and, being transparent, are hidden from TalkBack.
+                alpha = if (details == null) 1f else 0f
+            }) {
+                AppBackground(dark, state.preferences.woodBackground)
                 val drawer = rememberDrawerState(DrawerValue.Closed)
-                val contentFocus = remember { FocusRequester() }
                 var pendingContentFocus by remember { mutableStateOf(false) }
                 var initialFocusPlaced by rememberSaveable { mutableStateOf(false) }
                 val windowFocused = LocalWindowInfo.current.isWindowFocused
@@ -214,28 +293,51 @@ fun BookwormsApp(repository: LibraryRepository, artwork: ArtworkRepository, hard
                         pendingContentFocus = false
                     }
                 }
+                LaunchedEffect(shelfChange, shelfReady) {
+                    val change = shelfChange
+                    if (change != null && shelfReady) {
+                        // The view composed with the change; its covers lay out before focus enters.
+                        withFrameNanos { }
+                        if (change.closesDetails) {
+                            focusViewUnderDetails(null)
+                            clearOrigin()
+                            details = null
+                        // Details reopened over the view keep focus; closing them enters it at `entry`.
+                        } else if (details == null) contentFocus.requestFocus()
+                        shelfChange = null
+                    }
+                }
                 BackHandler(enabled = drawer.currentValue == DrawerValue.Open && details == null && credentials == null) {
                     contentFocus.requestFocus()
                 }
+                CompositionLocalProvider(LocalDetailsOrigin provides recordOrigin, LocalDetailsReturn provides detailsOrigin) {
                 ModalNavigationDrawer(
                     drawerState = drawer,
                     drawerContent = { drawerValue ->
                         Column(
-                            Modifier.fillMaxHeight()
+                            Modifier.fillMaxHeight().testTag("navigation-drawer")
                                 .background(MaterialTheme.colorScheme.background)
-                                .padding(horizontal = 20.dp, vertical = 32.dp)
+                                .padding(horizontal = 8.dp, vertical = 24.dp)
                                 .verticalScroll(rememberScrollState()),
-                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                            // Eight 48 dp items and the 40 dp header fit a 540 dp screen without scrolling.
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
-                            Spacer(Modifier.height(32.dp))
+                            // The signed-in reader's photo and name head the open drawer; the fixed height keeps the rail from shifting.
+                            Box(Modifier.height(40.dp), contentAlignment = Alignment.CenterStart) {
+                                val owner = state.social?.owner
+                                if (drawerValue == DrawerValue.Open && owner != null) ReaderLabel(owner.name, owner, state, artwork, MaterialTheme.typography.titleMedium, Modifier.padding(start = 12.dp))
+                            }
                             Destination.entries.filter { it == Destination.SETTINGS || it == Destination.AMBIENT || it in state.preferences.enabledViews }.forEach { target ->
                                 val select = { destinationName = target.name; pendingContentFocus = true }
+                                // While a view change prepares, its old view leaves composition; the drawer must not take
+                                // the dropped focus, or it opens until focus moves to the prepared view.
+                                val preparing = Modifier.focusProperties { canFocus = shelfChange == null }
                                 val fontScale = LocalDensity.current.fontScale
                                 if (fontScale > 1.1f) {
                                     // Drawer items have a fixed 48 dp height; a native list item can grow with text.
                                     DenseListItem(
                                         selected = target == destination, onClick = select,
-                                        modifier = Modifier.width(if (drawerValue == DrawerValue.Open) (256 * fontScale).dp else 56.dp),
+                                        modifier = preparing.width(if (drawerValue == DrawerValue.Open) (256 * fontScale).dp else 56.dp),
                                         leadingContent = { Icon(target.icon(), contentDescription = target.title(), modifier = Modifier.size(24.dp)) },
                                         headlineContent = { if (drawerValue == DrawerValue.Open) Text(target.title(), maxLines = 1) },
                                         shape = ListItemDefaults.shape(shape = CircleShape),
@@ -245,6 +347,7 @@ fun BookwormsApp(repository: LibraryRepository, artwork: ArtworkRepository, hard
                                     NavigationDrawerItem(
                                         selected = target == destination,
                                         onClick = select,
+                                        modifier = preparing,
                                         leadingContent = { Icon(target.icon(), contentDescription = target.title()) },
                                     ) { Text(target.title(), maxLines = 1, overflow = TextOverflow.Ellipsis) }
                                 }
@@ -252,20 +355,13 @@ fun BookwormsApp(repository: LibraryRepository, artwork: ArtworkRepository, hard
                         }
                     },
                 ) {
-                    Column(Modifier.fillMaxSize().padding(start = 116.dp, end = 40.dp, top = 32.dp, bottom = 32.dp).focusRequester(contentFocus).focusGroup()) {
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(20.dp), verticalAlignment = Alignment.CenterVertically) {
-                            if (state.sample) {
-                                Text("Fictional sample library", modifier = Modifier.weight(1f), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onBackground.copy(alpha = .6f), maxLines = 2, overflow = TextOverflow.Ellipsis)
-                            } else Spacer(Modifier.weight(1f))
-                            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                Button(onClick = model::refresh, enabled = !state.isRefreshing && !busy && !state.isLoading) {
-                                    Icon(Icons.Default.Refresh, contentDescription = null, Modifier.size(18.dp))
-                                    Spacer(Modifier.width(6.dp))
-                                    Text(if (state.isRefreshing) "Refreshing…" else "Refresh")
-                                }
-                            }
+                    // The collapsed rail is 72 dp wide: 56 dp items with 8 dp on each side.
+                    Column(Modifier.fillMaxSize().padding(start = 92.dp, end = 40.dp, top = 32.dp, bottom = 32.dp).focusRequester(contentFocus).focusGroup()) {
+                        // Views own their top row; manual refresh lives in Settings → Sources.
+                        if (state.sample) {
+                            Text("Fictional sample library", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onBackground.copy(alpha = .6f), maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            Spacer(Modifier.height(12.dp))
                         }
-                        Spacer(Modifier.height(16.dp))
                         if (state.isLoading) {
                             Column {
                                 StatusPanel(
@@ -277,32 +373,47 @@ fun BookwormsApp(repository: LibraryRepository, artwork: ArtworkRepository, hard
                                 }
                             }
                         } else when (destination) {
-                            Destination.SHELF -> ShelfScreen(state, data.shelf, artwork) { detailsJson = Json.encodeToString(it) }
-                            Destination.FOLLOWING -> FollowingScreen(state, artwork, model) { detailsJson = Json.encodeToString(it) }
-                            Destination.COMPARISON -> ComparisonScreen(state, data, artwork, model) { detailsJson = Json.encodeToString(it) }
-                            Destination.SHARED -> SharedScreen(state, data.shared, artwork, model) { detailsJson = Json.encodeToString(it) }
-                            Destination.AMBIENT -> AmbientScreen(state, model, canDisplay) {
+                            // Back from a filtered shelf recomposes the view it was opened from; `entry` is the book whose details reopen over it.
+                            Destination.YEAR_IN_REVIEW -> YearInReviewScreen(state, data.years, artwork, model, shelfChange?.entry) { details = it }
+                            Destination.SHELF -> if (shelfReady) ShelfScreen(state, data.shelf, artwork, data.shelfFilter, shelfChange?.entry,
+                                onClearFilter = { model.filterShelf(null); shelfChange = ShelfChange(null, it) }) { details = it }
+                            Destination.FOLLOWING -> FollowingScreen(state, artwork, model, shelfChange?.entry) { details = it }
+                            Destination.COMPARISON -> ComparisonScreen(state, data, artwork, model, shelfChange?.entry) { details = it }
+                            Destination.SHARED -> SharedScreen(state, data.shared, artwork, model, shelfChange?.entry, sorting = data.preferences?.sharedSort != state.preferences.sharedSort) { details = it }
+                            Destination.FRIENDS_PICKS -> FriendsPicksScreen(state, data.picks, artwork, shelfChange?.entry) { details = it }
+                            Destination.AMBIENT -> AmbientScreen(state, model, canDisplay, systemTypography) {
                                 if (accessibility.talkBack) model.message("Ambient mode is unavailable while TalkBack is active.")
-                                else { model.display(true); ambient = true }
+                                else { today = LocalDate.now(); model.display(true); ambient = true }
                             }
-                            Destination.SETTINGS -> SettingsScreen(state, model, busy, systemTypography, onConnect = { credentials = it },
-                                onExport = {
-                                    try { exportLauncher.launch("bookworms-backup.json") }
-                                    catch (_: ActivityNotFoundException) { model.message("No document picker is installed. Install a compatible file manager to export a backup.") }
-                                }, onImport = {
-                                    try { importLauncher.launch(arrayOf("application/json", "text/plain", "application/octet-stream")) }
-                                    catch (_: ActivityNotFoundException) { model.message("No document picker is installed. Install a compatible file manager to import a backup.") }
-                                },
-                            )
+                            Destination.SETTINGS -> SettingsScreen(state, model, busy, systemTypography, onConnect = { credentials = it })
                         }
                     }
                 }
+                }
             }
-            details?.let { book -> BookDetails(book, state, artwork) { detailsJson = null } }
+            details?.let { book ->
+                BookDetails(book, state, artwork, model::communityReviews,
+                    // Without My Shelf in the drawer, the author and genres are text.
+                    onShowShelf = { filter: ShelfFilter ->
+                        // A repeated press while the first choice prepares keeps that choice and the view it came from.
+                        if (shelfChange?.closesDetails != true) {
+                            model.filterShelf(filter, book to destination)
+                            // The changed shelf focuses the opened book, which matches its own author and genres.
+                            // Choosing the filter My Shelf already shows keeps the shelf and its focus.
+                            if (destination != Destination.SHELF || filter != data.shelfFilter) {
+                                // Closing enters the changed shelf at this book, not the cover that opened the details.
+                                clearOrigin()
+                                shelfChange = ShelfChange(filter, book, closesDetails = true)
+                            } else closeDetails()
+                            destinationName = Destination.SHELF.name
+                        }
+                    }.takeIf { Destination.SHELF in state.preferences.enabledViews },
+                    onOpenBook = { details = it },
+                    exitAllowed = { leavingDetails[0] },
+                    dismiss = ::closeDetails,
+                )
+            }
             credentials?.let { source -> CredentialDialog(source, state.configurations.firstOrNull { it.source == source }, busy, model) { credentials = null } }
-            pendingBackup?.let { archive ->
-                ConfirmationDialog("Replace local library?", "This backup contains ${archive.snapshots.sumOf { it.books.size }} books. It replaces local preferences and source snapshots. Source credentials are not included; accounts must be verified again.", "Restore backup", busy, model::confirmImport, model::discardImport)
-            }
             (notice ?: state.message)?.takeIf { !ambient }?.let { message ->
                 MessageDialog(message, model::dismissMessage)
             }
@@ -311,19 +422,47 @@ fun BookwormsApp(repository: LibraryRepository, artwork: ArtworkRepository, hard
     }
 }
 
+/**
+ * Sorts, compares, and intersects the snapshot for display; call off the main thread. `today` chooses
+ * the on-this-day books. `shelfFilter` applies before the shelf's sort and limit.
+ */
+internal fun LibraryState.displayCollections(preparedFor: Any?, today: LocalDate, shelfFilter: ShelfFilter? = null): DisplayCollections {
+    val theirs = social?.readerBooks?.get(preferences.readerId).orEmpty()
+    return DisplayCollections(
+        LibraryRules.select(shelfFilter?.let { filter -> books.filter(filter::matches) } ?: books, preferences),
+        LibraryRules.comparison(social?.ownBooks.orEmpty(), preferences),
+        LibraryRules.comparison(theirs, preferences),
+        LibraryRules.shared(social?.ownBooks.orEmpty(), theirs, preferences.comparisonCount, preferences.sharedSort),
+        // Year in Review uses every enabled source's books, ignoring the shelf's collection and count.
+        years = if (Destination.YEAR_IN_REVIEW in preferences.enabledViews) YearInReview.all(books) else emptyList(),
+        picks = if (Destination.FRIENDS_PICKS in preferences.activeViews) social?.let { LibraryRules.friendPicks(it) }.orEmpty() else emptyList(),
+        // From every enabled source's books, like Year in Review, not the shelf's selection.
+        onThisDay = if (Destination.SHELF in preferences.ambientDestinations) finishedOnThisDay(books, today).take(ON_THIS_DAY_LIMIT) else emptyList(),
+        onThisDayYear = today.year,
+        shelfFilter = shelfFilter,
+        preferences = preferences,
+        preparedFor = preparedFor,
+    )
+}
+
 internal fun Destination.title(): String = when (this) {
     Destination.SHELF -> "My Shelf"
-    Destination.FOLLOWING -> "Following"
-    Destination.COMPARISON -> "Side by Side"
-    Destination.SHARED -> "Shared Reads"
+    Destination.YEAR_IN_REVIEW -> "Year in Review"
+    // The view is shown as Feed; the constant keeps its saved name, FOLLOWING.
+    Destination.FOLLOWING -> "Feed"
+    Destination.COMPARISON -> "Compare Shelves"
+    Destination.SHARED -> "Book Club"
+    Destination.FRIENDS_PICKS -> "Friends' Picks"
     Destination.AMBIENT -> "Ambient"
     Destination.SETTINGS -> "Settings"
 }
 private fun Destination.icon() = when (this) {
     Destination.SHELF -> Icons.AutoMirrored.Filled.MenuBook
-    Destination.FOLLOWING -> Icons.Default.People
+    Destination.YEAR_IN_REVIEW -> Icons.Default.CalendarMonth
+    Destination.FOLLOWING -> Icons.Default.HistoryEdu
     Destination.COMPARISON -> Icons.Default.ViewWeek
     Destination.SHARED -> Icons.AutoMirrored.Filled.CompareArrows
+    Destination.FRIENDS_PICKS -> Icons.Default.ThumbUp
     Destination.AMBIENT -> Icons.Default.Slideshow
     Destination.SETTINGS -> Icons.Default.Settings
 }
@@ -333,7 +472,7 @@ internal data class AccessibilityPreferences(val talkBack: Boolean, val animatio
 internal val LocalAccessibilityPreferences = staticCompositionLocalOf<AccessibilityPreferences?> { null }
 
 @Composable
-private fun rememberAccessibilityPreferences(): AccessibilityPreferences {
+internal fun rememberAccessibilityPreferences(): AccessibilityPreferences {
     val context = LocalContext.current
     val manager = remember { context.getSystemService(AccessibilityManager::class.java) }
     fun screenReaderEnabled() = manager?.let { it.isTouchExplorationEnabled || it.getEnabledAccessibilityServiceList(AccessibilityServiceInfo.FEEDBACK_SPOKEN).isNotEmpty() } == true
@@ -379,6 +518,10 @@ internal fun Typography.withFamily(family: FontFamily) = Typography(
  * Draws the wall behind every browsing view: a warm gradient under a faint walnut or oak texture,
  * or the plain theme background when wood is off. The 2K texture is decoded at 1024 px because it
  * is blended at low opacity.
+ *
+ * TV GPUs repaint the whole wall on every frame. Once the texture loads, the gradient and texture
+ * are rendered once into a screen-sized image, so later frames draw one image instead of a gradient
+ * and a scaled, blended texture. The live layers draw until that image is ready, or if it fails.
  */
 @Composable
 private fun AppBackground(dark: Boolean, wood: Boolean) {
@@ -387,11 +530,44 @@ private fun AppBackground(dark: Boolean, wood: Boolean) {
         return
     }
     val wall = if (dark) listOf(Color(0xFF30241A), Color(0xFF1F160F)) else listOf(Color(0xFFE8D9BD), Color(0xFFC4AB8A))
+    val alpha = if (dark) .24f else .42f
     val context = LocalContext.current
+    val density = LocalDensity.current
     val texture = remember(dark) {
         ImageRequest.Builder(context).data(if (dark) R.drawable.wood_walnut else R.drawable.wood_oak).size(1024).build()
     }
-    Box(Modifier.fillMaxSize().background(Brush.verticalGradient(wall))) {
-        AsyncImage(texture, contentDescription = null, contentScale = ContentScale.Crop, alpha = if (dark) .24f else .42f, modifier = Modifier.fillMaxSize())
+    var size by remember { mutableStateOf(IntSize.Zero) }
+    var loaded by remember(dark) { mutableStateOf<Bitmap?>(null) }
+    var rendered by remember(dark, size) { mutableStateOf<ImageBitmap?>(null) }
+    LaunchedEffect(loaded, size) {
+        val source = loaded ?: return@LaunchedEffect
+        if (size == IntSize.Zero) return@LaunchedEffect
+        // No suspension inside, so a failure here is never cancellation; the live layers stay.
+        rendered = withContext(Dispatchers.Default) { runCatching { renderWall(source, wall, alpha, size, density) }.getOrNull() }
     }
+    val image = rendered
+    Box(Modifier.fillMaxSize().onSizeChanged { size = it }
+        .then(if (image != null) Modifier.drawBehind { drawImage(image) } else Modifier.background(Brush.verticalGradient(wall)))) {
+        if (image == null) AsyncImage(
+            texture, contentDescription = null, contentScale = ContentScale.Crop, alpha = alpha, modifier = Modifier.fillMaxSize(),
+            onSuccess = { loaded = it.result.image.toBitmap() },
+        )
+    }
+}
+
+/**
+ * Renders the wall as [AppBackground]'s live layers draw it: the gradient, then the texture cropped
+ * to fill and centered. The hardware renderer draws it, so filtering and blending match the screen.
+ */
+private fun renderWall(texture: Bitmap, wall: List<Color>, alpha: Float, screen: IntSize, density: Density): ImageBitmap {
+    val picture = Picture()
+    CanvasDrawScope().draw(density, LayoutDirection.Ltr, Canvas(picture.beginRecording(screen.width, screen.height)), screen.toSize()) {
+        drawRect(Brush.verticalGradient(wall))
+        val source = Size(texture.width.toFloat(), texture.height.toFloat())
+        val scale = ContentScale.Crop.computeScaleFactor(source, size)
+        val scaled = IntSize((source.width * scale.scaleX).roundToInt(), (source.height * scale.scaleY).roundToInt())
+        drawImage(texture.asImageBitmap(), dstOffset = Alignment.Center.align(scaled, screen, layoutDirection), dstSize = scaled, alpha = alpha)
+    }
+    picture.endRecording()
+    return Bitmap.createBitmap(picture, screen.width, screen.height, Bitmap.Config.HARDWARE).asImageBitmap()
 }

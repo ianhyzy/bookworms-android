@@ -4,96 +4,375 @@ package gay.ian.bookworms.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.filled.LibraryBooks
+import androidx.compose.material.icons.filled.AutoStories
+import androidx.compose.material.icons.filled.CalendarMonth
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.Sell
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
+import androidx.activity.compose.BackHandler
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.window.DialogProperties
 import androidx.tv.material3.*
 import gay.ian.bookworms.domain.*
 import java.text.NumberFormat
-import java.util.Locale
+import java.time.LocalDate
+import kotlin.math.roundToInt
 
+/** Community reviews for the details view, loaded only when the user selects the ratings box. */
+private sealed interface ReviewsState {
+    data object Idle : ReviewsState
+    data object Loading : ReviewsState
+    data class Loaded(val reviews: List<CommunityReview>) : ReviewsState
+    data class Failed(val message: String) : ReviewsState
+}
+
+/**
+ * The selected book's details: a large cover under Back; the title; the author and series buttons
+ * above a facts line; one row with the finish date, genres, and ratings; the description; and
+ * community reviews. The author and genres call `onShowShelf` to filter My Shelf, or are text when
+ * it is `null`. Selecting the ratings fetches up to 50 Hardcover reviews on request, and the series
+ * pop-up shows prepared covers only; nothing is fetched while browsing. `onOpenBook` opens a series
+ * book from your library in place of this one.
+ *
+ * Details are an opaque full-screen page in the app's window, composed over the view that opened
+ * them, so opening them creates no window. Remote moves stay on the page; focus leaves it only while
+ * `exitAllowed` returns true, when the caller returns focus to the view before closing it. Back calls
+ * `dismiss`.
+ */
 @Composable
-internal fun BookDetails(book: Book, state: LibraryState, artwork: ArtworkRepository, dismiss: () -> Unit) {
+internal fun BookDetails(
+    book: Book, state: LibraryState, artwork: ArtworkRepository, loadReviews: suspend (Book) -> List<CommunityReview>,
+    onShowShelf: ((ShelfFilter) -> Unit)?, onOpenBook: (Book) -> Unit, exitAllowed: () -> Boolean, dismiss: () -> Unit,
+) {
     val initialFocus = remember { FocusRequester() }
     val density = LocalDensity.current
-    val coverColumnWidth = 196.dp * density.fontScale.coerceIn(1f, 1.25f)
-    val paragraphs = remember(book.description) {
-        (book.description?.takeIf { it.isNotBlank() } ?: "No description is available for this edition.").chunked(550)
+    val coverColumnWidth = 230.dp * density.fontScale.coerceIn(1f, 1.2f)
+    val description = remember(book.description) { book.description?.trim()?.takeIf { it.isNotEmpty() } ?: "No description is available for this edition." }
+    var truncated by remember(book.description) { mutableStateOf(false) }
+    var reading by rememberSaveable(book.key()) { mutableStateOf(false) }
+    var reviews by remember(book.key(), state.configurations) { mutableStateOf<ReviewsState>(ReviewsState.Idle) }
+    // A social copy finds its series through this library's Hardcover copy.
+    val series = remember(book, state.series, state.books) { state.seriesOf(book)?.takeIf { it.books.size > 1 } }
+    var showsSeries by remember(book.key()) { mutableStateOf(false) }
+    val seriesFocus = remember { FocusRequester() }
+    val scope = rememberCoroutineScope()
+    val hardcover = state.configurations.any { it.source == Source.HARDCOVER && it.enabled && !it.requiresVerification }
+    val offersReviews = state.sample || (Source.HARDCOVER in book.sources && hardcover)
+    val openReviews = {
+        if (reviews !is ReviewsState.Loading && reviews !is ReviewsState.Loaded) scope.launch {
+            reviews = ReviewsState.Loading
+            reviews = try { ReviewsState.Loaded(loadReviews(book)) }
+                catch (cancelled: CancellationException) { reviews = ReviewsState.Idle; throw cancelled }
+                catch (failure: SourceFailure) { ReviewsState.Failed(failure.message ?: "Hardcover reviews could not be loaded.") }
+                catch (_: Exception) { ReviewsState.Failed("Hardcover reviews could not be loaded. Try again later.") }
+        }
     }
-    Dialog(onDismissRequest = dismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onBackground, LocalDensity provides density) {
-            Row(
-                Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)
-                    .padding(horizontal = 48.dp, vertical = 32.dp),
-                horizontalArrangement = Arrangement.spacedBy(40.dp),
-            ) {
-                Column(Modifier.width(coverColumnWidth).fillMaxHeight(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(24.dp)) {
-                    Button(onClick = dismiss, modifier = Modifier.fillMaxWidth().focusRequester(initialFocus)) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = null, modifier = Modifier.size(20.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text("Back to shelf", modifier = Modifier.weight(1f))
-                    }
-                    BookArtwork(book, state, artwork, Modifier.weight(1f, fill = false).aspectRatio(2f / 3f))
+    BackHandler(onBack = dismiss)
+    CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onBackground) {
+        Row(
+            Modifier.fillMaxSize().testTag("book-details").background(MaterialTheme.colorScheme.background)
+                // The view beneath stays composed; pointer input stops here instead of reaching it.
+                .pointerInput(Unit) {}
+                // TalkBack announces the page as it appears and closes.
+                .semantics { paneTitle = book.title }
+                .focusProperties { onExit = { if (!exitAllowed()) cancelFocusChange() } }
+                .focusGroup()
+                .padding(horizontal = 48.dp, vertical = 32.dp),
+            horizontalArrangement = Arrangement.spacedBy(40.dp),
+        ) {
+            Column(Modifier.width(coverColumnWidth).fillMaxHeight(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(20.dp)) {
+                Button(onClick = dismiss, modifier = Modifier.fillMaxWidth().focusRequester(initialFocus)) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = null, modifier = Modifier.size(20.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("Back to shelf", modifier = Modifier.weight(1f))
                 }
-                LazyColumn(
-                    Modifier.weight(1f).fillMaxHeight(),
-                    verticalArrangement = Arrangement.spacedBy(18.dp),
-                    contentPadding = PaddingValues(bottom = 24.dp),
-                ) {
-                    item {
-                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text(book.title, style = MaterialTheme.typography.headlineMedium, modifier = Modifier.semantics { heading() })
-                            Text(book.author, style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onBackground.copy(alpha = .72f))
+                // The cover hangs from Back and takes the rest of the column.
+                Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
+                    BookArtwork(book, state, artwork, Modifier.aspectRatio(2f / 3f, matchHeightConstraintsFirst = true))
+                }
+            }
+            LazyColumn(
+                Modifier.weight(1f).fillMaxHeight().testTag("book-details-list"),
+                verticalArrangement = Arrangement.spacedBy(16.dp),
+                // Room for focused cards' borders inside the list's clip.
+                contentPadding = PaddingValues(top = 4.dp, bottom = 24.dp),
+            ) {
+                item {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(book.title, style = MaterialTheme.typography.headlineMedium, modifier = Modifier.semantics { heading() })
+                        // The series button wraps below the author when the row is too narrow. Right moves
+                        // only from the author to the series, never down to the ratings.
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            if (onShowShelf != null) DetailChip(book.author, "Show your books by this author",
+                                Modifier.testTag("detail-author").focusProperties { right = if (series != null) seriesFocus else FocusRequester.Cancel },
+                                Icons.Default.Person, MaterialTheme.typography.titleMedium) { onShowShelf(ShelfFilter.Author(book.author)) }
+                            else Text(book.author, style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onBackground.copy(alpha = .72f))
+                            series?.let { info ->
+                                val position = book.seriesPosition ?: info.books.firstOrNull { it.id == book.id }?.position
+                                DetailChip(listOfNotNull(position?.let(::positionLabel), info.name).joinToString(" · "), "Show every book in the series",
+                                    Modifier.testTag("detail-series").focusRequester(seriesFocus).focusProperties { right = FocusRequester.Cancel },
+                                    Icons.AutoMirrored.Filled.LibraryBooks) { showsSeries = true }
+                            }
                         }
+                        FactsLine(book)
                     }
-                    item {
-                        FocusableParagraph(listOfNotNull(
-                            book.finishedDate?.let { "Finished ${state.preferences.dateStyle.format(it)}" },
-                            book.format, book.pageCount?.let { "$it pages" }, book.publicationYear?.toString(),
-                            book.genres.firstOrNull { it.isNotBlank() },
-                        ).joinToString(" · ").ifBlank { "Edition details not available" }, Modifier.testTag("book-metadata"))
+                }
+                item { DetailOverview(book, state, onShowShelf, if (offersReviews) openReviews else null) }
+                when (val current = reviews) {
+                    ReviewsState.Idle -> Unit
+                    ReviewsState.Loading -> item { Text("Loading reviews…", style = MaterialTheme.typography.bodyLarge) }
+                    is ReviewsState.Failed -> item { FocusableParagraph(current.message) }
+                    is ReviewsState.Loaded -> {
+                        item { Text("Reviews", style = MaterialTheme.typography.titleLarge, modifier = Modifier.semantics { heading() }) }
+                        if (current.reviews.isEmpty()) item { FocusableParagraph("No written reviews on Hardcover yet.") }
+                        items(current.reviews, key = { it.id }) { review -> ReviewCard(review, state.revealsSpoilers(book), state, artwork) }
                     }
-                    item { Ratings(book) }
-                    item { Text("About this book", style = MaterialTheme.typography.titleLarge, modifier = Modifier.semantics { heading() }) }
-                    itemsIndexed(paragraphs) { index, paragraph ->
-                        FocusableParagraph(paragraph, Modifier.testTag("description-paragraph-$index"))
-                    }
-                    item {
-                        Text("Source: ${book.sources.joinToString { it.label() }}", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onBackground.copy(alpha = .6f))
-                    }
+                }
+                item { Text("About this book", style = MaterialTheme.typography.titleLarge, modifier = Modifier.semantics { heading() }) }
+                item { FocusableParagraph(description, Modifier.testTag("description-preview"), maxLines = 6, onOverflow = { truncated = it }) }
+                // The full text opens in its own dialog, so focus stays on Show more and returns there.
+                if (truncated) item {
+                    Button(onClick = { reading = true }) { Text("Show more") }
                 }
             }
         }
     }
+    if (reading) LongTextDialog(description, dismiss = { reading = false }, textTag = "description-text") {
+        Text(book.title, style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+    if (showsSeries && series != null) SeriesPopup(series, book, state, artwork, dismiss = { showsSeries = false }) { chosen ->
+        showsSeries = false
+        // The pop-up closes first; details then switch to the chosen book with Back focused.
+        if (chosen.id != book.id) onOpenBook(chosen)
+    }
     LaunchedEffect(book.key()) { initialFocus.requestFocus() }
 }
 
+/** A community review showing five lines; selecting it opens the complete review. */
 @Composable
-private fun Ratings(book: Book) {
+private fun ReviewCard(review: CommunityReview, revealed: Boolean, state: LibraryState, artwork: ArtworkRepository) {
+    var reading by remember { mutableStateOf(false) }
     var focused by remember { mutableStateOf(false) }
-    val personalWidth = 140.dp * LocalDensity.current.fontScale.coerceIn(1f, 1.35f)
+    val hidden = review.spoiler && !revealed
+    Column(
+        Modifier.fillMaxWidth()
+            .border(2.dp, if (focused) MaterialTheme.colorScheme.primary else Color.Transparent, RoundedCornerShape(12.dp))
+            .background(MaterialTheme.colorScheme.surface, RoundedCornerShape(12.dp))
+            .onFocusChanged { focused = it.isFocused }
+            .clickable { reading = true }
+            .padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(review.reader.name, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+            StarRating(review.rating, size = 16.dp)
+            LikesLabel(review.likes)
+        }
+        Text(if (hidden) "Contains spoilers. Select to read." else review.text, style = MaterialTheme.typography.bodyMedium, maxLines = 5, overflow = TextOverflow.Ellipsis)
+    }
+    if (reading) {
+        // Selecting the card is the spoiler confirmation; the review opens with spoilers shown.
+        LongTextDialog(review.text, dismiss = { reading = false }) {
+            BylineRow(Byline(review.reader.name, review.reader, review.rating, review.likes), state, artwork)
+        }
+    }
+}
+
+/** "#3" or "#2.5", a book's place in its series. */
+private fun positionLabel(position: Double) = "#${position.score()}"
+
+/**
+ * A compact capsule in details that filters My Shelf or opens the series. TalkBack names its
+ * action; with animations off it doesn't grow on focus.
+ */
+@Composable
+private fun DetailChip(text: String, action: String, modifier: Modifier, icon: ImageVector? = null, style: TextStyle = MaterialTheme.typography.labelLarge, select: () -> Unit) {
+    AssistChip(
+        onClick = select,
+        modifier = modifier.semantics { onClick(label = action) { select(); true } },
+        leadingIcon = icon?.let { { Icon(it, contentDescription = null, modifier = Modifier.size(AssistChipDefaults.IconSize)) } },
+        colors = AssistChipDefaults.colors(containerColor = MaterialTheme.colorScheme.onBackground.copy(alpha = .12f), contentColor = MaterialTheme.colorScheme.onBackground),
+        scale = AssistChipDefaults.scale(focusedScale = if (LocalMotionEnabled.current) 1.06f else 1f),
+        border = AssistChipDefaults.border(border = Border.None),
+    ) { Text(text, style = style, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+}
+
+/**
+ * Format, publication year, and length, such as "Length: 743 minutes" for an audiobook; missing
+ * facts are left out. Each fact takes focus only for TalkBack, which on TV reads what has focus.
+ */
+@Composable
+private fun FactsLine(book: Book) {
+    val caption = MaterialTheme.colorScheme.onBackground.copy(alpha = .72f)
+    val talkBack = LocalAccessibilityPreferences.current?.talkBack == true
+    val facts = listOfNotNull(
+        book.formatLabel?.let { Triple(if (book.formatParts.size > 1) Icons.AutoMirrored.Filled.LibraryBooks else formatIcon(it), "Format", it) },
+        book.publicationYear?.let { Triple(Icons.Default.CalendarMonth, "Published", it.toString()) },
+        book.lengthLabel?.let { Triple(Icons.Default.AutoStories, "Length", it) },
+    )
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(13.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        facts.forEach { (icon, label, value) ->
+            Row(Modifier.testTag("detail-fact-$label").semantics(mergeDescendants = true) {}.focusable(talkBack), horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
+                Icon(icon, contentDescription = null, modifier = Modifier.size(16.dp), tint = caption)
+                Text("$label: $value", style = MaterialTheme.typography.titleSmall, color = caption, maxLines = 1)
+            }
+        }
+    }
+}
+
+/**
+ * The finish date with the genres below it, beside the ratings, whose histogram grows to the
+ * height they take; stacked when larger text needs more room. Down from the author and Up from the
+ * description enter at the first genre button.
+ */
+@Composable
+private fun DetailOverview(book: Book, state: LibraryState, onShowShelf: ((ShelfFilter) -> Unit)?, openReviews: (() -> Unit)?) {
+    val fontScale = LocalDensity.current.fontScale
+    val genres = remember(book.genres) { book.englishGenres().take(3) }
+    val firstGenre = remember { FocusRequester() }
+    val entry = if (onShowShelf != null && genres.isNotEmpty()) Modifier.focusProperties {
+        // Only vertical moves redirect; a direct request, such as TalkBack's, keeps its target.
+        onEnter = { if (requestedFocusDirection == FocusDirection.Down || requestedFocusDirection == FocusDirection.Up) firstGenre.requestFocus() }
+    }.focusGroup() else Modifier
+    val finished = book.finishedDate?.let(state.preferences.dateStyle::format)
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        if (maxWidth >= 500.dp && fontScale <= 1.2f) {
+            BesideRatings(Modifier.fillMaxWidth().testTag("book-metadata").then(entry),
+                facts = if (finished != null || genres.isNotEmpty()) { {
+                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        finished?.let { MetadataItem("Finished", it, Icons.Default.CheckCircle) }
+                        Genres(genres, onShowShelf, firstGenre)
+                    }
+                } } else null,
+            ) { Ratings(book, openReviews) }
+        } else {
+            Column(Modifier.testTag("book-metadata").then(entry), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                finished?.let { MetadataItem("Finished", it, Icons.Default.CheckCircle) }
+                Genres(genres, onShowShelf, firstGenre)
+                Ratings(book, openReviews, Modifier.height(IntrinsicSize.Min))
+            }
+        }
+    }
+}
+
+/**
+ * `facts` beside `ratings`, which keep their natural width. `facts` wrap in the width left over,
+ * and `ratings` may then grow to the taller height, so the histogram fills the row. Measuring
+ * `facts` at that real width keeps wrapped genre buttons from being cut off, which an intrinsic
+ * height estimate based on single words would do.
+ */
+@Composable
+private fun BesideRatings(modifier: Modifier, facts: (@Composable () -> Unit)?, ratings: @Composable () -> Unit) {
+    Layout({ facts?.invoke(); ratings() }, modifier) { measurables, constraints ->
+        val ratingsMeasurable = measurables.last()
+        val factsMeasurable = measurables.takeIf { it.size > 1 }?.first()
+        val gap = if (factsMeasurable != null) 22.dp.roundToPx() else 0
+        val ratingsWidth = ratingsMeasurable.maxIntrinsicWidth(Constraints.Infinity).coerceAtMost(constraints.maxWidth)
+        val factsPlaceable = factsMeasurable?.measure(Constraints(maxWidth = (constraints.maxWidth - ratingsWidth - gap).coerceAtLeast(0)))
+        val factsHeight = factsPlaceable?.height ?: 0
+        val ratingsPlaceable = ratingsMeasurable.measure(Constraints(maxWidth = ratingsWidth,
+            maxHeight = maxOf(factsHeight, ratingsMeasurable.minIntrinsicHeight(ratingsWidth))))
+        layout(constraints.maxWidth, maxOf(factsHeight, ratingsPlaceable.height)) {
+            factsPlaceable?.placeRelative(0, 0)
+            ratingsPlaceable.placeRelative((factsPlaceable?.width ?: 0) + gap, 0)
+        }
+    }
+}
+
+/** Up to three genres: buttons that filter My Shelf, or text when `onShowShelf` is `null`. */
+@Composable
+private fun Genres(genres: List<String>, onShowShelf: ((ShelfFilter) -> Unit)?, first: FocusRequester, modifier: Modifier = Modifier) {
+    if (genres.isEmpty()) return
+    // A non-breaking space keeps each dot with the genre before it.
+    if (onShowShelf == null) MetadataItem("Genres", genres.joinToString(" · "), Icons.Default.Sell, modifier, lines = 3)
+    else Column(modifier, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        // Each button names its genre, so TalkBack skips the label.
+        MetadataLabel("Genres", Icons.Default.Sell, Modifier.clearAndSetSemantics {})
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+            genres.forEachIndexed { index, genre ->
+                DetailChip(genre, "Show your books in this genre", Modifier.testTag("detail-genre-$genre").then(if (index == 0) Modifier.focusRequester(first) else Modifier)) {
+                    onShowShelf(ShelfFilter.Genre(genre))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MetadataLabel(label: String, icon: ImageVector, modifier: Modifier = Modifier) {
+    val caption = MaterialTheme.colorScheme.onBackground.copy(alpha = .72f)
+    Row(modifier, horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Icon(icon, contentDescription = null, modifier = Modifier.size(14.dp), tint = caption)
+        Text(label, style = MaterialTheme.typography.labelMedium, color = caption)
+    }
+}
+
+/** A labeled value in the metadata row, read as one item; it takes focus only for TalkBack. */
+@Composable
+private fun MetadataItem(label: String, value: String, icon: ImageVector, modifier: Modifier = Modifier, lines: Int = 2) {
+    val talkBack = LocalAccessibilityPreferences.current?.talkBack == true
+    Column(modifier.semantics(mergeDescendants = true) {}.focusable(talkBack), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        MetadataLabel(label, icon)
+        Text(value, style = MaterialTheme.typography.titleSmall, maxLines = lines, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+/**
+ * Your rating above the community average and its rating count, beside a ten-bin histogram in
+ * which only your rating's bar is solid. The histogram fills the height the block is offered, up
+ * to a limit, so the caller must bound that height. The block is one focus target whose spoken
+ * summary includes every bin; when Hardcover can supply reviews, selecting it loads them.
+ */
+@Composable
+private fun Ratings(book: Book, openReviews: (() -> Unit)?, modifier: Modifier = Modifier) {
+    var focused by remember { mutableStateOf(false) }
     val distribution = remember(book.ratingDistribution) {
         if (book.ratingDistribution.size == 5) {
             List(10) { index -> if (index % 2 == 1) book.ratingDistribution[index / 2] else 0 }
@@ -102,56 +381,61 @@ private fun Ratings(book: Book) {
         }
     }
     val locale = LocalConfiguration.current.locales[0]
-    val average = book.communityRating?.let { String.format(locale, "%.2f", it) }
-    val count = book.ratingsCount?.let { "${NumberFormat.getIntegerInstance(locale).format(it)} ratings" }
+    val mine = book.personalRating?.score()
+    val average = book.communityRating?.let { String.format(locale, "%.1f", it) }
+    val count = book.communityRating?.let { "${NumberFormat.getIntegerInstance(locale).format(book.ratingsCount ?: 0)} ratings" }
+    // The half-star bin that holds your rating.
+    val yours = book.personalRating?.let { (it * 2).roundToInt() - 1 }?.takeIf { it in distribution.indices }
     val summary = buildString {
-        append("Your rating: ${book.personalRating?.let { "${it.score()} out of 5" } ?: "Not rated"}. ")
-        append("Community rating: ${average?.let { "$it out of 5" } ?: "Not available"}.")
-        count?.let { append(" $it.") }
+        mine?.let { append("Your rating: $it out of 5. ") }
+        average?.let { append("Community rating: $it out of 5. ") }
+        if (mine == null && average == null) append("No ratings yet. ")
+        count?.let { append("$it. ") }
         if (book.ratingDistribution.isNotEmpty()) {
-            append(" Rating distribution: ")
-            append(distribution.mapIndexed { index, ratings -> "${((index + 1) / 2.0).score()} stars, $ratings ratings" }.joinToString("; "))
+            append("Rating distribution: ")
+            append(distribution.mapIndexed { index, ratings -> "${((index + 1) / 2.0).score()} stars, $ratings ratings${if (index == yours) ", your rating" else ""}" }.joinToString("; "))
         }
-    }
-    Column(
-        Modifier.fillMaxWidth().testTag("rating-summary")
+    }.trim()
+    val caption = MaterialTheme.colorScheme.onBackground.copy(alpha = .72f)
+    Box(
+        modifier.testTag("rating-summary")
             .border(2.dp, if (focused) MaterialTheme.colorScheme.primary else Color.Transparent, RoundedCornerShape(8.dp))
-            .onFocusChanged { focused = it.isFocused }.focusable()
+            .onFocusChanged { focused = it.isFocused }
+            .then(if (openReviews != null) Modifier.clickable(onClickLabel = "Show reviews") { openReviews() } else Modifier.focusable())
             .semantics(mergeDescendants = true) { contentDescription = summary }
-            .padding(10.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+            .padding(8.dp),
     ) {
-        // Keep one accessible focus target while the compact visual chart omits verbose bin labels.
-        FlowRow(Modifier.fillMaxWidth().clearAndSetSemantics {}, horizontalArrangement = Arrangement.spacedBy(24.dp), verticalArrangement = Arrangement.spacedBy(16.dp), maxItemsInEachRow = 2) {
-            Column(Modifier.width(personalWidth), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("Your rating", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onBackground.copy(alpha = .7f))
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    if (book.personalRating != null) Icon(Icons.Default.Star, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
-                    Text(book.personalRating?.let { "${it.score()} / 5" } ?: "Not rated", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f, fill = false))
+        // The summary speaks for the text and the histogram.
+        Row(Modifier.clearAndSetSemantics {}, horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.Top) {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                if (mine == null && average == null) Text("No ratings yet", style = MaterialTheme.typography.titleSmall, maxLines = 1, softWrap = false)
+                else Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    // Labels and values in separate columns keep the stars aligned.
+                    Column { listOfNotNull(mine?.let { "You" }, average?.let { "Community" }).forEach { Text(it, style = MaterialTheme.typography.titleSmall, maxLines = 1, softWrap = false) } }
+                    Column { listOfNotNull(mine, average).forEach { Text("★$it", style = MaterialTheme.typography.titleSmall, maxLines = 1, softWrap = false) } }
                 }
+                count?.let { Text(it, style = MaterialTheme.typography.labelMedium, color = caption, maxLines = 1, softWrap = false) }
             }
-            Column(Modifier.width(320.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("Community", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onBackground.copy(alpha = .7f))
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    if (average != null) Icon(Icons.Default.Star, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
-                    Text(average ?: "Not available", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f, fill = false))
-                }
-                count?.let { Text(it, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onBackground.copy(alpha = .7f)) }
-                if (book.ratingDistribution.isNotEmpty()) RatingDistribution(distribution)
-            }
+            if (book.ratingDistribution.isNotEmpty()) RatingDistribution(distribution, yours)
         }
     }
 }
 
+/**
+ * Ten half-star bars beside the rating text, filling the available height from 72 to 150 dp; the
+ * bar at `yours` is solid and the others are translucent.
+ */
 @Composable
-private fun RatingDistribution(distribution: List<Int>) {
+private fun RatingDistribution(distribution: List<Int>, yours: Int?) {
     val peak = distribution.maxOrNull()?.coerceAtLeast(1) ?: 1
-    Column(Modifier.widthIn(max = 220.dp).fillMaxWidth().testTag("rating-distribution"), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Row(Modifier.fillMaxWidth().height(48.dp), horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.Bottom) {
-            distribution.forEach { count ->
+    val bars = LocalContentColor.current
+    // The limit comes before the fill, so the fill stops at it.
+    Column(Modifier.width(120.dp).heightIn(min = 72.dp, max = 150.dp).fillMaxHeight().testTag("rating-distribution"), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row(Modifier.fillMaxWidth().weight(1f), horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.Bottom) {
+            distribution.forEachIndexed { index, count ->
                 Box(Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.BottomCenter) {
                     if (count > 0) {
-                        Box(Modifier.fillMaxWidth().fillMaxHeight(count.toFloat() / peak).background(MaterialTheme.colorScheme.primary.copy(alpha = .78f), RoundedCornerShape(topStart = 3.dp, topEnd = 3.dp)))
+                        Box(Modifier.fillMaxWidth().fillMaxHeight(count.toFloat() / peak).background(bars.copy(alpha = if (index == yours) 1f else .45f), RoundedCornerShape(topStart = 3.dp, topEnd = 3.dp)))
                     }
                 }
             }
@@ -160,7 +444,74 @@ private fun RatingDistribution(distribution: List<Int>) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             distribution.indices.forEach { index ->
                 Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
-                    Text(if (index % 2 == 1) ((index + 1) / 2).toString() else "", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onBackground.copy(alpha = .7f))
+                    Text(if (index % 2 == 1) ((index + 1) / 2).toString() else "", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onBackground.copy(alpha = .72f))
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Every main book in the series on pages of two rows, opened from details. Covers come only from
+ * prepared artwork, so opening it makes no request. Books you haven't read are faded; selecting a
+ * book you own calls `open`, and other books show their position, year, and title only. Focus
+ * starts on the current book, and the pager turns the page as focus crosses its edge.
+ */
+@Composable
+private fun SeriesPopup(series: SeriesInfo, current: Book, state: LibraryState, artwork: ArtworkRepository, dismiss: () -> Unit, open: (Book) -> Unit) {
+    val density = LocalDensity.current
+    val owned = remember(state.books) { state.books.filter { Source.HARDCOVER in it.sources }.associateBy { it.id } }
+    val year = remember { LocalDate.now().year }
+    // Larger text gets fewer, wider columns.
+    val columns = if (density.fontScale > 1.2f) 5 else 7
+    val columnWidth = 84.dp * density.fontScale.coerceIn(1f, 1.4f)
+    val pages = remember(series, columns) { series.books.chunked(columns * 2) }
+    val pager = rememberPagerState(series.books.indexOfFirst { it.id == current.id }.coerceAtLeast(0) / (columns * 2)) { pages.size }
+    val initialFocus = remember { FocusRequester() }
+    var focusPlaced by remember { mutableStateOf(false) }
+    fun read(book: Book?) = book != null && !book.isReading && (book.isRead || book.finishedDate != null)
+    Dialog(onDismissRequest = dismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurface, LocalDensity provides density) {
+            val caption = LocalContentColor.current.copy(alpha = .72f)
+            Column(Modifier.background(MaterialTheme.colorScheme.surface, RoundedCornerShape(22.dp)).verticalScroll(rememberScrollState())
+                .padding(horizontal = 30.dp, vertical = 20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Column(Modifier.padding(horizontal = 36.dp)) {
+                    Text(series.name, style = MaterialTheme.typography.headlineSmall, modifier = Modifier.semantics { heading() })
+                    Text("${series.books.count { read(owned[it.id]) }} of ${series.books.size} read", style = MaterialTheme.typography.titleMedium, color = caption)
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, contentDescription = null, tint = if (pager.currentPage > 0) caption else Color.Transparent)
+                    HorizontalPager(pager, Modifier.width(columnWidth * columns + 18.dp * (columns - 1) + 24.dp), beyondViewportPageCount = 1) { page ->
+                        // The padding leaves room for a focused cover's lift.
+                        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(17.dp)) {
+                            pages[page].chunked(columns).forEach { row ->
+                                Row(horizontalArrangement = Arrangement.spacedBy(18.dp), verticalAlignment = Alignment.Top) {
+                                    row.forEach { entry ->
+                                        val mine = owned[entry.id]
+                                        val isCurrent = entry.id == current.id
+                                        val position = positionLabel(entry.position)
+                                        Column(Modifier.width(columnWidth), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                            CoverCard(mine ?: Book(entry.id, entry.title, author = "", coverUrl = entry.coverUrl), state, artwork, 108.dp,
+                                                onClick = { mine?.let(open) }, onFocus = {}, columnWidth = 72.dp, onShelf = false,
+                                                description = "$position, ${entry.title}${if (mine == null) ", not in your library" else ""}",
+                                                modifier = Modifier.testTag("series-book-${entry.id}")
+                                                    .then(if (isCurrent || read(mine)) Modifier else Modifier.graphicsLayer { alpha = .4f; compositingStrategy = CompositingStrategy.ModulateAlpha })
+                                                    .then(if (isCurrent) Modifier.focusRequester(initialFocus) else Modifier))
+                                            // The pager composes covers as it lays out, so the current one takes focus when it first appears.
+                                            if (isCurrent) LaunchedEffect(Unit) { if (!focusPlaced) { focusPlaced = true; initialFocus.requestFocus() } }
+                                            Text(listOfNotNull(position, entry.releaseYear?.toString()).joinToString(" · "), style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                                            Text(when {
+                                                isCurrent -> "This book"
+                                                (entry.releaseYear ?: 0) > year -> "${entry.title} (not out yet)"
+                                                else -> entry.title
+                                            }, style = MaterialTheme.typography.bodySmall, color = caption, textAlign = TextAlign.Center, minLines = 2, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = if (pager.currentPage < pages.size - 1) caption else Color.Transparent)
                 }
             }
         }

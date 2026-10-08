@@ -4,12 +4,20 @@ import kotlinx.serialization.Serializable
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+import kotlin.math.abs
 
 @Serializable enum class Source { HARDCOVER, CWA }
+/**
+ * Shelf collections. [READ] is the Default collection: up to [LibraryRules.READING_LIMIT] current reads,
+ * then read books. It keeps the serialized name `READ` so saved preferences decode.
+ */
 @Serializable enum class Collection { READ, OWNED, ALL }
-@Serializable enum class Sort { DATE_READ, RATING, YEAR, TITLE, AUTHOR, LENGTH }
+/** Shelf orders. [HOT_TAKES] puts the largest gap between the reader's and the community's rating first. */
+@Serializable enum class Sort { DATE_READ, RATING, YEAR, TITLE, AUTHOR, LENGTH, HOT_TAKES }
+/** How current reads show progress on My Shelf and its ambient shelf. */
+@Serializable enum class ProgressStyle { HIDDEN, HORIZONTAL, VERTICAL }
 @Serializable enum class Appearance { SYSTEM, LIGHT, DARK }
-@Serializable enum class Destination { SHELF, FOLLOWING, COMPARISON, SHARED, AMBIENT, SETTINGS }
+@Serializable enum class Destination { SHELF, YEAR_IN_REVIEW, FOLLOWING, COMPARISON, SHARED, FRIENDS_PICKS, AMBIENT, SETTINGS }
 @Serializable enum class ComparisonOrder { RATING, RECENT }
 @Serializable enum class SharedSort { AGREEMENT, DISAGREEMENT }
 @Serializable enum class FontStyle { SERIF, SANS_SERIF }
@@ -51,6 +59,18 @@ data class Book(
     val isOwned: Boolean = false,
     val sources: Set<Source> = setOf(Source.HARDCOVER),
     val coverSource: Source = Source.HARDCOVER,
+    /** The listening time of the audiobook edition read, when Hardcover records it. */
+    val audioSeconds: Int? = null,
+    /** Whether the book is on the reader's Hardcover Currently Reading shelf; CWA never sets it. */
+    val isReading: Boolean = false,
+    /** The fraction of the current read completed, from 0 to 1, when Hardcover records progress. */
+    val progress: Double? = null,
+    /** The current read's start date, `yyyy-MM-dd`. */
+    val startedDate: String? = null,
+    /** The Hardcover series the book belongs to, preferring its featured membership. */
+    val seriesId: Long? = null,
+    /** The book's position in [seriesId]; companion works can have fractional positions such as 2.5. */
+    val seriesPosition: Double? = null,
 ) {
     /** The reading format's display name. Hardcover records Read, Listened, Both, or Ebook. */
     val formatLabel: String? get() = when (format?.lowercase()) {
@@ -62,6 +82,16 @@ data class Book(
         else -> format
     }
 
+    /** Each format the book was read in, splitting "Physical & audiobook" into both. */
+    val formatParts: List<String> get() = formatLabel?.let { if (it == "Physical & audiobook") listOf("Physical", "Audiobook") else listOf(it) }.orEmpty()
+
+    /** Listening time in whole minutes for an audiobook when Hardcover records it, otherwise the page count. */
+    val lengthLabel: String? get() = audioSeconds?.takeIf { formatLabel == "Audiobook" && it > 0 }?.let { "${(it + 30) / 60} minutes" }
+        ?: pageCount?.takeIf { it > 0 }?.let { "$it pages" }
+
+    /** The gap between the reader's and the community's rating, or `null` unless both are above zero. */
+    val ratingGap: Double? get() = personalRating?.takeIf { it > 0 }?.let { mine -> communityRating?.takeIf { it > 0 }?.let { abs(mine - it) } }
+
     /** The format and finish date, such as "Audiobook • Sep 17, 2026"; missing parts are left out. */
     fun readingSummary(dates: DateStyle) = listOfNotNull(formatLabel, finishedDate?.let(dates::format)).joinToString(" • ")
 }
@@ -71,12 +101,17 @@ const val BOOK_LIMIT = 40
 
 @Serializable
 data class Preferences(
-    val collection: Collection = Collection.READ,
+    val collection: Collection = Collection.ALL,
     val sort: Sort = Sort.DATE_READ,
     val reversed: Boolean = false,
     val count: Int = BOOK_LIMIT,
+    val progressStyle: ProgressStyle = ProgressStyle.VERTICAL,
     val appearance: Appearance = Appearance.SYSTEM,
-    val enabledViews: Set<Destination> = setOf(Destination.SHELF, Destination.FOLLOWING, Destination.COMPARISON, Destination.SHARED),
+    val enabledViews: Set<Destination> = setOf(Destination.SHELF, Destination.YEAR_IN_REVIEW, Destination.FOLLOWING, Destination.COMPARISON, Destination.SHARED, Destination.FRIENDS_PICKS),
+    /** Whether saved preferences have been offered Year in Review, so turning it off persists. */
+    val yearInReviewOffered: Boolean = false,
+    /** Whether saved preferences have been offered Friends' Picks, so turning it off persists. */
+    val friendsPicksOffered: Boolean = false,
     val readerId: Long? = null,
     val comparisonOrder: ComparisonOrder = ComparisonOrder.RATING,
     val comparisonCount: Int = BOOK_LIMIT,
@@ -95,21 +130,34 @@ data class Preferences(
 ) {
     fun validated() = copy(
         count = count.coerceIn(1, BOOK_LIMIT), comparisonCount = comparisonCount.coerceIn(1, BOOK_LIMIT),
-        ambientViews = ambientViews?.let { views -> views.filter { it in BROWSING_VIEWS }.toSet() + Destination.SHELF },
-        enabledViews = enabledViews.filter { it != Destination.SETTINGS && it != Destination.AMBIENT }.toSet() + Destination.SHELF,
+        ambientViews = ambientViews?.filter { it in AMBIENT_VIEWS }?.toSet(),
+        // Any view can be hidden, but the drawer keeps at least one: My Shelf when none remain.
+        enabledViews = enabledViews.filter { it != Destination.SETTINGS && it != Destination.AMBIENT }.toSet().ifEmpty { setOf(Destination.SHELF) },
         viewMinutes = viewMinutes.takeIf { it in listOf(5, 10, 15) } ?: 10,
         sessionMinutes = sessionMinutes.takeIf { it in listOf(0, 30, 60, 120) } ?: 0,
     )
 
-    /** Views ambient mode may show, independent of the drawer. My Shelf is always included. */
-    val ambientDestinations: Set<Destination> get() = ambientViews ?: enabledViews
+    /**
+     * Adds Year in Review and Friends' Picks once each to preferences saved before they existed;
+     * turning one off afterward persists.
+     */
+    fun migrated() = copy(
+        enabledViews = enabledViews + listOfNotNull(Destination.YEAR_IN_REVIEW.takeUnless { yearInReviewOffered }, Destination.FRIENDS_PICKS.takeUnless { friendsPicksOffered }),
+        yearInReviewOffered = true, friendsPicksOffered = true,
+    )
+
+    /** Views ambient mode may show, independent of the drawer; it can be empty, which disables Start. */
+    val ambientDestinations: Set<Destination> get() = (ambientViews ?: enabledViews).filter { it in AMBIENT_VIEWS }.toSet()
+
+    /** The drawer's views in drawer order; the first is where the app opens and Back returns. */
+    val drawerViews: List<Destination> get() = Destination.entries.filter { it in enabledViews }
 
     /** Views whose data and artwork are prepared: those in the drawer or in ambient mode. */
     val activeViews: Set<Destination> get() = enabledViews + ambientDestinations
 }
 
-/** The four browsing views, in drawer order. */
-val BROWSING_VIEWS = listOf(Destination.SHELF, Destination.FOLLOWING, Destination.COMPARISON, Destination.SHARED)
+/** Views ambient mode can show, in drawer order. Year in Review is browse-only. */
+val AMBIENT_VIEWS = listOf(Destination.SHELF, Destination.FOLLOWING, Destination.COMPARISON, Destination.SHARED, Destination.FRIENDS_PICKS)
 
 @Serializable
 data class SourceConfiguration(
@@ -122,7 +170,18 @@ data class SourceConfiguration(
 )
 
 @Serializable
-data class SourceSnapshot(val source: Source, val accountId: String, val books: List<Book>, val syncedAt: Long)
+data class SourceSnapshot(
+    val source: Source, val accountId: String, val books: List<Book>, val syncedAt: Long,
+    /** The series of a Hardcover snapshot's books; `null` for CWA and for snapshots saved before series were fetched. */
+    val series: List<SeriesInfo>? = null,
+)
+
+/** A Hardcover series and its main books, fetched during sync so details can show it offline. */
+@Serializable
+data class SeriesInfo(val id: Long, val name: String, /** One book per whole-number position, earliest first. */ val books: List<SeriesBook>) {
+    @Serializable
+    data class SeriesBook(val id: Long, val title: String, val position: Double, val releaseYear: Int? = null, val coverUrl: String? = null)
+}
 
 @Serializable
 data class Reader(val id: Long, val username: String, val name: String = username, val avatarUrl: String? = null) {
@@ -131,8 +190,11 @@ data class Reader(val id: Long, val username: String, val name: String = usernam
 }
 @Serializable
 data class Review(val text: String = "", val spoiler: Boolean = false)
+
+/** A community member's written review of a book, fetched on explicit request for book details. */
+data class CommunityReview(val id: Long, val reader: Reader, val rating: Double?, val text: String, val spoiler: Boolean, val likes: Int = 0)
 @Serializable
-data class RatedBook(val book: Book, val rating: Double? = null, val review: Review? = null, val readAt: String? = null)
+data class RatedBook(val book: Book, val rating: Double? = null, val review: Review? = null, val readAt: String? = null, /** Hardcover likes on the review; `null` in snapshots saved before likes were fetched. */ val likes: Int? = null)
 @Serializable
 data class Activity(
     val id: Long,
@@ -158,8 +220,21 @@ data class SocialSnapshot(
     val activitiesSyncedAt: Long = 0,
     val ownBooksSyncedAt: Long = 0,
     val readerSyncedAt: Map<Long, Long> = emptyMap(),
+    /** Readers synced only for Friends' Picks, whose saved library keeps only ratings of at least [LibraryRules.PICK_MINIMUM_RATING]. */
+    val pickOnlyReaders: Set<Long> = emptySet(),
 )
 data class SharedRead(val book: Book, val mine: RatedBook, val theirs: RatedBook)
+/** A book followed readers rated highly that the reader hasn't read; derived from a social snapshot, never saved. */
+data class FriendPick(val book: Book, /** Followed readers who rated it highly, highest rating first. */ val fans: List<Reader>, val averageRating: Double)
+/** A My Shelf filter chosen from book details. It lasts for the app session and is never saved. */
+sealed interface ShelfFilter {
+    /** The author or display genre, as details show it. */
+    val name: String
+    fun matches(book: Book): Boolean
+    data class Author(override val name: String) : ShelfFilter { override fun matches(book: Book) = book.author == name }
+    /** Matches any of the book's genres in [displayGenre] form, not only the three details show. */
+    data class Genre(override val name: String) : ShelfFilter { override fun matches(book: Book) = book.genres.any { displayGenre(it) == name } }
+}
 @Serializable
 data class RequestRecord(val service: String, val status: String, val durationMs: Long, val at: Long)
 
@@ -176,17 +251,17 @@ data class LibraryState(
     val sample: Boolean = false,
     val message: String? = null,
     val requests: List<RequestRecord> = emptyList(),
-)
+    /** Series of the active Hardcover snapshot by ID, or the sample series. */
+    val series: Map<Long, SeriesInfo> = emptyMap(),
+) {
+    /** Whether a refresh can reach any source; it skips disabled sources and logins that need verification. */
+    val canSync: Boolean get() = configurations.any { it.enabled && !it.requiresVerification }
 
-/** A versioned, credential-free interchange document; never a database file copy. */
-@Serializable
-data class BackupArchive(
-    val schemaVersion: Int = 1,
-    val exportedAt: Long,
-    val preferences: Preferences,
-    val configurations: List<SourceConfiguration>,
-    val snapshots: List<SourceSnapshot>,
-)
+    /** The series `book` belongs to. A social copy carries no series, so it uses this library's Hardcover copy. */
+    fun seriesOf(book: Book): SeriesInfo? = (book.seriesId ?: books.firstOrNull {
+        Source.HARDCOVER in book.sources && Source.HARDCOVER in it.sources && it.id == book.id
+    }?.seriesId)?.let(series::get)
+}
 
 class SourceFailure(val kind: Kind, message: String) : Exception(message) {
     enum class Kind { AUTHENTICATION, PERMISSION, NETWORK, RATE_LIMIT, INVALID_DATA, INVALID_INPUT }

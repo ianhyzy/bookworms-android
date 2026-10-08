@@ -1,16 +1,8 @@
 package gay.ian.bookworms.ui
 
-import android.app.Activity
-import android.content.ActivityNotFoundException
-import android.content.Intent
 import android.provider.Settings
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
-import androidx.activity.compose.LocalActivityResultRegistryOwner
-import androidx.activity.result.ActivityResultRegistry
-import androidx.activity.result.ActivityResultRegistryOwner
-import androidx.activity.result.contract.ActivityResultContract
-import androidx.core.app.ActivityOptionsCompat
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.input.key.Key
@@ -31,8 +23,11 @@ import androidx.test.uiautomator.By
 import androidx.test.uiautomator.UiDevice
 import androidx.test.uiautomator.Until
 import gay.ian.bookworms.domain.*
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -60,27 +55,71 @@ class BookwormsRemoteTest {
         compose.waitUntil { compose.onAllNodesWithContentDescription(firstBook).fetchSemanticsNodes().isNotEmpty() }
     }
 
+    @Test fun shelfBoardStaysFixedAcrossCoverShapesAndMissingRatings() = assertFixedShelf(1f)
+
+    @Test fun largeTextShelfBoardStaysFixedAcrossCoverShapesAndMissingRatings() = assertFixedShelf(1.5f)
+
+    private fun assertFixedShelf(fontScale: Float) {
+        val books = listOf(
+            SampleLibrary.books.first().copy(id = 1001, title = "Tall rated book", personalRating = 4.0, format = "Ebook"),
+            SampleLibrary.books.first().copy(id = 1002, title = "Square unrated book", personalRating = null, format = null),
+        )
+        val directory = java.nio.file.Files.createTempDirectory(compose.activity.cacheDir.toPath(), "fixed-shelf").toFile()
+        val paths = books.mapIndexed { index, book ->
+            val image = android.graphics.Bitmap.createBitmap(if (index == 0) 120 else 360, 360, android.graphics.Bitmap.Config.ARGB_8888)
+            val file = java.io.File(directory, "${book.id}.png")
+            file.outputStream().use { image.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
+            image.recycle()
+            book.id to file.absolutePath
+        }.toMap()
+        val cachedArtwork = object : ArtworkRepository {
+            override suspend fun prepare(books: List<Book>, configurations: List<SourceConfiguration>) = Unit
+            override fun cachedPath(book: Book, configurations: List<SourceConfiguration>) = paths[book.id]
+            override suspend fun invalidate(source: Source) = Unit
+        }
+        val shelfState = repository.state.value
+        try {
+            compose.setContent {
+                val density = LocalDensity.current
+                CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale), LocalMotionEnabled provides false) {
+                    androidx.tv.material3.MaterialTheme {
+                        ShelfScreen(shelfState, books, cachedArtwork) { }
+                    }
+                }
+            }
+            fun cover(book: Book) = compose.onNodeWithContentDescription("${book.title}, ${book.author}. Open details")
+            // Wait for cached-image dimensions, not a timer, before measuring shelf geometry.
+            compose.waitUntil {
+                val tall = cover(books.first()).fetchSemanticsNode().boundsInRoot
+                val square = cover(books.last()).fetchSemanticsNode().boundsInRoot
+                tall.width / tall.height < .4f && square.width / square.height > .95f
+            }
+            cover(books.first()).performSemanticsAction(SemanticsActions.RequestFocus)
+            compose.waitForIdle()
+            val board = compose.onNodeWithTag("shelf-board", useUnmergedTree = true)
+            val original = board.fetchSemanticsNode().boundsInRoot
+            val device = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
+            device.pressDPadRight()
+            compose.waitForIdle()
+            cover(books.last()).assertIsFocused()
+            assertEquals(original, board.fetchSemanticsNode().boundsInRoot)
+            device.pressDPadLeft()
+            compose.waitForIdle()
+            cover(books.first()).assertIsFocused()
+            assertEquals(original, board.fetchSemanticsNode().boundsInRoot)
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
     @Test fun coldLaunchSupportsRealDpadNavigationAcrossContentAndDrawer() {
         launch()
-        val device = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
-        fun press(action: UiDevice.() -> Boolean) {
-            // Window-change event waits can return false even when Back dismisses a Compose dialog.
-            // Each key is verified by its resulting focus or screen state below.
-            device.action()
-            compose.waitForIdle()
-        }
-        fun focusedCover(): String {
-            val descriptions = compose.onNode(isFocused()).fetchSemanticsNode().config.getOrNull(SemanticsProperties.ContentDescription).orEmpty()
-            return checkNotNull(descriptions.singleOrNull { it.endsWith(". Open details") }) { "D-pad movement did not focus a book: $descriptions" }
-        }
-        // Android grants window focus separately from the first Compose content frame.
-        compose.waitUntil(timeoutMillis = 5_000) {
-            runCatching { compose.onNodeWithContentDescription(firstBook).assertIsFocused() }.isSuccess
-        }
-        compose.onNodeWithContentDescription(firstBook).assertIsFocused()
+        awaitInitialFocus()
+        // All books leads with the current read, which reports its progress.
+        compose.onNodeWithContentDescription(currentRead).assertIsFocused()
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "42 percent read"))
+        // Nothing is focusable above My Shelf's row, so Up keeps the cover focused.
         press { pressDPadUp() }
-        compose.onNode(isFocused()).assert(hasText("Refresh"))
-        press { pressDPadDown() }
         val firstSelection = focusedCover()
         press { pressDPadRight() }
         val secondSelection = focusedCover()
@@ -92,15 +131,11 @@ class BookwormsRemoteTest {
         compose.onNodeWithContentDescription(secondSelection).assertIsFocused()
 
         for (index in SampleLibrary.books.indices) {
-            if (runCatching { compose.onNodeWithContentDescription(firstBook).assertIsFocused() }.isSuccess) break
+            if (runCatching { compose.onNodeWithContentDescription(currentRead).assertIsFocused() }.isSuccess) break
             press { pressDPadLeft() }
         }
-        compose.onNodeWithContentDescription(firstBook).assertIsFocused()
+        compose.onNodeWithContentDescription(currentRead).assertIsFocused()
         press { pressDPadLeft() }
-        val destinations = listOf("My Shelf", "Following", "Side by Side", "Shared Reads", "Ambient", "Settings")
-        val navigationItem = SemanticsMatcher("a navigation drawer destination") { node ->
-            node.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty().any { it in destinations }
-        }
         compose.onNode(isFocused()).assert(navigationItem)
         press { pressDPadRight() }
         compose.onNode(isFocused()).assert(!navigationItem).assert(hasClickAction())
@@ -115,14 +150,27 @@ class BookwormsRemoteTest {
         val device = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
         device.pressDPadRight()
         compose.waitForIdle()
-        val lastParagraph = (SampleLibrary.books.first().description.orEmpty().length - 1) / 550
-        repeat(14) {
-            if (!runCatching { compose.onNodeWithTag("description-paragraph-$lastParagraph").assertIsFocused() }.isSuccess) {
-                device.pressDPadDown()
+        // Show more opens the full description in a dialog as one focused text; Down only scrolls
+        // it, and Back returns focus to Show more. The button behind the dialog still reports
+        // focus, so Select is pressed once.
+        var opened = false
+        repeat(20) {
+            if (!opened) {
+                if (runCatching { compose.onNode(hasText("Show more") and isFocused()).assertExists() }.isSuccess) {
+                    device.pressDPadCenter()
+                    opened = true
+                } else device.pressDPadDown()
                 compose.waitForIdle()
             }
         }
-        compose.onNodeWithTag("description-paragraph-$lastParagraph").assertIsDisplayed().assertIsFocused()
+        val fullText = compose.onNodeWithTag("description-text").assertIsDisplayed().assertIsFocused()
+        fullText.assert(hasText(SampleLibrary.books.first().description.orEmpty().trim()))
+        device.pressDPadDown()
+        compose.waitForIdle()
+        fullText.assertIsFocused()
+        device.pressBack()
+        compose.waitForIdle()
+        compose.onNode(hasText("Show more") and isFocused()).assertExists()
         compose.onNodeWithText("Back to shelf").performSemanticsAction(SemanticsActions.RequestFocus)
         compose.onNodeWithText("Back to shelf").performKeyInput { pressKey(Key.DirectionCenter) }
         compose.onNodeWithText("Back to shelf").assertDoesNotExist()
@@ -134,12 +182,16 @@ class BookwormsRemoteTest {
     @Test fun expandedDrawerKeepsLargeLabelsVisibleAndReturnsFocusToContent() {
         repository.state.value = repository.state.value.copy(isRefreshing = true, isPreparingArtwork = true)
         launch(fontScale = 1.5f)
-        fun navigationLabel(label: String) = compose.onNode(hasText(label) and hasAnyAncestor(hasClickAction()), useUnmergedTree = true)
+        // Settings has view toggles with the same labels; only drawer descendants show expansion.
+        fun navigationLabel(label: String) = compose.onNode(
+            hasText(label) and hasAnyAncestor(hasTestTag("navigation-drawer")), useUnmergedTree = true,
+        )
         val settings = compose.onNodeWithContentDescription("Settings")
         settings.performSemanticsAction(SemanticsActions.RequestFocus)
         compose.waitForIdle()
-        listOf("My Shelf", "Following", "Side by Side", "Shared Reads", "Ambient", "Settings").forEach { label ->
-            val node = navigationLabel(label).assertIsDisplayed()
+        destinations.forEach { label ->
+            // Enlarged items can exceed the screen height; the drawer scrolls to each one.
+            val node = navigationLabel(label).performScrollTo().assertIsDisplayed()
             val layouts = mutableListOf<TextLayoutResult>()
             node.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
             assertTrue("The expanded drawer must not clip $label at larger text sizes", layouts.isNotEmpty() && layouts.none { it.hasVisualOverflow })
@@ -148,32 +200,33 @@ class BookwormsRemoteTest {
         device.pressDPadCenter()
         compose.waitForIdle()
         settings.assertIsSelected().assertIsNotFocused()
-        compose.onNodeWithText("Refreshing…").assertIsNotEnabled()
-        compose.onNode(focusedTab("Shelf")).assertIsDisplayed()
-        navigationLabel("Following").assertIsNotDisplayed()
+        compose.onNode(focusedTab("Views")).assertIsDisplayed()
+        navigationLabel("Feed").assertIsNotDisplayed()
 
-        compose.onNodeWithContentDescription("Following").performSemanticsAction(SemanticsActions.RequestFocus)
+        compose.onNodeWithContentDescription("Feed").performSemanticsAction(SemanticsActions.RequestFocus)
         compose.waitForIdle()
-        navigationLabel("Following").assertIsDisplayed()
+        navigationLabel("Feed").assertIsDisplayed()
         device.pressBack()
         compose.waitForIdle()
-        navigationLabel("Following").assertIsNotDisplayed()
+        navigationLabel("Feed").assertIsNotDisplayed()
         settings.assertIsSelected().assertIsNotFocused()
-        compose.onNode(focusedTab("Shelf")).assertIsDisplayed()
+        compose.onNode(focusedTab("Views")).assertIsDisplayed()
     }
 
-    @Test fun largerTextDetailsShowOneGenreAndExposeAllRatingBinsToAccessibility() {
+    @Test fun largerTextShelfShowsOneGenreDetailsShowThreeAndRatingBinsAreAccessible() {
         val first = SampleLibrary.books.first().copy(genres = listOf("Fantasy", "Mystery", "Historical fiction", "Adventure", "Literary fiction"))
         repository.state.value = repository.state.value.copy(books = listOf(first) + SampleLibrary.books.drop(1))
         launch(fontScale = 1.5f)
+        // The caption follows the focused book; the current read leads the shelf.
+        compose.onNodeWithContentDescription(firstBook).performSemanticsAction(SemanticsActions.RequestFocus)
         compose.onNodeWithText("Fantasy", substring = true).assertIsDisplayed()
         compose.onNodeWithText("Mystery", substring = true).assertDoesNotExist()
         compose.onNodeWithText("Literary fiction", substring = true).assertDoesNotExist()
         compose.onNodeWithContentDescription(firstBook).remoteSelect()
         compose.onNodeWithText("Back to shelf").assertIsDisplayed().assertIsFocused()
-        compose.onNodeWithTag("book-metadata").performSemanticsAction(SemanticsActions.RequestFocus)
-        compose.onNodeWithTag("book-metadata").assertIsDisplayed().assert(hasText("Fantasy", substring = true))
-        compose.onNodeWithText("Mystery", substring = true).assertDoesNotExist()
+        compose.onNodeWithText("Source:", substring = true).assertDoesNotExist()
+        listOf("Fantasy", "Mystery", "Historical fiction").forEach { compose.onNodeWithTag("detail-genre-$it").performScrollTo().assertIsDisplayed() }
+        compose.onNodeWithText("Adventure", substring = true).assertDoesNotExist()
         compose.onNodeWithText("Literary fiction", substring = true).assertDoesNotExist()
 
         val ratings = compose.onNodeWithTag("rating-summary")
@@ -189,7 +242,7 @@ class BookwormsRemoteTest {
         compose.onNodeWithText("Rating distribution:", substring = true).assertDoesNotExist()
         UiDevice.getInstance(InstrumentationRegistry.getInstrumentation()).pressDPadDown()
         compose.waitForIdle()
-        compose.onNodeWithTag("description-paragraph-0").assertIsDisplayed().assertIsFocused()
+        compose.onNodeWithTag("description-preview").assertIsDisplayed().assertIsFocused()
         compose.onNodeWithText("Back to shelf").remoteSelect()
         compose.onNodeWithContentDescription(firstBook).assertIsFocused()
     }
@@ -209,25 +262,29 @@ class BookwormsRemoteTest {
 
     @Test fun spoilerReviewsRequireExplicitReveal() {
         launch()
-        compose.onNodeWithContentDescription("Following").remoteSelect()
+        compose.onNodeWithContentDescription("Feed").remoteSelect()
         compose.onNodeWithText("The ending is a surprise.").assertDoesNotExist()
         compose.onNodeWithText("Reveal spoilers").remoteSelect()
-        compose.onNodeWithText("The ending is a surprise.").assertIsDisplayed()
-        compose.onNodeWithText("Hide spoilers").remoteSelect()
+        compose.onNodeWithText("The ending is a surprise.").assertIsDisplayed().assertIsFocused()
+        // The review dialog has no close button; Back closes it.
+        UiDevice.getInstance(InstrumentationRegistry.getInstrumentation()).pressBack()
+        compose.waitForIdle()
         compose.onNodeWithText("The ending is a surprise.").assertDoesNotExist()
     }
 
     @Test fun settingsPermitRemoteNavigationToNativeCredentialEntry() {
         launch()
         openSettingsSection("Sources")
-        compose.onAllNodesWithText("Connect").onFirst().remoteSelect()
+        compose.onNodeWithText("Connect Hardcover").remoteSelect()
         compose.onNodeWithTag("hardcover-create-help").assertIsFocused()
         compose.onNodeWithContentDescription("Personal access token").assertDoesNotExist()
         compose.onNodeWithText("Enter token").remoteSelect()
         compose.onNodeWithContentDescription("Personal access token").assertIsDisplayed().assertIsNotFocused().performTextInput("fixture-token")
         compose.onNodeWithText("Verify and connect").assertIsEnabled()
         compose.onNodeWithText("Cancel").remoteSelect()
-        compose.onAllNodesWithText("Connect").onFirst().remoteSelect()
+        // Closing the dialog returns focus to the button that opened it; select it once focus is back.
+        compose.waitUntil(5_000) { compose.onAllNodes(hasText("Connect Hardcover") and isFocused()).fetchSemanticsNodes().isNotEmpty() }
+        press { pressDPadCenter() }
         compose.onNodeWithTag("hardcover-create-help").assertIsFocused()
         compose.onNodeWithText("Enter token").remoteSelect()
         compose.onNodeWithContentDescription("Personal access token")
@@ -238,7 +295,7 @@ class BookwormsRemoteTest {
     @Test fun hardcoverSetupSupportsDpadNavigationWithIncreasedTextSize() {
         launch(fontScale = 1.5f)
         openSettingsSection("Sources")
-        compose.onAllNodesWithText("Connect").onFirst().remoteSelect()
+        compose.onNodeWithText("Connect Hardcover").remoteSelect()
         compose.onNodeWithTag("hardcover-create-help").assertIsDisplayed().assertIsFocused()
         compose.onNodeWithContentDescription("QR code: open hardcover.app/account/api on your phone").assertIsDisplayed()
         listOf("read:me:content", "read:library", "read:catalog:data", "read:social", "read:users").forEach {
@@ -262,28 +319,13 @@ class BookwormsRemoteTest {
         compose.onNodeWithContentDescription("Personal access token").assertDoesNotExist()
     }
 
-    @Test fun cwaCredentialsSupportDpadNavigationAfterClosingTheKeyboard() {
+    @Test fun hiddenCwaSourceIsNotOffered() {
         launch()
         openSettingsSection("Sources")
-        compose.onAllNodesWithText("Connect").onLast().remoteSelect()
-        val device = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
-        listOf("Server URL", "Username", "Password").forEach { label ->
-            compose.onNodeWithContentDescription(label).assertIsDisplayed().assertIsFocused()
-            dismissKeyboardIfVisible(label)
-            device.pressDPadDown()
-            compose.waitForIdle()
-        }
-        compose.onNodeWithText("Verify and connect").assertIsNotEnabled()
-        compose.onNode((hasText("Show secret") or hasText("Cancel")) and isFocused()).assertIsDisplayed()
-        if (runCatching { compose.onNodeWithText("Cancel").assertIsFocused() }.isFailure) {
-            device.pressDPadRight()
-            compose.waitForIdle()
-        }
-        compose.onNodeWithText("Cancel").assertIsFocused()
-        device.pressDPadCenter()
-        compose.waitForIdle()
-        compose.onNodeWithContentDescription("Server URL").assertDoesNotExist()
-        compose.onAllNodesWithText("Connect").onLast().assertIsDisplayed()
+        compose.onNodeWithText("Calibre-Web Automated").assertDoesNotExist()
+        // A CWA panel would add a plain Connect button.
+        compose.onAllNodesWithText("Connect").assertCountEquals(0)
+        compose.onAllNodesWithText("Connect Hardcover").assertCountEquals(1)
     }
 
     @Test fun detailsAndDestinationSurviveSavedStateRestoration() {
@@ -294,37 +336,100 @@ class BookwormsRemoteTest {
         restoration.emulateSavedInstanceStateRestore()
         compose.onNodeWithText("Back to shelf").assertIsDisplayed().remoteSelect()
         compose.onNodeWithContentDescription("Settings").remoteSelect()
+        compose.onNodeWithText("Comparison limit").assertIsDisplayed()
+        restoration.emulateSavedInstanceStateRestore()
+        compose.onNodeWithContentDescription("Settings").assertIsSelected()
+        compose.onNodeWithText("Comparison limit").assertIsDisplayed()
+        compose.onNodeWithText("Books shown").assertDoesNotExist()
+
+        // A chosen tab must survive restoration as well as the default Views tab.
+        // Restoration clears focus, so focus the selected Views tab, then press Right as a remote would.
+        compose.onNode(hasText("Views") and SemanticsMatcher.expectValue(androidx.compose.ui.semantics.SemanticsProperties.Role, androidx.compose.ui.semantics.Role.Tab)).performSemanticsAction(SemanticsActions.RequestFocus)
+        compose.onNode(focusedTab("Views")).assertExists()
+        UiDevice.getInstance(InstrumentationRegistry.getInstrumentation()).pressDPadRight()
+        compose.waitForIdle()
+        compose.onNodeWithText("Books shown").assertIsDisplayed()
         restoration.emulateSavedInstanceStateRestore()
         compose.onNodeWithContentDescription("Settings").assertIsSelected()
         compose.onNodeWithText("Books shown").assertIsDisplayed()
     }
 
-    @Test fun mostlyEmptyShelfShowsAPhotoAndFullShelfDoesNot() {
-        repository.state.value = repository.state.value.copy(books = SampleLibrary.books.take(2))
+    @Test fun yearInReviewSummarizesTheYearAndOpensDetails() {
         launch()
-        compose.waitUntil(5_000) { compose.onAllNodesWithTag("shelf-photo").fetchSemanticsNodes().isNotEmpty() }
-        compose.runOnIdle { repository.state.value = repository.state.value.copy(books = SampleLibrary.books) }
-        compose.waitUntil(5_000) { compose.onAllNodesWithTag("shelf-photo").fetchSemanticsNodes().isEmpty() }
+        compose.onNodeWithContentDescription("Year in Review").remoteSelect()
+        compose.onNodeWithText("Books read").assertIsDisplayed()
+        compose.onNodeWithText("2026 in books").assertIsDisplayed()
+        compose.onAllNodesWithContentDescription(firstBook).onFirst().remoteSelect()
+        compose.onNodeWithText("Back to shelf").assertIsDisplayed().assertIsFocused()
     }
 
-    @Test fun comparisonRowsBrowseIndependentlyAndSharedReadsShowBothScores() {
+    @Test fun detailsPlaceMetadataBesideHistogramAboveDescription() {
         launch()
-        compose.onNodeWithContentDescription("Side by Side").remoteSelect()
+        compose.onNodeWithContentDescription(firstBook).remoteSelect()
+        val row = compose.onNodeWithTag("book-metadata").fetchSemanticsNode().boundsInRoot
+        val genre = compose.onNodeWithTag("detail-genre-Fantasy").fetchSemanticsNode().boundsInRoot
+        val ratings = compose.onNodeWithTag("rating-summary").fetchSemanticsNode().boundsInRoot
+        val description = compose.onNodeWithTag("description-preview").fetchSemanticsNode().boundsInRoot
+        assertTrue("Genres and ratings must not overlap", genre.right <= ratings.left)
+        assertEquals("The ratings start at the top of the metadata row", row.top, ratings.top, 1f)
+        assertTrue("Description follows the overview", description.top >= maxOf(row.bottom, ratings.bottom))
+        compose.onNodeWithTag("detail-fact-Length").assert(hasText("Length: 240 pages"))
+        compose.onNodeWithText("Source:", substring = true).assertDoesNotExist()
+    }
+
+    @Test fun selectingTheRatingsLoadsCommunityReviewsOnRequest() {
+        launch()
+        compose.onNodeWithContentDescription(firstBook).remoteSelect()
+        compose.onNodeWithText("Sam Ellery").assertDoesNotExist()
+        compose.onNodeWithTag("rating-summary").remoteSelect()
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("Sam Ellery").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithTag("book-details-list").performScrollToNode(hasText("Jo Park"))
+        compose.onNodeWithText("Contains spoilers. Select to read.").assertIsDisplayed()
+        compose.onNodeWithText("The archive belonged to the narrator all along.").assertDoesNotExist()
+    }
+
+    @Test fun compareShelvesMovesWithinColumnsAndBookClubShowsBothScores() {
+        launch()
+        compose.onNodeWithContentDescription("Compare Shelves").remoteSelect()
         compose.onAllNodesWithText("You").onFirst().assertIsDisplayed()
-        compose.onAllNodesWithContentDescription(firstBook).onFirst().performSemanticsAction(SemanticsActions.RequestFocus)
-        compose.onRoot().performKeyInput { pressKey(Key.DirectionRight) }
-        compose.onAllNodesWithContentDescription("A Field Guide to Elsewhere, Morgan Vale. Open details").onFirst().assertIsFocused()
-        // The reader's equal ratings use alphabetical order; the user's unequal ratings do not.
-        compose.onAllNodesWithContentDescription("A Field Guide to Elsewhere, Morgan Vale. Open details").onLast().performSemanticsAction(SemanticsActions.RequestFocus).assertIsFocused()
-        UiDevice.getInstance(InstrumentationRegistry.getInstrumentation()).pressDPadRight()
-        compose.waitForIdle()
-        compose.onAllNodesWithContentDescription("Across the Amber Sea, Taylor Reed. Open details").onLast().assertIsFocused()
-        compose.onRoot().performKeyInput { pressKey(Key.DirectionUp) }
-        compose.onAllNodesWithContentDescription("A Field Guide to Elsewhere, Morgan Vale. Open details").onFirst().assertIsFocused()
-        compose.onNodeWithContentDescription("Shared Reads").remoteSelect()
+        val prefs = repository.state.value.preferences
+        val social = repository.state.value.social!!
+        val mine = LibraryRules.comparison(social.ownBooks, prefs)
+        val theirs = LibraryRules.comparison(social.readerBooks.getValue(prefs.readerId!!), prefs)
+        fun description(rated: RatedBook) = "${rated.book.title}, ${rated.book.author}. Open details"
+        fun focused() = compose.onNode(isFocused()).fetchSemanticsNode()
+        fun press(key: Key) { compose.onRoot().performKeyInput { pressKey(key) }; compose.waitForIdle() }
+        compose.onAllNodesWithContentDescription(description(mine[0])).onFirst().performSemanticsAction(SemanticsActions.RequestFocus)
+        val topRow = focused().boundsInRoot.top
+        // The rows form a grid: Down and Up stay in the same column.
+        press(Key.DirectionDown)
+        assertTrue(focused().config[SemanticsProperties.ContentDescription].contains(description(theirs[0])))
+        assertTrue(focused().boundsInRoot.top > topRow)
+        press(Key.DirectionRight)
+        assertTrue(focused().config[SemanticsProperties.ContentDescription].contains(description(theirs[1])))
+        press(Key.DirectionUp)
+        assertTrue(focused().config[SemanticsProperties.ContentDescription].contains(description(mine[1])))
+        assertEquals(topRow, focused().boundsInRoot.top, 1f)
+        compose.onNodeWithContentDescription("Book Club").remoteSelect()
         compose.onNodeWithContentDescription("5 out of 5 stars").assertIsDisplayed()
         compose.onNodeWithContentDescription("4 out of 5 stars").assertIsDisplayed()
         compose.onAllNodesWithText("No written review").assertCountEquals(2)
+    }
+
+    @Test fun bookClubDownReachesTheReviewAndUpReturnsToTheCover() {
+        repository.state.value = repository.state.value.let { state ->
+            state.copy(social = state.social!!.copy(ownBooks = state.social.ownBooks.map { it.copy(review = Review("A fictional written review.")) }))
+        }
+        launch()
+        compose.onNodeWithContentDescription("Book Club").remoteSelect()
+        compose.onAllNodesWithText("Read review").onFirst().assertIsDisplayed()
+        val cover = compose.onAllNodes(hasContentDescription(". Open details", substring = true)).onFirst()
+        cover.performSemanticsAction(SemanticsActions.RequestFocus)
+        val selected = compose.onNode(isFocused()).fetchSemanticsNode().config[SemanticsProperties.ContentDescription]
+        compose.onRoot().performKeyInput { pressKey(Key.DirectionDown) }
+        compose.onNode(hasText("Read review") and isFocused()).assertExists()
+        compose.onRoot().performKeyInput { pressKey(Key.DirectionUp) }
+        assertEquals(selected, compose.onNode(isFocused()).fetchSemanticsNode().config[SemanticsProperties.ContentDescription])
     }
 
     @Test fun followedReaderBooksOpenWithTheUsersRatingAndCompletionDate() {
@@ -342,16 +447,16 @@ class BookwormsRemoteTest {
             ),
         )
         launch()
-        compose.onNodeWithContentDescription("Side by Side").remoteSelect()
+        compose.onNodeWithContentDescription("Compare Shelves").remoteSelect()
         compose.onAllNodesWithContentDescription(firstBook).assertCountEquals(2).onLast().remoteSelect()
         compose.onNodeWithTag("rating-summary").assert(hasContentDescription("Your rating: 4.5 out of 5", substring = true))
-        compose.onNodeWithTag("book-metadata").assert(hasText("Finished Sep 01, 2026", substring = true))
+        compose.onNode(inMetadata("Sep 01, 2026")).assertIsDisplayed()
         compose.onNodeWithText("Back to shelf").remoteSelect()
 
-        compose.onNodeWithContentDescription("Following").remoteSelect()
+        compose.onNodeWithContentDescription("Feed").remoteSelect()
         compose.onNodeWithContentDescription("Morgan: Finished a book, The Orchard at Night. Open details").remoteSelect()
         compose.onNodeWithTag("rating-summary").assert(hasContentDescription("Your rating: 4.5 out of 5", substring = true))
-        compose.onNodeWithTag("book-metadata").assert(hasText("Finished Sep 01, 2026", substring = true))
+        compose.onNode(inMetadata("Sep 01, 2026")).assertIsDisplayed()
     }
 
     @Test fun unreadFollowingBooksDoNotBorrowAnotherReadersPersonalMetadata() {
@@ -362,37 +467,11 @@ class BookwormsRemoteTest {
             activities = listOf(Activity(92L, social.following.first(), readerBook, "Finished a book", "2026-08-20", 1.5)),
         ))
         launch()
-        compose.onNodeWithContentDescription("Following").remoteSelect()
+        compose.onNodeWithContentDescription("Feed").remoteSelect()
         compose.onNodeWithContentDescription("Morgan: Finished a book, The Borrowed Orchard. Open details").remoteSelect()
-        compose.onNodeWithTag("rating-summary").assert(hasContentDescription("Your rating: Not rated", substring = true))
-        compose.onNodeWithTag("book-metadata").assert(!hasText("Finished", substring = true))
-    }
-
-    @Test fun missingDocumentPickerPreservesTheLibraryAndReportsTheFailure() {
-        val picker = fixturePicker(unavailable = true)
-        compose.setContent {
-            CompositionLocalProvider(LocalActivityResultRegistryOwner provides picker) { BookwormsApp(repository, artwork) }
-        }
-        compose.waitUntil { compose.onAllNodesWithContentDescription(firstBook).fetchSemanticsNodes().isNotEmpty() }
-        openSettingsSection("Sources")
-        compose.onAllNodesWithText("Connect").onFirst().performSemanticsAction(SemanticsActions.RequestFocus)
-        reachWithDpad("Export backup").remoteSelect()
-        compose.onNodeWithText("No document picker is installed. Install a compatible file manager to export a backup.").assertIsDisplayed()
-        assertEquals(0, repository.exports)
-        assertEquals(SampleLibrary.books, repository.state.value.books)
-    }
-
-    @Test fun canceledDocumentPickerDoesNotClaimAnExportSucceeded() {
-        val picker = fixturePicker(unavailable = false)
-        compose.setContent {
-            CompositionLocalProvider(LocalActivityResultRegistryOwner provides picker) { BookwormsApp(repository, artwork) }
-        }
-        compose.waitUntil { compose.onAllNodesWithContentDescription(firstBook).fetchSemanticsNodes().isNotEmpty() }
-        openSettingsSection("Sources")
-        compose.onAllNodesWithText("Connect").onFirst().performSemanticsAction(SemanticsActions.RequestFocus)
-        reachWithDpad("Export backup").remoteSelect()
-        compose.onNodeWithText("Export canceled.").assertIsDisplayed()
-        assertEquals(0, repository.exports)
+        compose.onNodeWithTag("rating-summary").assert(!hasContentDescription("Your rating", substring = true))
+            .assert(hasContentDescription("Community rating: 4.2 out of 5", substring = true))
+        compose.onNode(inMetadata("Finished")).assertDoesNotExist()
     }
 
     @Test fun backgroundingStopsDisplayAndClearsTheScreenOnFlag() {
@@ -423,14 +502,352 @@ class BookwormsRemoteTest {
         compose.onNodeWithText("Ambient mode is unavailable while TalkBack is active.").assertIsDisplayed()
     }
 
+    @Test fun friendsPicksIsReachableFromTheDrawerAndReturnsWithLeftAndBack() {
+        launch()
+        awaitInitialFocus()
+        selectInDrawer("Friends' Picks")
+        val first = focusedCover()
+        assertTrue("Picks speak their fans", first.contains("Loved by Morgan"))
+        press { pressDPadRight() }
+        val second = focusedCover()
+        assertTrue("Right must advance to another pick", first != second)
+        press { pressDPadCenter() }
+        compose.onNodeWithText("Back to shelf").assertIsDisplayed().assertIsFocused()
+        press { pressBack() }
+        compose.onNodeWithContentDescription(second).assertIsFocused()
+        press { pressDPadLeft() }
+        compose.onNodeWithContentDescription(first).assertIsFocused()
+        // One Left from the first pick reaches the drawer, and Back returns to the same pick.
+        press { pressDPadLeft() }
+        compose.onNode(isFocused()).assert(navigationItem)
+        press { pressBack() }
+        compose.onNodeWithContentDescription(first).assertIsFocused()
+        press { pressBack() }
+        compose.onNodeWithContentDescription("My Shelf").assertIsSelected()
+    }
+
+    @Test fun backFromAFilteredShelfReturnsFocusToTheBookOnItsView() {
+        launch()
+        awaitInitialFocus()
+        selectInDrawer("Friends' Picks")
+        press { pressDPadRight() }
+        val second = focusedCover()
+        press { pressDPadCenter() }
+        press { pressDPadRight() }
+        compose.onNodeWithTag("detail-author").assertIsFocused()
+        press { pressDPadCenter() }
+        // The pick's author has no books on My Shelf; the filtered shelf is prepared off the main thread.
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("No books on your shelf match").fetchSemanticsNodes().isNotEmpty() }
+        press { pressBack() }
+        compose.onNodeWithText("Back to shelf").assertIsDisplayed().assertIsFocused()
+        compose.onNodeWithContentDescription("Friends' Picks").assertIsSelected()
+        // Friends' Picks composed again under the details; closing them focuses the same pick.
+        press { pressBack() }
+        awaitFocus(second)
+    }
+
+    @Test fun leftFromTheFirstSettingsTabReachesTheDrawer() {
+        launch()
+        openSettingsSection("Views")
+        press { pressDPadLeft() }
+        compose.onNode(isFocused()).assert(navigationItem)
+        compose.onNodeWithContentDescription("Settings").assertIsSelected()
+    }
+
+    @Test fun detailsAuthorFilterReachesItsClearButtonAndBackReopensTheDetails() {
+        launch()
+        awaitInitialFocus()
+        press { pressDPadRight() }
+        compose.onNodeWithContentDescription(firstBook).assertIsFocused()
+        press { pressDPadCenter() }
+        press { pressDPadRight() }
+        compose.onNodeWithTag("detail-author").assertIsFocused()
+        pressWithoutDrawerFocus({ pressDPadCenter() }) { compose.onAllNodesWithTag("clear-shelf-filter").fetchSemanticsNodes().isNotEmpty() }
+        // The filtered shelf focuses the opened book and leaves out other authors.
+        awaitFocus(firstBook)
+        compose.onNodeWithTag("clear-shelf-filter").assertExists()
+        compose.onNodeWithContentDescription("A Field Guide to Elsewhere, Morgan Vale. Open details").assertDoesNotExist()
+        press { pressDPadDown() }
+        compose.onNodeWithTag("clear-shelf-filter").assertIsFocused().assert(hasContentDescription("Clear filter: Alex Rowan"))
+        press { pressDPadUp() }
+        compose.onNodeWithContentDescription(firstBook).assertIsFocused()
+        press { pressBack() }
+        compose.onNodeWithText("Back to shelf").assertIsDisplayed().assertIsFocused()
+        pressWithoutDrawerFocus({ pressBack() }) { compose.onAllNodesWithText("Back to shelf").fetchSemanticsNodes().isEmpty() }
+        awaitFocus(firstBook)
+        compose.onNodeWithContentDescription("A Field Guide to Elsewhere, Morgan Vale. Open details").assertExists()
+        compose.onNodeWithTag("clear-shelf-filter").assertDoesNotExist()
+    }
+
+    @Test fun openDetailsKeepRemoteMovesOnThePageAndHideTheViewBeneath() {
+        launch()
+        awaitInitialFocus()
+        press { pressDPadRight() }
+        press { pressDPadCenter() }
+        compose.onNodeWithText("Back to shelf").assertIsFocused()
+        val onPage = isFocused() and hasAnyAncestor(hasTestTag("book-details"))
+        // Left from Back, and Down or Right past the last item, would reach the drawer or a cover beneath without containment.
+        pressWithoutDrawerFocus({ pressDPadLeft() }) { true }
+        compose.onNodeWithText("Back to shelf").assertIsFocused()
+        repeat(12) {
+            press { pressDPadDown() }
+            compose.onNode(onPage).assertExists()
+        }
+        pressWithoutDrawerFocus({ pressDPadRight() }) { true }
+        compose.onNode(onPage).assertExists()
+        // TalkBack reads the accessibility tree, where the covers under the page are not visible.
+        assertFalse(device.hasObject(By.desc(firstBook)))
+        press { pressBack() }
+        compose.onNodeWithContentDescription(firstBook).assertIsFocused()
+    }
+
+    @Test fun closingDetailsOnAFilteredShelfReturnsToTheCoverThatOpenedThem() {
+        launch()
+        awaitInitialFocus()
+        press { pressDPadRight() }
+        press { pressDPadCenter() }
+        press { pressDPadRight() }
+        press { pressDPadDown() }
+        compose.onNodeWithTag("detail-genre-Fantasy").assertIsFocused()
+        pressWithoutDrawerFocus({ pressDPadCenter() }) { compose.onAllNodesWithTag("clear-shelf-filter").fetchSemanticsNodes().isNotEmpty() }
+        // The filtered shelf enters at the opened book, its first cover. The third cover is neither that
+        // entry nor where focus would enter the row by default, so only the opening cover can explain a return there.
+        awaitFocus(firstBook)
+        press { pressDPadRight() }
+        press { pressDPadRight() }
+        val opened = focusedCover()
+        assertNotEquals(firstBook, opened)
+        press { pressDPadCenter() }
+        compose.onNodeWithText("Back to shelf").assertIsFocused()
+        press { pressBack() }
+        compose.onNodeWithContentDescription(opened).assertIsFocused()
+    }
+
+    @Test fun detailsGenreFilterClearsFromTheShelf() {
+        launch()
+        awaitInitialFocus()
+        press { pressDPadRight() }
+        press { pressDPadCenter() }
+        press { pressDPadRight() }
+        // Down from the author enters the metadata row at its first genre.
+        press { pressDPadDown() }
+        compose.onNodeWithTag("detail-genre-Fantasy").assertIsFocused()
+        press { pressDPadCenter() }
+        awaitFocus(firstBook)
+        compose.onNodeWithTag("clear-shelf-filter").assertExists()
+        compose.onNodeWithContentDescription(currentRead).assertDoesNotExist()
+        press { pressDPadDown() }
+        compose.onNodeWithTag("clear-shelf-filter").assertIsFocused().assert(hasContentDescription("Clear filter: Fantasy"))
+        press { pressDPadCenter() }
+        awaitFocus(firstBook)
+        compose.onNodeWithContentDescription(currentRead).assertExists()
+        compose.onNodeWithTag("clear-shelf-filter").assertDoesNotExist()
+    }
+
+    @Test fun emptyFilteredShelfOffersAllBooksAndBackReopensDetailsOverTheirView() {
+        repository.state.value = repository.state.value.let { it.copy(preferences = it.preferences.copy(collection = gay.ian.bookworms.domain.Collection.OWNED)) }
+        launch()
+        compose.onNodeWithContentDescription("Compare Shelves").remoteSelect()
+        // Morgan Vale's book is on the followed reader's row but not on the Owned shelf.
+        compose.onAllNodesWithContentDescription("A Field Guide to Elsewhere, Morgan Vale. Open details").onLast().remoteSelect()
+        press { pressDPadRight() }
+        compose.onNodeWithTag("detail-author").assertIsFocused()
+        press { pressDPadCenter() }
+        // The filtered shelf is prepared off the main thread before it shows.
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("No books on your shelf match").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("No books on your shelf match").assertIsDisplayed()
+        compose.onNodeWithText("Show all books").assertIsDisplayed()
+        press { pressBack() }
+        compose.onNodeWithText("Back to shelf").assertIsDisplayed().assertIsFocused()
+        compose.onNodeWithContentDescription("Compare Shelves").assertIsSelected()
+        press { pressBack() }
+        compose.onNodeWithText("Back to shelf").assertDoesNotExist()
+        compose.onNodeWithContentDescription("Compare Shelves").assertIsSelected()
+        press { pressBack() }
+        compose.onNodeWithContentDescription("My Shelf").assertIsSelected()
+        compose.onNodeWithText("No books on your shelf match").assertDoesNotExist()
+    }
+
+    @Test fun seriesPopupStartsOnThisBookOpensOnlyOwnedBooksAndReturnsFocus() {
+        launch()
+        awaitInitialFocus()
+        press { pressDPadRight() }
+        press { pressDPadCenter() }
+        press { pressDPadRight() }
+        press { pressDPadRight() }
+        compose.onNodeWithTag("detail-series").assertIsFocused().assert(hasText("#1 · The Island Cycle"))
+        press { pressDPadCenter() }
+        compose.onNodeWithText("1 of 3 read").assertIsDisplayed()
+        compose.onNodeWithTag("series-book-1").assertIsFocused()
+        press { pressDPadRight() }
+        compose.onNodeWithTag("series-book-8").assertIsFocused()
+        press { pressDPadRight() }
+        compose.onNodeWithTag("series-book-9").assertIsFocused().assert(hasContentDescription("#3, The Last Harvest, not in your library"))
+        compose.onNodeWithText("The Last Harvest (not out yet)").assertIsDisplayed()
+        // A book outside the library has no details to open.
+        press { pressDPadCenter() }
+        compose.onNodeWithTag("series-book-9").assertIsFocused()
+        press { pressBack() }
+        compose.onNodeWithTag("series-book-9").assertDoesNotExist()
+        compose.onNodeWithTag("detail-series").assertIsFocused()
+        press { pressDPadCenter() }
+        compose.onNodeWithTag("series-book-1").assertIsFocused()
+        press { pressDPadRight() }
+        press { pressDPadCenter() }
+        compose.onNodeWithTag("series-book-8").assertDoesNotExist()
+        compose.onNode(hasText("Winter in the Orchard") and isHeading()).assertIsDisplayed()
+        compose.onNodeWithText("Back to shelf").assertIsFocused()
+        compose.onNodeWithTag("detail-fact-Length").assert(hasText("Length: 743 minutes"))
+        press { pressBack() }
+        compose.onNodeWithContentDescription(firstBook).assertIsFocused()
+    }
+
+    @Test fun shelfProgressBarChoicesAreReachableFromReverseOrder() {
+        launch()
+        openSettingsSection("Shelf")
+        reachFocusWithDpad(hasText("Reverse order"))
+        press { pressDPadDown() }
+        val chips = listOf("Don't show", "Horizontal", "Vertical")
+        val focused = chips.single { runCatching { compose.onNode(hasText(it) and isFocused()).assertExists() }.isSuccess }
+        // The chips share one row; move along it to Horizontal.
+        if (focused != "Horizontal") press { if (focused == "Vertical") pressDPadLeft() else pressDPadRight() }
+        compose.onNode(hasText("Horizontal") and isFocused()).assertExists()
+        press { pressDPadCenter() }
+        compose.waitUntil(5_000) { repository.state.value.preferences.progressStyle == ProgressStyle.HORIZONTAL }
+    }
+
+    @Test fun sourcesDisconnectHardcoverAfterConfirmationKeepsFocusOnTheAccountButton() {
+        repository.state.value = repository.state.value.copy(sample = false, configurations = listOf(SourceConfiguration(Source.HARDCOVER, "7", username = "fictional-reader")))
+        launch()
+        openSettingsSection("Sources")
+        reachFocusWithDpad(hasText("Disconnect Hardcover"))
+        press { pressDPadCenter() }
+        compose.onNodeWithText("Disconnect Hardcover?").assertIsDisplayed()
+        compose.onNodeWithText("Cancel").assertIsFocused()
+        press { pressDPadCenter() }
+        compose.onNodeWithText("Disconnect Hardcover?").assertDoesNotExist()
+        compose.onNode(hasText("Disconnect Hardcover") and isFocused()).assertExists()
+        assertTrue(repository.disconnects.isEmpty())
+        press { pressDPadCenter() }
+        press { pressDPadRight() }
+        compose.onNodeWithText("Disconnect").assertIsFocused()
+        press { pressDPadCenter() }
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("Connect Hardcover").fetchSemanticsNodes().isNotEmpty() }
+        assertEquals(listOf(Source.HARDCOVER), repository.disconnects)
+        compose.onNode(hasText("Connect Hardcover") and isFocused()).assertExists()
+    }
+
+    @Test fun rejectedHardcoverLoginOffersReconnectAndDisconnectAndDisablesSync() {
+        repository.state.value = repository.state.value.copy(sample = false,
+            configurations = listOf(SourceConfiguration(Source.HARDCOVER, "7", username = "fictional-reader", requiresVerification = true)))
+        val link = object : HardcoverLinkGateway {
+            override suspend fun requestCode() = LinkCode("fictional-device-code", "BOOK-WORM", 5)
+            override suspend fun poll(deviceCode: String): LinkPoll = awaitCancellation()
+        }
+        compose.setContent { BookwormsApp(repository, artwork, link) }
+        compose.waitUntil { compose.onAllNodesWithContentDescription(firstBook).fetchSemanticsNodes().isNotEmpty() }
+        openSettingsSection("Sources")
+        compose.onNodeWithText("Sync now").assertIsNotEnabled()
+        reachFocusWithDpad(hasText("Reconnect Hardcover"))
+        // The buttons share a row when they fit and wrap otherwise; move the way the panel lays them out.
+        val wrapped = compose.onNodeWithText("Disconnect Hardcover").fetchSemanticsNode().boundsInRoot.top >=
+            compose.onNodeWithText("Reconnect Hardcover").fetchSemanticsNode().boundsInRoot.bottom
+        press { if (wrapped) pressDPadDown() else pressDPadRight() }
+        compose.onNode(hasText("Disconnect Hardcover") and isFocused()).assertExists()
+        press { if (wrapped) pressDPadUp() else pressDPadLeft() }
+        compose.onNode(hasText("Reconnect Hardcover") and isFocused()).assertExists()
+        press { pressDPadCenter() }
+        // The sign-in card asks for the same account; it has no Cancel button, and Back closes it.
+        compose.onNodeWithText("Sign in to Hardcover").assertIsDisplayed()
+        compose.onNodeWithText("Sign in again with the same Hardcover account to resume syncing.").assertIsDisplayed()
+        compose.onNodeWithTag("hardcover-instructions").assertIsFocused()
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("BOOK-WORM").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithContentDescription("QR code that opens hardcover.app/link").assertIsDisplayed()
+        compose.onNodeWithText("Cancel").assertDoesNotExist()
+        reachFocusWithDpad(hasText("Get a new code"))
+        press { pressDPadRight() }
+        compose.onNode(hasText("Use an access token instead") and isFocused()).assertExists()
+        press { pressBack() }
+        compose.onNodeWithText("Sign in to Hardcover").assertDoesNotExist()
+        compose.onNode(hasText("Reconnect Hardcover") and isFocused()).assertExists()
+    }
+
     private fun focusedTab(label: String) = (hasText(label) or hasAnyDescendant(hasText(label))) and isFocused()
 
-    /** Opens Settings and moves along the section tabs with the D-pad; focusing a tab selects it. */
+    /** Text in the details row of finish date, genres, and ratings. */
+    private fun inMetadata(text: String) = hasText(text, substring = true) and hasAnyAncestor(hasTestTag("book-metadata"))
+
+    private val device get() = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
+    private val destinations = listOf("My Shelf", "Year in Review", "Feed", "Compare Shelves", "Book Club", "Friends' Picks", "Ambient", "Settings")
+    private val navigationItem = SemanticsMatcher("a navigation drawer destination") { node ->
+        node.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty().any { it in destinations }
+    }
+
+    /**
+     * Presses one remote key. Window-change event waits can return false even when Back dismisses a
+     * Compose dialog, so each key is verified by its resulting focus or screen state.
+     */
+    private fun press(action: UiDevice.() -> Boolean) {
+        device.action()
+        compose.waitForIdle()
+    }
+
+    /**
+     * Presses one remote key, then steps frames until `done` and ten frames beyond, failing if a
+     * drawer item has focus on any of them. Focus that falls to the drawer opens it, even briefly.
+     */
+    private fun pressWithoutDrawerFocus(action: UiDevice.() -> Boolean, done: () -> Boolean) {
+        compose.mainClock.autoAdvance = false
+        try {
+            device.action()
+            val deadline = android.os.SystemClock.uptimeMillis() + 5_000
+            var after = 0
+            while (after < 10) {
+                assertTrue("The transition did not finish", android.os.SystemClock.uptimeMillis() < deadline)
+                compose.mainClock.advanceTimeByFrame()
+                assertTrue("A drawer item took focus during the transition", compose.onAllNodes(isFocused() and navigationItem).fetchSemanticsNodes().isEmpty())
+                if (after > 0 || done()) after++
+            }
+        } finally {
+            compose.mainClock.autoAdvance = true
+        }
+    }
+
+    /** Moves Left into the drawer, which opens near the focused item, then along it to `destination`, and selects it. */
+    private fun selectInDrawer(destination: String) {
+        press { pressDPadLeft() }
+        compose.onNode(isFocused()).assert(navigationItem)
+        repeat(destinations.size) {
+            val focused = compose.onNode(isFocused()).fetchSemanticsNode().config.getOrNull(SemanticsProperties.ContentDescription).orEmpty().first { it in destinations }
+            val steps = destinations.indexOf(destination) - destinations.indexOf(focused)
+            if (steps != 0) press { if (steps > 0) pressDPadDown() else pressDPadUp() }
+        }
+        compose.onNode(isFocused() and hasContentDescription(destination)).assertExists()
+        press { pressDPadCenter() }
+        compose.onNodeWithContentDescription(destination).assertIsSelected()
+    }
+
+    private fun focusedCover(): String {
+        val descriptions = compose.onNode(isFocused()).fetchSemanticsNode().config.getOrNull(SemanticsProperties.ContentDescription).orEmpty()
+        return checkNotNull(descriptions.singleOrNull { it.endsWith(". Open details") }) { "D-pad movement did not focus a book: $descriptions" }
+    }
+
+    /** Waits for a cover to take focus after a shelf filter change, which prepares the shelf off the main thread first. */
+    private fun awaitFocus(description: String) = compose.waitUntil(5_000) {
+        runCatching { compose.onNodeWithContentDescription(description).assertIsFocused() }.isSuccess
+    }
+
+    /** Android grants window focus separately from the first Compose content frame. */
+    private fun awaitInitialFocus() = compose.waitUntil(timeoutMillis = 5_000) {
+        runCatching { compose.onNodeWithContentDescription(currentRead).assertIsFocused() }.isSuccess
+    }
+
+    /** Opens Settings, which starts on Views, and moves along the section tabs with the D-pad; focusing a tab selects it. */
     private fun openSettingsSection(section: String) {
         compose.onNodeWithContentDescription("Settings").remoteSelect()
-        compose.onNode(focusedTab("Shelf")).assertExists()
+        compose.onNode(focusedTab("Views")).assertExists()
         val order = listOf("Views", "Shelf", "Sources", "General")
-        val steps = order.indexOf(section) - order.indexOf("Shelf")
+        val steps = order.indexOf(section)
         val device = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
         repeat(kotlin.math.abs(steps)) {
             if (steps > 0) device.pressDPadRight() else device.pressDPadLeft()
@@ -442,17 +859,6 @@ class BookwormsRemoteTest {
     private fun startAmbient() {
         compose.onNodeWithContentDescription("Ambient").remoteSelect()
         compose.onNodeWithText("Start ambient mode").remoteSelect()
-    }
-
-    private fun reachWithDpad(label: String): SemanticsNodeInteraction {
-        val device = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
-        repeat(50) {
-            val node = compose.onNodeWithText(label)
-            if (runCatching { node.assertIsDisplayed() }.isSuccess) return node
-            device.pressDPadDown()
-            compose.waitForIdle()
-        }
-        error("D-pad navigation did not reach $label")
     }
 
     private fun dismissKeyboardIfVisible(fieldLabel: String = "Personal access token") {
@@ -485,15 +891,6 @@ class BookwormsRemoteTest {
         error("D-pad navigation did not focus ${matcher.description}. Semantics trees:\n$tree")
     }
 
-    private fun fixturePicker(unavailable: Boolean) = object : ActivityResultRegistryOwner {
-        override val activityResultRegistry = object : ActivityResultRegistry() {
-            override fun <I, O> onLaunch(requestCode: Int, contract: ActivityResultContract<I, O>, input: I, options: ActivityOptionsCompat?) {
-                if (unavailable) throw ActivityNotFoundException("Fixture: no document picker")
-                dispatchResult(requestCode, Activity.RESULT_CANCELED, null as Intent?)
-            }
-        }
-    }
-
     private fun SemanticsNodeInteraction.remoteSelect(): SemanticsNodeInteraction {
         performSemanticsAction(SemanticsActions.RequestFocus)
         UiDevice.getInstance(InstrumentationRegistry.getInstrumentation()).pressDPadCenter()
@@ -501,33 +898,46 @@ class BookwormsRemoteTest {
         return this
     }
 
-    companion object { private const val firstBook = "The Orchard at Night, Alex Rowan. Open details" }
+    companion object {
+        private const val firstBook = "The Orchard at Night, Alex Rowan. Open details"
+        /** Sample book 8, the current read that All books pins first. */
+        private const val currentRead = "Winter in the Orchard, Alex Rowan. Open details"
+    }
 }
 
 private class FixtureRepository : LibraryRepository {
     private val reader = Reader(42L, "morgan", "Morgan")
+    /** Fictional books only the followed reader read, so Friends' Picks has covers beside the unfinished current read. */
+    private val picks = listOf(
+        RatedBook(Book(201, "The Lantern Archive", "Rae Linden", isRead = true), 4.5),
+        RatedBook(Book(202, "Salt and Lanterns", "Imogen Hale", isRead = true), 4.0),
+    )
     override val state = MutableStateFlow(LibraryState(
         books = SampleLibrary.books,
+        series = mapOf(SampleLibrary.series.id to SampleLibrary.series),
         sample = true, isLoading = false,
         preferences = Preferences(readerId = reader.id),
         social = SocialSnapshot(
             ownerId = "7", following = listOf(reader),
             activities = listOf(Activity(91L, reader, SampleLibrary.books.first(), "Finished a book", "2026-09-17", 4.0, 3, Review("The ending is a surprise.", spoiler = true))),
             ownBooks = SampleLibrary.books.mapIndexed { index, book -> RatedBook(book, 5.0 - index * .1, readAt = book.finishedDate) },
-            readerBooks = mapOf(reader.id to SampleLibrary.books.map { RatedBook(it, 4.0, readAt = it.finishedDate) }),
+            // Another reader's copies never carry the owner's current-read status.
+            readerBooks = mapOf(reader.id to SampleLibrary.books.map { RatedBook(it.copy(isReading = false, progress = null, startedDate = null), 4.0, readAt = it.finishedDate) } + picks),
+            ownBooksSyncedAt = 1,
         ),
     ))
     var refreshes = 0
-    var exports = 0
+    val disconnects = mutableListOf<Source>()
     override suspend fun initialize() = Unit
     override suspend fun refresh(manual: Boolean, socialOnly: Boolean) { refreshes++ }
     override suspend fun updatePreferences(preferences: Preferences) { state.value = state.value.copy(preferences = preferences) }
     override suspend fun connectHardcover(token: String) = Unit
     override suspend fun connectCwa(server: String, username: String, password: String) = Unit
     override suspend fun setSourceEnabled(source: Source, enabled: Boolean) = Unit
-    override suspend fun disconnect(source: Source) = Unit
-    override suspend fun exportBackup(): ByteArray { exports++; return ByteArray(0) }
-    override suspend fun inspectBackup(bytes: ByteArray): BackupArchive = error("Not used")
-    override suspend fun restoreBackup(archive: BackupArchive) = Unit
+    override suspend fun disconnect(source: Source) {
+        disconnects += source
+        state.value = state.value.copy(configurations = state.value.configurations.filter { it.source != source })
+    }
     override fun clearMessage() { state.value = state.value.copy(message = null) }
+    override suspend fun communityReviews(book: Book) = SampleLibrary.reviews
 }

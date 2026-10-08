@@ -16,6 +16,55 @@ class LibraryRulesTest {
         assertEquals(Source.CWA, result.coverSource)
         assertEquals(400, result.pageCount)
     }
+    @Test fun `CWA ownership keeps Hardcover's current read and series`() {
+        val hardcover = Book(2, "A Café", "R. Writer", isReading = true, progress = 0.4, startedDate = "2026-09-01", seriesId = 3, seriesPosition = 1.0)
+        val cwa = Book(1_000_000_000_000_000, "A Café", "R. Writer", sources = setOf(Source.CWA), coverSource = Source.CWA, isOwned = true)
+        val result = LibraryRules.merge(listOf(SourceSnapshot(Source.CWA, "cwa", listOf(cwa), 1), SourceSnapshot(Source.HARDCOVER, "hc", listOf(hardcover), 1))).single()
+        assertEquals(listOf(true, 0.4, "2026-09-01", 3L, 1.0), listOf(result.isReading, result.progress, result.startedDate, result.seriesId, result.seriesPosition))
+        assertTrue(result.isOwned)
+    }
+    @Test fun `length shows listening minutes only for audiobooks with a recorded length`() {
+        val book = Book(1, "A", pageCount = 304, format = "Listened")
+        assertEquals("304 pages", book.lengthLabel)
+        assertEquals("743 minutes", book.copy(audioSeconds = 44_550).lengthLabel)
+        assertEquals("304 pages", book.copy(audioSeconds = 44_550, format = "Ebook").lengthLabel)
+        assertEquals("304 pages", book.copy(audioSeconds = 44_550, format = "Both").lengthLabel)
+        assertNull(book.copy(pageCount = null).lengthLabel)
+    }
+    @Test fun `social copies find the series of this library's Hardcover copy`() {
+        val state = LibraryState(books = SampleLibrary.books, series = mapOf(SampleLibrary.series.id to SampleLibrary.series))
+        assertEquals(SampleLibrary.series, state.seriesOf(Book(1, "The Orchard at Night")))
+        assertNull(state.seriesOf(Book(1, "The Orchard at Night", sources = setOf(Source.CWA))))
+        assertNull(state.seriesOf(Book(2, "A Field Guide to Elsewhere")))
+    }
+    @Test fun `shelf filters match the exact author or any genre in display form`() {
+        val book = Book(1, "A", "Alex Rowan", genres = listOf("Fantasy", "Mystery", "Romance", "litrpg"))
+        assertTrue(ShelfFilter.Author("Alex Rowan").matches(book))
+        assertFalse(ShelfFilter.Author("alex rowan").matches(book))
+        assertTrue(ShelfFilter.Genre("Fantasy").matches(book))
+        // The fourth genre counts, though details show only three.
+        assertTrue(ShelfFilter.Genre("Litrpg").matches(book))
+        assertFalse(ShelfFilter.Genre("litrpg").matches(book))
+        assertFalse(ShelfFilter.Genre("Horror").matches(book))
+    }
+    @Test fun `sync needs an enabled source whose login works`() {
+        val hardcover = SourceConfiguration(Source.HARDCOVER, "1")
+        assertFalse(LibraryState().canSync)
+        assertFalse(LibraryState(configurations = listOf(hardcover.copy(enabled = false))).canSync)
+        assertFalse(LibraryState(configurations = listOf(hardcover.copy(requiresVerification = true))).canSync)
+        assertTrue(LibraryState(configurations = listOf(hardcover.copy(requiresVerification = true), SourceConfiguration(Source.CWA, "2"))).canSync)
+        assertTrue(LibraryState(configurations = listOf(hardcover)).canSync)
+    }
+    @Test fun `sample series lists owned books and an unreleased one`() {
+        val owned = SampleLibrary.books.filter { it.seriesId == SampleLibrary.series.id }
+        assertEquals(listOf(1L, 8L), owned.map { it.id })
+        assertEquals(owned.map { it.seriesPosition }, SampleLibrary.series.books.take(2).map { it.position })
+        val unowned = SampleLibrary.series.books.last()
+        assertTrue(SampleLibrary.books.none { it.id == unowned.id })
+        assertTrue(unowned.releaseYear!! > java.time.Year.now().value)
+        assertTrue(SampleLibrary.series.books.all { it.coverUrl == null })
+        assertTrue(SampleLibrary.books.single { it.isReading }.progress!! in 0.0..1.0)
+    }
     @Test fun `unknown authors cannot merge unrelated providers`() {
         val a = Book(1, "Same title")
         val b = a.copy(id = 1000000000000000, sources = setOf(Source.CWA))
@@ -29,9 +78,9 @@ class LibraryRulesTest {
         assertFalse(merged.isRead)
         assertTrue(LibraryRules.select(listOf(merged), Preferences(collection = Collection.READ)).isEmpty())
     }
-    @Test fun `six sorts reverse known values but always leave unknown values last`() {
-        val first = Book(1, "Alpha", "Ann", finishedDate = "2026-09-01", personalRating = 3.0, publicationYear = 2000, pageCount = 100)
-        val last = Book(2, "Beta", "Bob", finishedDate = "2026-09-02", personalRating = 5.0, publicationYear = 2020, pageCount = 400)
+    @Test fun `every sort reverses known values but always leaves unknown values last`() {
+        val first = Book(1, "Alpha", "Ann", finishedDate = "2026-09-01", personalRating = 3.0, communityRating = 1.0, publicationYear = 2000, pageCount = 100)
+        val last = Book(2, "Beta", "Bob", finishedDate = "2026-09-02", personalRating = 5.0, communityRating = 4.5, publicationYear = 2020, pageCount = 400)
         val unknown = Book(3, "", "Unknown author")
         Sort.entries.forEach { sort ->
             val descending = sort in setOf(Sort.DATE_READ, Sort.RATING, Sort.YEAR)
@@ -40,6 +89,27 @@ class LibraryRulesTest {
             assertEquals("$sort forward", if (descending) listOf(2L, 1L, 3L) else listOf(1L, 2L, 3L), forward.map { it.id })
             assertEquals("$sort reverse", if (descending) listOf(1L, 2L, 3L) else listOf(2L, 1L, 3L), reverse.map { it.id })
         }
+    }
+    @Test fun `hot takes rank the largest gap from the community first and missing ratings last`() {
+        val books = listOf(
+            Book(1, "Agree", "A", personalRating = 4.0, communityRating = 4.1), Book(2, "Loved", "A", personalRating = 5.0, communityRating = 2.9),
+            Book(3, "Unrated", "A", communityRating = 3.0), Book(4, "Panned", "A", personalRating = 1.0, communityRating = 4.2),
+        )
+        assertEquals(listOf(4L, 2L, 1L, 3L), LibraryRules.select(books, Preferences(sort = Sort.HOT_TAKES)).map { it.id })
+        assertEquals(listOf(1L, 2L, 4L, 3L), LibraryRules.select(books, Preferences(sort = Sort.HOT_TAKES, reversed = true)).map { it.id })
+        assertNull(Book(5, "No community", personalRating = 4.0, communityRating = 0.0).ratingGap)
+    }
+    @Test fun `Default and All books lead with the three most recently started current reads`() {
+        val reading = (1L..4L).map { Book(it, "Reading $it", "Author", finishedDate = "2025-01-01", isRead = true, isReading = true, startedDate = "2026-09-0$it") }
+        val read = listOf(Book(10, "Older", "Author", finishedDate = "2026-01-01"), Book(11, "Newer", "Author", finishedDate = "2026-08-01"), Book(12, "Unread", "Author", isOwned = true))
+        val default = Preferences(collection = Collection.READ, sort = Sort.TITLE)
+        assertEquals(listOf(4L, 3L, 2L, 11L, 10L), LibraryRules.select(read + reading, default).map { it.id })
+        assertEquals(listOf(4L, 3L), LibraryRules.select(read + reading, default.copy(count = 2)).map { it.id })
+        // All books pins current reads once, then sorts the rest, including a fourth current read; reverse never moves the pins.
+        assertEquals(listOf(4L, 3L, 2L, 11L, 10L, 1L, 12L), LibraryRules.select(read + reading, Preferences(sort = Sort.TITLE)).map { it.id })
+        assertEquals(listOf(4L, 3L, 2L, 12L, 1L, 10L, 11L), LibraryRules.select(read + reading, Preferences(sort = Sort.TITLE, reversed = true)).map { it.id })
+        assertEquals(listOf(1L, 12L), LibraryRules.select(listOf(reading[0].copy(isOwned = true)) + read, Preferences(collection = Collection.OWNED, sort = Sort.TITLE)).map { it.id })
+        assertEquals(Collection.ALL, Preferences().collection)
     }
     @Test fun `shelf bounds and filters apply independently`() {
         val books = (1..30).map { Book(it.toLong(), "Book $it", isRead = it % 2 == 0, isOwned = it % 3 == 0) }
@@ -85,13 +155,72 @@ class LibraryRulesTest {
         assertEquals(listOf(4L, 1L, 3L, 2L), LibraryRules.shared(mine, theirs, sort = SharedSort.AGREEMENT).map { it.book.id })
         assertEquals(listOf(4L, 2L, 1L, 3L), LibraryRules.shared(mine, theirs, sort = SharedSort.DISAGREEMENT).map { it.book.id })
     }
+    @Test fun `friends' picks rank unread books by fans, then rating`() {
+        fun reader(id: Long) = Reader(id, "r$id", "Reader $id")
+        fun item(id: Long, rating: Double?, readAt: String? = "2026-01-01") = RatedBook(Book(id, "Book $id", "A"), rating, readAt = readAt)
+        val social = SocialSnapshot(
+            ownerId = "1", following = listOf(reader(2), reader(3), reader(4)), ownBooksSyncedAt = 1,
+            activities = listOf(Activity(1, reader(4), Book(12, "Book 12", "A"), "Rated a book", "", rating = 4.5)),
+            ownBooks = listOf(item(10, 5.0), item(13, null, readAt = null), RatedBook(Book(16, "Book 16", "A", isRead = true), 5.0)),
+            readerBooks = mapOf(
+                2L to listOf(item(10, 5.0), item(11, 4.0), item(12, 5.0), item(13, 4.0), item(14, 3.5), item(16, 5.0)),
+                3L to listOf(item(11, 5.0), item(12, 4.0)),
+                9L to listOf(item(15, 5.0)),
+            ),
+        )
+        val picks = LibraryRules.friendPicks(social)
+        // Read books, including one marked read without a date, low ratings, and unfollowed readers are left out; Want to Read stays.
+        assertEquals(listOf(12L, 11L, 13L), picks.map { it.book.id })
+        assertEquals(listOf(2L, 4L, 3L), picks[0].fans.map { it.id })
+        assertEquals(4.5, picks[1].averageRating, 0.0)
+        assertEquals(listOf(12L), LibraryRules.friendPicks(social, limit = 1).map { it.book.id })
+        assertEquals(listOf(4L, 2L), LibraryRules.pickReaders(social, limit = 2))
+        // Until the reader's own library syncs, read books could not be left out.
+        assertTrue(LibraryRules.friendPicks(social.copy(ownBooksSyncedAt = 0)).isEmpty())
+    }
+    @Test fun `syncs keep the selected reader's library and up to ten pick readers'`() {
+        val following = (1L..12L).map { Reader(it, "r$it", "Reader ${it.toString().padStart(2, '0')}") }
+        val activity = { id: Long, reader: Long -> Activity(id, following[reader.toInt() - 1], Book(id, "Book $id"), "Rated a book", "") }
+        val social = SocialSnapshot("1", following = following, activities = listOf(activity(1, 12), activity(2, 12), activity(3, 5)))
+        val both = LibraryRules.syncedReaders(social, 3, setOf(Destination.COMPARISON, Destination.FRIENDS_PICKS))
+        assertEquals(listOf(3L, 12L, 5L, 1L, 2L, 4L, 6L, 7L, 8L, 9L), both.keys.toList())
+        assertEquals(setOf(Destination.COMPARISON, Destination.FRIENDS_PICKS), both[3])
+        assertEquals(setOf(Destination.FRIENDS_PICKS), both[12])
+        // A selected reader outside the pick readers is kept only for comparison views.
+        assertEquals(11, LibraryRules.syncedReaders(social, 11, setOf(Destination.SHARED, Destination.FRIENDS_PICKS)).size)
+        assertFalse(11L in LibraryRules.syncedReaders(social, 11, setOf(Destination.FRIENDS_PICKS)))
+        assertEquals(mapOf(11L to setOf(Destination.COMPARISON)), LibraryRules.syncedReaders(social, 11, setOf(Destination.COMPARISON, Destination.FOLLOWING)))
+        assertTrue(LibraryRules.syncedReaders(social, null, setOf(Destination.COMPARISON)).isEmpty())
+    }
     @Test fun `ambient views are independent of the drawer and both load data`() {
         val prefs = Preferences(enabledViews = setOf(Destination.SHELF, Destination.FOLLOWING), ambientViews = setOf(Destination.SHARED)).validated()
-        assertEquals(setOf(Destination.SHELF, Destination.SHARED), prefs.ambientDestinations)
+        assertEquals(setOf(Destination.SHARED), prefs.ambientDestinations)
         assertEquals(setOf(Destination.SHELF, Destination.FOLLOWING, Destination.SHARED), prefs.activeViews)
-        assertEquals(BROWSING_VIEWS.toSet(), Preferences().ambientDestinations)
+        assertEquals(AMBIENT_VIEWS.toSet(), Preferences().ambientDestinations)
         assertEquals(setOf(Destination.SHELF, Destination.FOLLOWING), Preferences(enabledViews = setOf(Destination.SHELF, Destination.FOLLOWING)).ambientDestinations)
-        assertEquals(setOf(Destination.SHELF), Preferences(ambientViews = setOf(Destination.SETTINGS)).validated().ambientDestinations)
+        assertEquals(emptySet<Destination>(), Preferences(ambientViews = setOf(Destination.SETTINGS)).validated().ambientDestinations)
+    }
+    @Test fun `any view can be hidden but the drawer keeps one`() {
+        val noShelf = Preferences(enabledViews = setOf(Destination.FOLLOWING, Destination.SHARED)).validated()
+        assertEquals(listOf(Destination.FOLLOWING, Destination.SHARED), noShelf.drawerViews)
+        assertEquals(listOf(Destination.SHELF), Preferences(enabledViews = emptySet()).validated().drawerViews)
+        assertEquals(listOf(Destination.SHELF), Preferences(enabledViews = setOf(Destination.SETTINGS)).validated().drawerViews)
+    }
+    @Test fun `books read in two formats count toward both`() {
+        assertEquals(listOf("Physical", "Audiobook"), Book(1, "A", format = "Both").formatParts)
+        val review = YearInReview.all(listOf(Book(1, "A", format = "Both", finishedDate = "2026-01-01"), Book(2, "B", format = "Listened", finishedDate = "2026-01-02"))).single()
+        assertEquals(listOf(YearInReview.Tally("Audiobook", 2), YearInReview.Tally("Physical", 1)), review.formats)
+    }
+    @Test fun `saved preferences gain Year in Review and Friends' Picks once and keep them off afterward`() {
+        val saved = Preferences(enabledViews = setOf(Destination.SHELF, Destination.FOLLOWING)).migrated()
+        assertEquals(listOf(Destination.SHELF, Destination.YEAR_IN_REVIEW, Destination.FOLLOWING, Destination.FRIENDS_PICKS), saved.drawerViews)
+        val turnedOff = saved.copy(enabledViews = saved.enabledViews - Destination.YEAR_IN_REVIEW - Destination.FRIENDS_PICKS).migrated()
+        assertEquals(listOf(Destination.SHELF, Destination.FOLLOWING), turnedOff.drawerViews)
+        assertFalse(Destination.YEAR_IN_REVIEW in saved.ambientDestinations)
+        assertTrue(Destination.FRIENDS_PICKS in saved.ambientDestinations)
+        val offeredYearInReview = Preferences(enabledViews = setOf(Destination.SHELF), yearInReviewOffered = true).migrated()
+        assertEquals(listOf(Destination.SHELF, Destination.FRIENDS_PICKS), offeredYearInReview.drawerViews)
+        assertEquals(AMBIENT_VIEWS, Destination.entries.filter { it in AMBIENT_VIEWS })
     }
     @Test fun `reading line names the Hardcover format and finish date`() {
         assertEquals("Audiobook • Sep 17, 2026", Book(1, "A", format = "Listened", finishedDate = "2026-09-17").readingSummary(DateStyle.MONTH_NAME))
@@ -114,6 +243,10 @@ class LibraryRulesTest {
         assertTrue(LibraryRules.shared(social.ownBooks, theirs).isNotEmpty())
         assertTrue(theirs.any { it.review?.spoiler == true })
         assertTrue(social.activities.all { it.book?.coverUrl == null && it.reader.avatarUrl == null })
+        // Two books only the sample reader read are the picks; they never reach the feed or the shelf.
+        val picks = LibraryRules.friendPicks(social).map { it.book.id }
+        assertEquals(listOf(102L, 101L), picks)
+        assertTrue(picks.none { id -> social.activities.any { it.book?.id == id } || SampleLibrary.books.any { it.id == id } })
     }
     @Test fun `sample books contain no remote URLs`() { assertTrue(SampleLibrary.books.all { it.coverUrl == null }) }
 }
