@@ -35,7 +35,7 @@ Feed activity, the user's rated library and each followed reader's library refre
 
 Room snapshot and social-data reads use bounded text chunks within transactions, which avoids Android CursorWindow limits for multi-megabyte library rows. Database version 2 upgrades a version-1 database automatically and keeps saved libraries and social data. Loading failures retain data and expose a retry action rather than leaving an indefinite loading screen.
 
-Fictional sample readers and reviews populate the browsing views without credentials, network access or persisted social records.
+Fictional sample readers and reviews populate the browsing views without credentials, network access or persisted social records. The first launch without a source opens the Hardcover sign-in card over the sample; Back dismisses it for good.
 
 ## Verification
 

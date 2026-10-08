@@ -1,6 +1,6 @@
 # Connect Hardcover
 
-In **Settings → Sources → Hardcover**, select **Connect Hardcover**. The **Sign in to Hardcover** card uses Hardcover's device link (the OAuth 2.0 device authorization grant, RFC 8628). It shows the instructions and the link code on the left and a QR code that opens hardcover.app/link on the right:
+The first launch without a connected source opens the **Sign in to Hardcover** card over the fictional sample library. Back closes it and keeps the sample; after that, the card opens only from **Settings → Sources → Hardcover → Connect Hardcover**. The card uses Hardcover's device link (the OAuth 2.0 device authorization grant, RFC 8628). It shows the instructions and the link code on the left and a QR code that opens hardcover.app/link on the right:
 
 1. Scan the QR code with your phone, or go to **hardcover.app/link** on your phone or computer.
 2. Enter the code shown on the TV and select **Authorize**.

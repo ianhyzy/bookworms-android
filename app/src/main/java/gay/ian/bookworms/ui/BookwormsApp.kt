@@ -156,6 +156,11 @@ fun BookwormsApp(repository: LibraryRepository, artwork: ArtworkRepository, hard
         details = null
     }
     var credentials by remember { mutableStateOf<Source?>(null) }
+    // A first launch without sources opens Hardcover sign-in over the sample library. Dismissing it
+    // records the offer, so later launches stay on the sample until Settings connects an account.
+    LaunchedEffect(state.isLoading) {
+        if (!state.isLoading && state.sample && !state.preferences.signInOffered) credentials = Source.HARDCOVER
+    }
     var ambient by remember { mutableStateOf(false) }
     var suppressedKey by remember { mutableStateOf<Key?>(null) }
     val accessibility = LocalAccessibilityPreferences.current ?: rememberAccessibilityPreferences()
@@ -413,7 +418,12 @@ fun BookwormsApp(repository: LibraryRepository, artwork: ArtworkRepository, hard
                     dismiss = ::closeDetails,
                 )
             }
-            credentials?.let { source -> CredentialDialog(source, state.configurations.firstOrNull { it.source == source }, busy, model) { credentials = null } }
+            credentials?.let { source ->
+                CredentialDialog(source, state.configurations.firstOrNull { it.source == source }, busy, model) {
+                    if (!state.preferences.signInOffered) model.preferences { it.copy(signInOffered = true) }
+                    credentials = null
+                }
+            }
             (notice ?: state.message)?.takeIf { !ambient }?.let { message ->
                 MessageDialog(message, model::dismissMessage)
             }

@@ -112,6 +112,8 @@ data class Preferences(
     val yearInReviewOffered: Boolean = false,
     /** Whether saved preferences have been offered Friends' Picks, so turning it off persists. */
     val friendsPicksOffered: Boolean = false,
+    /** Whether a launch without sources has opened Hardcover sign-in; it opens on its own only once. */
+    val signInOffered: Boolean = false,
     val readerId: Long? = null,
     val comparisonOrder: ComparisonOrder = ComparisonOrder.RATING,
     val comparisonCount: Int = BOOK_LIMIT,

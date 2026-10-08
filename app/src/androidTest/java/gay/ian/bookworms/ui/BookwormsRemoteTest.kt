@@ -737,6 +737,23 @@ class BookwormsRemoteTest {
         compose.onNode(hasText("Connect Hardcover") and isFocused()).assertExists()
     }
 
+    @Test fun firstLaunchWithoutSourcesOpensHardcoverSignInUntilDismissed() {
+        repository.state.value = repository.state.value.let { it.copy(preferences = it.preferences.copy(signInOffered = false)) }
+        val link = object : HardcoverLinkGateway {
+            override suspend fun requestCode() = LinkCode("fictional-device-code", "BOOK-WORM", 5)
+            override suspend fun poll(deviceCode: String): LinkPoll = awaitCancellation()
+        }
+        compose.setContent { BookwormsApp(repository, artwork, link) }
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("Sign in to Hardcover").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithTag("hardcover-instructions").assertIsFocused()
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("BOOK-WORM").fetchSemanticsNodes().isNotEmpty() }
+        press { pressBack() }
+        compose.onNodeWithText("Sign in to Hardcover").assertDoesNotExist()
+        compose.waitUntil(5_000) { repository.state.value.preferences.signInOffered }
+        // Back from the card lands on the shelf's first cover, never in the drawer.
+        compose.waitUntil(5_000) { compose.onAllNodes(hasContentDescription(currentRead) and isFocused()).fetchSemanticsNodes().isNotEmpty() }
+    }
+
     @Test fun rejectedHardcoverLoginOffersReconnectAndDisconnectAndDisablesSync() {
         repository.state.value = repository.state.value.copy(sample = false,
             configurations = listOf(SourceConfiguration(Source.HARDCOVER, "7", username = "fictional-reader", requiresVerification = true)))
@@ -916,7 +933,8 @@ private class FixtureRepository : LibraryRepository {
         books = SampleLibrary.books,
         series = mapOf(SampleLibrary.series.id to SampleLibrary.series),
         sample = true, isLoading = false,
-        preferences = Preferences(readerId = reader.id),
+        // Past the first-launch sign-in card, which its own test opens.
+        preferences = Preferences(readerId = reader.id, signInOffered = true),
         social = SocialSnapshot(
             ownerId = "7", following = listOf(reader),
             activities = listOf(Activity(91L, reader, SampleLibrary.books.first(), "Finished a book", "2026-09-17", 4.0, 3, Review("The ending is a surprise.", spoiler = true))),

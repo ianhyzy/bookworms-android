@@ -63,6 +63,11 @@ internal fun MacrobenchmarkScope.launchBookworms() {
     startActivityAndWait(Intent(Intent.ACTION_MAIN).setClassName(BOOKWORMS, "$BOOKWORMS.MainActivity")
         .addCategory(Intent.CATEGORY_LEANBACK_LAUNCHER))
     check(device.wait(Until.hasObject(By.descContains("Open details")), 10_000)) { "Sample shelf did not open" }
+    // A fresh install opens Hardcover sign-in over the shelf once, as the library loads; Back keeps the sample.
+    if (device.wait(Until.hasObject(By.text("Sign in to Hardcover")), 1_500)) {
+        device.pressBack()
+        check(device.wait(Until.gone(By.text("Sign in to Hardcover")), 5_000)) { "Sign-in card did not close" }
+    }
     device.waitForIdle()
 }
 
