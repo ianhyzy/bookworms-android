@@ -1,12 +1,16 @@
 # Connect Hardcover
 
-The first launch without a connected source opens the **Sign in to Hardcover** card over the fictional sample library. Back closes it and keeps the sample; after that, the card opens only from **Settings → Sources → Hardcover → Connect Hardcover**. The card uses Hardcover's device link (the OAuth 2.0 device authorization grant, RFC 8628). It shows the instructions and the link code on the left and a QR code that opens hardcover.app/link on the right:
+On a fresh launch without a saved account or library snapshot, a welcome popup offers **Connect Hardcover** and **Explore sample library**. **Connect Hardcover** receives focus by default. Down moves to the sample choice; Up returns to Hardcover. The popup appears after startup checks saved state. Choosing the sample library completes the welcome flow without contacting Hardcover.
+
+Select **Connect Hardcover** in the popup, or open **Settings → Sources → Hardcover → Connect Hardcover**, to use the sign-in card. The card uses Hardcover's device link (the OAuth 2.0 device authorization grant, RFC 8628). It shows the instructions and the link code on the left and a QR code that opens hardcover.app/link on the right:
 
 1. Scan the QR code with your phone, or go to **hardcover.app/link** on your phone or computer.
 2. Enter the code shown on the TV and select **Authorize**.
 3. Bookworms connects automatically after you approve.
 
-The TV requests the code from `https://hardcover.app/oauth2/device` and polls `https://hardcover.app/oauth2/token` at the interval Hardcover returns, slowing down when asked. An expired code is replaced automatically. **Get a new code** restarts the flow. The card has no Cancel button: Back closes it and stops polling. The device code and the approved token stay in memory until the account is verified; only the verified token is saved, encrypted with an Android Keystore-backed key.
+The TV requests the code from `https://hardcover.app/oauth2/device` and polls `https://hardcover.app/oauth2/token` at the interval Hardcover returns, slowing down when asked. An expired code is replaced automatically. **Get a new code** restarts the flow. In Settings, Back closes the card and stops polling. Back from sign-in in the welcome flow returns to the two welcome choices. The device code and the approved token stay in memory until the account is verified; only the verified token is saved, encrypted with an Android Keystore-backed key.
+
+The welcome popup then shows **Preparing your library** while the app loads covers and arranges the shelf. It closes when that preparation finishes. Transitions fade between stages and respect animations settings. Back from the initial choices closes the popup without completing setup, so it appears again on the next launch. Back during preparation completes setup and closes the popup. Choosing the sample library or completing setup persists the welcome completion flag. Saved accounts and snapshots also prevent the popup from appearing, including accounts whose source is disabled.
 
 The app requests only these read scopes, using the same OAuth client as the tvOS app:
 

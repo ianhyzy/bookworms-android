@@ -249,4 +249,35 @@ class LibraryRulesTest {
         assertTrue(picks.none { id -> social.activities.any { it.book?.id == id } || SampleLibrary.books.any { it.id == id } })
     }
     @Test fun `sample books contain no remote URLs`() { assertTrue(SampleLibrary.books.all { it.coverUrl == null }) }
+    @Test fun `welcome is offered on clean installs and suppressed once completed or when sources exist`() {
+        val clean = LibraryState()
+        assertTrue(clean.shouldOfferWelcome)
+
+        val completed = LibraryState(preferences = Preferences(welcomeCompleted = true))
+        assertFalse(completed.shouldOfferWelcome)
+
+        val legacyOffered = LibraryState(preferences = Preferences(signInOffered = true))
+        assertFalse(legacyOffered.shouldOfferWelcome)
+
+        val withEnabledSource = LibraryState(configurations = listOf(SourceConfiguration(Source.HARDCOVER, "1", enabled = true)))
+        assertFalse(withEnabledSource.shouldOfferWelcome)
+
+        val withDisabledSource = LibraryState(configurations = listOf(SourceConfiguration(Source.HARDCOVER, "1", enabled = false)))
+        assertTrue(withDisabledSource.shouldOfferWelcome)
+
+        val withBooks = LibraryState(snapshots = listOf(SourceSnapshot(Source.HARDCOVER, "1", listOf(Book(1, "Test")), 1)))
+        assertFalse(withBooks.shouldOfferWelcome)
+    }
+    @Test fun `preferences migration marks welcomeCompleted when legacy signInOffered was set`() {
+        val legacy = Preferences(signInOffered = true).migrated()
+        assertTrue(legacy.welcomeCompleted)
+        assertTrue(legacy.signInOffered)
+
+        val fresh = Preferences(signInOffered = false, welcomeCompleted = false).migrated()
+        assertFalse(fresh.welcomeCompleted)
+        assertFalse(fresh.signInOffered)
+
+        val alreadyDone = Preferences(welcomeCompleted = true).migrated()
+        assertTrue(alreadyDone.welcomeCompleted)
+    }
 }

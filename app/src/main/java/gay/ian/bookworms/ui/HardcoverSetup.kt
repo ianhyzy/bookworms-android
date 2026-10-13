@@ -12,6 +12,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
@@ -37,109 +38,235 @@ import gay.ian.bookworms.R
  */
 @Composable
 internal fun HardcoverCredentialDialog(busy: Boolean, reverify: Boolean, model: BookwormsViewModel, dismiss: () -> Unit) {
+    TvDialog(dismiss = { if (!busy) dismiss() }) {
+        HardcoverConnectionContent(
+            busy = busy,
+            reverify = reverify,
+            model = model,
+            onConnected = dismiss,
+            onCancel = dismiss,
+        )
+    }
+}
+
+/**
+ * The inner content of the Hardcover connection screen, embeddable inside a dialog or welcome sheet.
+ */
+@Composable
+internal fun HardcoverConnectionContent(
+    busy: Boolean,
+    reverify: Boolean,
+    model: BookwormsViewModel,
+    onConnected: () -> Unit,
+    onCancel: (() -> Unit)? = null,
+) {
     var usingToken by remember { mutableStateOf(!model.canLink) }
-    if (usingToken) HardcoverTokenDialog(busy, model, dismiss)
-    else HardcoverLinkDialog(busy, reverify, model, dismiss, useToken = { model.cancelHardcoverLink(); usingToken = true })
+    if (usingToken) {
+        HardcoverTokenContent(
+            busy = busy,
+            model = model,
+            onConnected = onConnected,
+            onCancel = {
+                if (model.canLink) usingToken = false
+                else onCancel?.invoke()
+            },
+        )
+    } else {
+        HardcoverLinkContent(
+            busy = busy,
+            reverify = reverify,
+            model = model,
+            onConnected = onConnected,
+            useToken = {
+                model.cancelHardcoverLink()
+                usingToken = true
+            },
+        )
+    }
 }
 
 /**
  * The sign-in card: instructions, the link code, and status on the left, a large QR code on the
  * right. It has no Cancel button; Back closes it. Both buttons stay mounted, so a new code never
- * removes the focused control. Once Hardcover approves, the card shows only a spinner and the
- * loading status in the instructions' place, which keeps focus, until the library is in.
+ * removes the focused control. Once Hardcover approves, the card shows the connection progress.
  */
 @Composable
-private fun HardcoverLinkDialog(busy: Boolean, reverify: Boolean, model: BookwormsViewModel, dismiss: () -> Unit, useToken: () -> Unit) {
+private fun HardcoverLinkContent(
+    busy: Boolean,
+    reverify: Boolean,
+    model: BookwormsViewModel,
+    onConnected: () -> Unit,
+    useToken: () -> Unit,
+) {
     val link by model.link.collectAsStateWithLifecycle()
     val connecting = link?.connecting == true
     val initialFocus = remember { FocusRequester() }
-    // Polling lasts only while this dialog is shown.
+    val newCodeFocus = remember { FocusRequester() }
+    val manualEntryFocus = remember { FocusRequester() }
+
+    // Polling lasts only while this content is shown.
     DisposableEffect(Unit) {
-        model.startHardcoverLink(dismiss)
+        model.startHardcoverLink(onConnected)
         onDispose { model.cancelHardcoverLink() }
     }
-    TvDialog(dismiss = { if (!busy) dismiss() }) {
+
+    if (connecting) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .padding(vertical = 32.dp, horizontal = 24.dp)
+                .testTag("hardcover-connection-progress"),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(20.dp),
+        ) {
+            BusyIndicator(36.dp)
+            Text(
+                stringResource(R.string.hardcover_connecting_title),
+                style = MaterialTheme.typography.headlineMedium,
+                fontWeight = FontWeight.SemiBold,
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+            )
+            Text(
+                link?.status.orEmpty().ifEmpty { stringResource(R.string.hardcover_checking_signin) },
+                style = MaterialTheme.typography.bodyLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+            )
+        }
+    } else {
         Text(stringResource(R.string.hardcover_link_title), style = MaterialTheme.typography.headlineSmall)
-        if (reverify && !connecting) Text(stringResource(R.string.hardcover_link_reverify), style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.primary)
+        if (reverify) Text(stringResource(R.string.hardcover_link_reverify), style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.primary)
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(36.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Row(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                    if (connecting) BusyIndicator(28.dp)
-                    FocusableParagraph(if (connecting) link?.status.orEmpty() else stringResource(R.string.hardcover_link_instructions),
-                        Modifier.weight(1f).focusRequester(initialFocus).testTag("hardcover-instructions").semantics { if (connecting) liveRegion = LiveRegionMode.Polite })
-                }
-                if (!connecting) link?.userCode?.let { code ->
-                    // The tinted box hugs the code, as on tvOS.
-                    Box(Modifier.width(IntrinsicSize.Max).background(MaterialTheme.colorScheme.onSurface.copy(alpha = .1f), RoundedCornerShape(14.dp)).padding(horizontal = 16.dp, vertical = 2.dp)) {
-                        FocusableParagraph(code, Modifier.testTag("hardcover-link-code"),
-                            MaterialTheme.typography.displaySmall.copy(fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, letterSpacing = 4.sp))
+                FocusableParagraph(
+                    stringResource(R.string.hardcover_link_instructions),
+                    Modifier.weight(1f, fill = false).focusRequester(initialFocus).testTag("hardcover-instructions"),
+                )
+                link?.userCode?.let { code ->
+                    Box(
+                        Modifier
+                            .width(IntrinsicSize.Max)
+                            .background(MaterialTheme.colorScheme.onSurface.copy(alpha = .1f), RoundedCornerShape(14.dp))
+                            .padding(horizontal = 16.dp, vertical = 2.dp)
+                    ) {
+                        FocusableParagraph(
+                            code,
+                            Modifier.testTag("hardcover-link-code"),
+                            MaterialTheme.typography.displaySmall.copy(
+                                fontFamily = FontFamily.Monospace,
+                                fontWeight = FontWeight.Bold,
+                                letterSpacing = 4.sp,
+                            ),
+                        )
                     }
                 }
-                if (!connecting) {
-                    Text(link?.status.orEmpty(), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Button(onClick = { model.startHardcoverLink(dismiss) }, enabled = !busy) { Text(stringResource(R.string.hardcover_new_code)) }
-                        Button(onClick = useToken, enabled = !busy) { Text(stringResource(R.string.hardcover_use_token)) }
+                Text(
+                    link?.status.orEmpty(),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Button(
+                        onClick = { model.startHardcoverLink(onConnected) },
+                        enabled = !busy,
+                        modifier = Modifier
+                            .focusRequester(newCodeFocus)
+                            .testTag("hardcover-new-code")
+                            .focusProperties {
+                                right = manualEntryFocus
+                                left = FocusRequester.Cancel
+                            },
+                    ) {
+                        Text(stringResource(R.string.hardcover_new_code))
+                    }
+                    Button(
+                        onClick = useToken,
+                        enabled = !busy,
+                        modifier = Modifier
+                            .focusRequester(manualEntryFocus)
+                            .testTag("hardcover-manual-entry")
+                            .focusProperties {
+                                left = newCodeFocus
+                                right = FocusRequester.Cancel
+                            },
+                    ) {
+                        Text(stringResource(R.string.hardcover_use_token))
                     }
                 }
             }
-            if (!connecting) Box(Modifier.background(Color.White, RoundedCornerShape(16.dp)).padding(12.dp)) {
-                Image(painterResource(R.drawable.hardcover_link_qr), contentDescription = stringResource(R.string.hardcover_link_qr_description), modifier = Modifier.size(200.dp))
+            Box(
+                Modifier
+                    .background(Color.White, RoundedCornerShape(16.dp))
+                    .padding(12.dp)
+                    .testTag("hardcover-token-qr")
+            ) {
+                Image(
+                    painterResource(R.drawable.hardcover_link_qr),
+                    contentDescription = stringResource(R.string.hardcover_link_qr_description),
+                    modifier = Modifier.size(200.dp),
+                )
             }
         }
+        LaunchedEffect(Unit) { initialFocus.requestFocus() }
     }
-    LaunchedEffect(Unit) { initialFocus.requestFocus() }
 }
 
 /** Keeps setup readable before opening the system keyboard for a private token. */
 @Composable
-private fun HardcoverTokenDialog(busy: Boolean, model: BookwormsViewModel, dismiss: () -> Unit) {
+private fun HardcoverTokenContent(
+    busy: Boolean,
+    model: BookwormsViewModel,
+    onConnected: () -> Unit,
+    onCancel: () -> Unit,
+) {
     var enteringToken by remember { mutableStateOf(false) }
     // Secrets never enter saved instance state, URLs, or the QR resource.
     var token by remember { mutableStateOf("") }
     var visible by remember { mutableStateOf(false) }
     val initialFocus = remember { FocusRequester() }
 
-    TvDialog(dismiss = { if (!busy) dismiss() }, scrollResetKey = enteringToken) {
-        Text(stringResource(if (enteringToken) R.string.hardcover_entry_title else R.string.hardcover_setup_title), style = MaterialTheme.typography.headlineSmall)
-        if (!enteringToken) {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(24.dp)) {
-                Column(Modifier.width(180.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Image(
-                        painterResource(R.drawable.hardcover_api_qr),
-                        contentDescription = stringResource(R.string.hardcover_qr_description),
-                        modifier = Modifier.size(180.dp),
-                    )
-                    Text("hardcover.app/account/api", style = MaterialTheme.typography.bodyMedium)
-                }
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    FocusableParagraph(stringResource(R.string.hardcover_create_help), Modifier.focusRequester(initialFocus).testTag("hardcover-create-help"))
-                    HardcoverScopes()
-                    FocusableParagraph(stringResource(R.string.hardcover_scope_help))
-                }
+    Text(stringResource(if (enteringToken) R.string.hardcover_entry_title else R.string.hardcover_setup_title), style = MaterialTheme.typography.headlineSmall)
+    if (!enteringToken) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(24.dp)) {
+            Column(Modifier.width(180.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Image(
+                    painterResource(R.drawable.hardcover_api_qr),
+                    contentDescription = stringResource(R.string.hardcover_qr_description),
+                    modifier = Modifier.size(180.dp),
+                )
+                Text("hardcover.app/account/api", style = MaterialTheme.typography.bodyMedium)
             }
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Button(onClick = { enteringToken = true }) { Text(stringResource(R.string.hardcover_enter_token)) }
-                Button(onClick = dismiss) { Text("Cancel") }
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                FocusableParagraph(stringResource(R.string.hardcover_create_help), Modifier.focusRequester(initialFocus).testTag("hardcover-create-help"))
+                HardcoverScopes()
+                FocusableParagraph(stringResource(R.string.hardcover_scope_help))
             }
-        } else {
-            FocusableParagraph(stringResource(R.string.hardcover_phone_help), Modifier.focusRequester(initialFocus).testTag("hardcover-phone-help"))
-            FocusableParagraph(stringResource(R.string.hardcover_paste_help), Modifier.testTag("hardcover-paste-help"))
-            NativeTextField("Personal access token", token, { token = it }, password = !visible)
-            Text(stringResource(R.string.hardcover_token_help), style = MaterialTheme.typography.bodyMedium)
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Button(onClick = { visible = !visible }, enabled = !busy) { Text(if (visible) "Hide secret" else "Show secret") }
-                Button(onClick = {
-                    val submitted = token.trim()
-                    token = ""
-                    visible = false
-                    model.hardcover(submitted, dismiss)
-                }, enabled = !busy && token.isNotBlank()) { Text(if (busy) "Verifying…" else "Verify and connect") }
-                Button(onClick = dismiss, enabled = !busy) { Text("Cancel") }
-            }
-            Button(onClick = { enteringToken = false; visible = false }, enabled = !busy) { Text(stringResource(R.string.hardcover_setup_instructions)) }
         }
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Button(onClick = { enteringToken = true }) { Text(stringResource(R.string.hardcover_enter_token)) }
+            Button(onClick = onCancel) { Text("Cancel") }
+        }
+    } else {
+        FocusableParagraph(stringResource(R.string.hardcover_phone_help), Modifier.focusRequester(initialFocus).testTag("hardcover-phone-help"))
+        FocusableParagraph(stringResource(R.string.hardcover_paste_help), Modifier.testTag("hardcover-paste-help"))
+        NativeTextField("Personal access token", token, { token = it }, password = !visible)
+        Text(stringResource(R.string.hardcover_token_help), style = MaterialTheme.typography.bodyMedium)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Button(onClick = { visible = !visible }, enabled = !busy) { Text(if (visible) "Hide secret" else "Show secret") }
+            Button(onClick = {
+                val submitted = token.trim()
+                token = ""
+                visible = false
+                model.hardcover(submitted, onConnected)
+            }, enabled = !busy && token.isNotBlank()) { Text(if (busy) "Verifying…" else "Verify and connect") }
+            Button(onClick = onCancel, enabled = !busy) { Text("Cancel") }
+        }
+        Button(onClick = { enteringToken = false; visible = false }, enabled = !busy) { Text(stringResource(R.string.hardcover_setup_instructions)) }
     }
     LaunchedEffect(enteringToken) { initialFocus.requestFocus() }
 }

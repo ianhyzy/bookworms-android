@@ -112,6 +112,8 @@ data class Preferences(
     val yearInReviewOffered: Boolean = false,
     /** Whether saved preferences have been offered Friends' Picks, so turning it off persists. */
     val friendsPicksOffered: Boolean = false,
+    /** Whether first-launch welcome has been completed. */
+    val welcomeCompleted: Boolean = false,
     /** Whether a launch without sources has opened Hardcover sign-in; it opens on its own only once. */
     val signInOffered: Boolean = false,
     val readerId: Long? = null,
@@ -141,12 +143,16 @@ data class Preferences(
 
     /**
      * Adds Year in Review and Friends' Picks once each to preferences saved before they existed;
-     * turning one off afterward persists.
+     * turning one off afterward persists. Also migrates legacy signInOffered to welcomeCompleted.
      */
-    fun migrated() = copy(
-        enabledViews = enabledViews + listOfNotNull(Destination.YEAR_IN_REVIEW.takeUnless { yearInReviewOffered }, Destination.FRIENDS_PICKS.takeUnless { friendsPicksOffered }),
-        yearInReviewOffered = true, friendsPicksOffered = true,
-    )
+    fun migrated(): Preferences {
+        val welcomeDone = welcomeCompleted || signInOffered
+        return copy(
+            enabledViews = enabledViews + listOfNotNull(Destination.YEAR_IN_REVIEW.takeUnless { yearInReviewOffered }, Destination.FRIENDS_PICKS.takeUnless { friendsPicksOffered }),
+            yearInReviewOffered = true, friendsPicksOffered = true,
+            welcomeCompleted = welcomeDone, signInOffered = welcomeDone,
+        )
+    }
 
     /** Views ambient mode may show, independent of the drawer; it can be empty, which disables Start. */
     val ambientDestinations: Set<Destination> get() = (ambientViews ?: enabledViews).filter { it in AMBIENT_VIEWS }.toSet()
@@ -258,6 +264,12 @@ data class LibraryState(
 ) {
     /** Whether a refresh can reach any source; it skips disabled sources and logins that need verification. */
     val canSync: Boolean get() = configurations.any { it.enabled && !it.requiresVerification }
+
+    /** Whether the first-launch welcome modal should be offered. */
+    val shouldOfferWelcome: Boolean get() =
+        !(preferences.welcomeCompleted || preferences.signInOffered) &&
+        configurations.none { it.enabled } &&
+        snapshots.all { it.books.isEmpty() }
 
     /** The series `book` belongs to. A social copy carries no series, so it uses this library's Hardcover copy. */
     fun seriesOf(book: Book): SeriesInfo? = (book.seriesId ?: books.firstOrNull {

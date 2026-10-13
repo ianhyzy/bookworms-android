@@ -62,9 +62,11 @@ internal fun MacrobenchmarkScope.launchBookworms() {
     // A TV-only application deliberately has no phone/tablet LAUNCHER activity.
     startActivityAndWait(Intent(Intent.ACTION_MAIN).setClassName(BOOKWORMS, "$BOOKWORMS.MainActivity")
         .addCategory(Intent.CATEGORY_LEANBACK_LAUNCHER))
-    check(device.wait(Until.hasObject(By.descContains("Open details")), 10_000)) { "Sample shelf did not open" }
-    // A fresh install opens Hardcover sign-in over the shelf once, as the library loads; Back keeps the sample.
-    if (device.wait(Until.hasObject(By.text("Sign in to Hardcover")), 1_500)) {
+    // A fresh install opens the welcome popup once, as the library loads; Back keeps the sample.
+    if (device.wait(Until.hasObject(By.text("Welcome to Bookworms")), 1_500)) {
+        device.pressBack()
+        check(device.wait(Until.gone(By.text("Welcome to Bookworms")), 5_000)) { "Welcome popup did not close" }
+    } else if (device.wait(Until.hasObject(By.text("Sign in to Hardcover")), 1_500)) {
         device.pressBack()
         check(device.wait(Until.gone(By.text("Sign in to Hardcover")), 5_000)) { "Sign-in card did not close" }
     }

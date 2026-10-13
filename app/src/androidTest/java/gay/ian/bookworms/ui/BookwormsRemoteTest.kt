@@ -737,20 +737,52 @@ class BookwormsRemoteTest {
         compose.onNode(hasText("Connect Hardcover") and isFocused()).assertExists()
     }
 
-    @Test fun firstLaunchWithoutSourcesOpensHardcoverSignInUntilDismissed() {
-        repository.state.value = repository.state.value.let { it.copy(preferences = it.preferences.copy(signInOffered = false)) }
+    @Test fun firstLaunchWithoutSourcesOffersWelcomePopupAndSupportsChoiceNavigation() {
+        repository.state.value = repository.state.value.let { it.copy(preferences = it.preferences.copy(welcomeCompleted = false, signInOffered = false)) }
         val link = object : HardcoverLinkGateway {
             override suspend fun requestCode() = LinkCode("fictional-device-code", "BOOK-WORM", 5)
             override suspend fun poll(deviceCode: String): LinkPoll = awaitCancellation()
         }
         compose.setContent { BookwormsApp(repository, artwork, link) }
+        compose.waitUntil(5_000) { compose.onAllNodesWithTag("library-welcome").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithTag("welcome-connect-hardcover").assertIsFocused()
+        press { pressDPadLeft() }
+        compose.onNodeWithTag("welcome-connect-hardcover").assertIsFocused()
+        press { pressDPadRight() }
+        compose.onNodeWithTag("welcome-connect-hardcover").assertIsFocused()
+        press { pressDPadUp() }
+        compose.onNodeWithTag("welcome-connect-hardcover").assertIsFocused()
+        press { pressDPadDown() }
+        compose.onNodeWithTag("welcome-sample-library").assertIsFocused()
+        press { pressDPadDown() }
+        compose.onNodeWithTag("welcome-sample-library").assertIsFocused()
+        press { pressDPadLeft() }
+        compose.onNodeWithTag("welcome-sample-library").assertIsFocused()
+        press { pressDPadRight() }
+        compose.onNodeWithTag("welcome-sample-library").assertIsFocused()
+        press { pressDPadUp() }
+        compose.onNodeWithTag("welcome-connect-hardcover").assertIsFocused()
+        press { pressDPadCenter() }
         compose.waitUntil(5_000) { compose.onAllNodesWithText("Sign in to Hardcover").fetchSemanticsNodes().isNotEmpty() }
-        compose.onNodeWithTag("hardcover-instructions").assertIsFocused()
         compose.waitUntil(5_000) { compose.onAllNodesWithText("BOOK-WORM").fetchSemanticsNodes().isNotEmpty() }
         press { pressBack() }
-        compose.onNodeWithText("Sign in to Hardcover").assertDoesNotExist()
-        compose.waitUntil(5_000) { repository.state.value.preferences.signInOffered }
-        // Back from the card lands on the shelf's first cover, never in the drawer.
+        compose.onNodeWithTag("welcome-connect-hardcover").assertExists()
+        press { pressBack() }
+        compose.onNodeWithTag("library-welcome").assertDoesNotExist()
+        assertFalse(repository.state.value.preferences.welcomeCompleted)
+        // Back from the choices lands on the shelf's first cover, never in the drawer.
+        compose.waitUntil(5_000) { compose.onAllNodes(hasContentDescription(currentRead) and isFocused()).fetchSemanticsNodes().isNotEmpty() }
+    }
+
+    @Test fun welcomePopupExploreSampleShowsPreparationAndCompletesWelcome() {
+        repository.state.value = repository.state.value.let { it.copy(preferences = it.preferences.copy(welcomeCompleted = false, signInOffered = false)) }
+        compose.setContent { BookwormsApp(repository, artwork) }
+        compose.waitUntil(5_000) { compose.onAllNodesWithTag("library-welcome").fetchSemanticsNodes().isNotEmpty() }
+        press { pressDPadDown() }
+        compose.onNodeWithTag("welcome-sample-library").assertIsFocused()
+        press { pressDPadCenter() }
+        compose.waitUntil(5_000) { repository.state.value.preferences.welcomeCompleted }
+        compose.onNodeWithTag("library-welcome").assertDoesNotExist()
         compose.waitUntil(5_000) { compose.onAllNodes(hasContentDescription(currentRead) and isFocused()).fetchSemanticsNodes().isNotEmpty() }
     }
 

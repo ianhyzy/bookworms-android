@@ -156,11 +156,8 @@ fun BookwormsApp(repository: LibraryRepository, artwork: ArtworkRepository, hard
         details = null
     }
     var credentials by remember { mutableStateOf<Source?>(null) }
-    // A first launch without sources opens Hardcover sign-in over the sample library. Dismissing it
-    // records the offer, so later launches stay on the sample until Settings connects an account.
-    LaunchedEffect(state.isLoading) {
-        if (!state.isLoading && state.sample && !state.preferences.signInOffered) credentials = Source.HARDCOVER
-    }
+    var welcomeDismissed by rememberSaveable { mutableStateOf(false) }
+    val showWelcome = state.shouldOfferWelcome && !welcomeDismissed
     var ambient by remember { mutableStateOf(false) }
     var suppressedKey by remember { mutableStateOf<Key?>(null) }
     val accessibility = LocalAccessibilityPreferences.current ?: rememberAccessibilityPreferences()
@@ -220,11 +217,11 @@ fun BookwormsApp(repository: LibraryRepository, artwork: ArtworkRepository, hard
     BackHandler(enabled = ambient) { stopDisplay() }
     // Back returns to the first drawer view, then leaves the app.
     val homeView = state.preferences.drawerViews.first()
-    BackHandler(enabled = !ambient && details == null && credentials == null && destination != homeView) {
+    BackHandler(enabled = !ambient && details == null && credentials == null && !showWelcome && destination != homeView) {
         destinationName = homeView.name
     }
     // Back on a shelf that details filtered clears the filter and reopens those details over their view, once.
-    BackHandler(enabled = !ambient && details == null && credentials == null && destination == Destination.SHELF && shelfFilter != null && filterOrigin != null) {
+    BackHandler(enabled = !ambient && details == null && credentials == null && !showWelcome && destination == Destination.SHELF && shelfFilter != null && filterOrigin != null) {
         val (book, view) = filterOrigin ?: return@BackHandler
         model.filterShelf(null)
         shelfChange = ShelfChange(null, book)
@@ -285,8 +282,8 @@ fun BookwormsApp(repository: LibraryRepository, artwork: ArtworkRepository, hard
                 var pendingContentFocus by remember { mutableStateOf(false) }
                 var initialFocusPlaced by rememberSaveable { mutableStateOf(false) }
                 val windowFocused = LocalWindowInfo.current.isWindowFocused
-                LaunchedEffect(state.isLoading, windowFocused, data.preparedFor) {
-                    if (!state.isLoading && data.preparedFor === preparation && windowFocused && !initialFocusPlaced && details == null && credentials == null) {
+                LaunchedEffect(state.isLoading, windowFocused, data.preparedFor, showWelcome) {
+                    if (!state.isLoading && data.preparedFor === preparation && windowFocused && !initialFocusPlaced && details == null && credentials == null && !showWelcome) {
                         withFrameNanos { }
                         contentFocus.requestFocus()
                         initialFocusPlaced = true
@@ -312,7 +309,7 @@ fun BookwormsApp(repository: LibraryRepository, artwork: ArtworkRepository, hard
                         shelfChange = null
                     }
                 }
-                BackHandler(enabled = drawer.currentValue == DrawerValue.Open && details == null && credentials == null) {
+                BackHandler(enabled = drawer.currentValue == DrawerValue.Open && details == null && credentials == null && !showWelcome) {
                     contentFocus.requestFocus()
                 }
                 CompositionLocalProvider(LocalDetailsOrigin provides recordOrigin, LocalDetailsReturn provides detailsOrigin) {
@@ -418,9 +415,23 @@ fun BookwormsApp(repository: LibraryRepository, artwork: ArtworkRepository, hard
                     dismiss = ::closeDetails,
                 )
             }
+            if (showWelcome) {
+                LibraryWelcomeDialog(
+                    state = state,
+                    isLibraryReady = !state.isLoading && !state.isPreparingArtwork && !state.isRefreshing && data.preparedFor === preparation && shelfReady,
+                    model = model,
+                    busy = busy,
+                    onComplete = {
+                        model.preferences { it.copy(welcomeCompleted = true, signInOffered = true) }
+                        welcomeDismissed = true
+                    },
+                    onDismiss = {
+                        welcomeDismissed = true
+                    },
+                )
+            }
             credentials?.let { source ->
                 CredentialDialog(source, state.configurations.firstOrNull { it.source == source }, busy, model) {
-                    if (!state.preferences.signInOffered) model.preferences { it.copy(signInOffered = true) }
                     credentials = null
                 }
             }

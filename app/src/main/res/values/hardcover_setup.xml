@@ -16,4 +16,15 @@
     <string name="hardcover_link_qr_description">QR code that opens hardcover.app/link</string>
     <string name="hardcover_new_code">Get a new code</string>
     <string name="hardcover_use_token">Use an access token instead</string>
+    <string name="welcome_title">Welcome to Bookworms</string>
+    <string name="welcome_subtitle">Bring your Hardcover library to the big screen, or explore a sample library.</string>
+    <string name="welcome_connect_hardcover">Connect Hardcover</string>
+    <string name="welcome_sample_library">Explore sample library</string>
+    <string name="welcome_please_wait">Please wait…</string>
+    <string name="welcome_preparing_title">Preparing your library</string>
+    <string name="welcome_preparing_step1">Loading covers and arranging your shelf…</string>
+    <string name="welcome_preparing_step2">Your books will appear when they\'re ready.</string>
+    <string name="hardcover_connecting_title">Connecting to Hardcover</string>
+    <string name="hardcover_checking_signin">Checking your sign-in…</string>
+    <string name="hardcover_device_retry">Get link code</string>
 </resources>
