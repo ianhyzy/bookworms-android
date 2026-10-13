@@ -38,7 +38,7 @@ Install the matrix images once. For Apple Silicon:
 ```sh
 source scripts/android-env.sh
 "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
-  'platform-tools' 'emulator' 'platforms;android-37' 'build-tools;37.0.0' \
+  'platform-tools' 'emulator' 'platforms;android-37.0' 'build-tools;37.0.0' \
   'system-images;android-31;android-tv;arm64-v8a' \
   'system-images;android-36;google-tv-ps16k;arm64-v8a'
 ```

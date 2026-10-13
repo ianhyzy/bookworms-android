@@ -27,7 +27,8 @@ jobs:
           java-version: '25'
       - name: Install pinned Android SDK packages
         run: |
-          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-37' 'build-tools;37.0.0'
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null 2>&1 || true
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-37.0' 'build-tools;37.0.0'
       - name: Verify local test tooling
         run: python3 -m unittest discover -s scripts -p 'test_local*.py'
       - name: Lint, JVM tests, and debug build
