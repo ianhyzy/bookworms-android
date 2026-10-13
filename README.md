@@ -1,5 +1,4 @@
 # Bookworms for Android TV
-*e-reading doesn't have to be antisocial*
 
 Bookworms for Android TV is a beautiful app that helps make e-reading more social IRL.
 
@@ -7,7 +6,9 @@ Bookworms displays your digital library and reading activity on the big screen. 
 
 Bookworms also supports comparing your reading activity and history with a user you follow on Hardcover, so you can compare each other's top rated reads, book reviews, and ~~argue~~ talk about your reading tastes.
 
-Currently, Bookworms can pull data from Hardcover and Calibre Web Automated.
+To install on yor TV, first [join the test group](https://play.google.com/apps/testing/gay.ian.bookworms) then open [the app's Play Store listing](https://play.google.com/store/apps/details?id=gay.ian.bookworms) with the same account you use on your TV.
+
+Currently, Bookworms can pull data from Hardcover.
 
 Goodreads and StoryGraph prefer to hoard your reading data to themselves. However, you can [import data from those apps to Hardcover](https://hardcover.app/pages/faq).
 
