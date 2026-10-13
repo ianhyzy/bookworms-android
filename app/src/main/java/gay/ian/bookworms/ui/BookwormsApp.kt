@@ -169,9 +169,9 @@ fun BookwormsApp(repository: LibraryRepository, artwork: ArtworkRepository, hard
     }
     var credentials by remember { mutableStateOf<Source?>(null) }
     var welcomeDismissed by rememberSaveable { mutableStateOf(false) }
-    var welcomePresented by rememberSaveable { mutableStateOf(state.shouldOfferWelcome) }
-    LaunchedEffect(state.shouldOfferWelcome) {
-        if (state.shouldOfferWelcome && !welcomeDismissed) {
+    var welcomePresented by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(state.isLoading, state.shouldOfferWelcome) {
+        if (!state.isLoading && state.shouldOfferWelcome && !welcomeDismissed) {
             welcomePresented = true
         }
     }
