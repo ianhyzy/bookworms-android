@@ -431,7 +431,7 @@ internal fun ComparisonScreen(state: LibraryState, data: DisplayCollections, art
                 data.mine.map { it.book.copy(personalRating = it.rating) }, data.theirs.map { it.book }, reader, state, artwork, photos,
                 onFocus = { row, book -> if (row == 0) mineId = book.id else theirsId = book.id; theirRowActive = row == 1 },
                 open = { row, book -> open(if (row == 0) book else state.bookWithOwnReadingMetadata(book)) },
-                modifier = Modifier.weight(1f), start = start, entryCover = entryCover,
+                modifier = Modifier.weight(1f), start = start, entryCover = entryCover, entry = entry,
             )
             ComparisonCaption(state, artwork, if (theirRowActive) theirs else mine, reader)
         }
@@ -450,7 +450,7 @@ internal fun ComparisonScreen(state: LibraryState, data: DisplayCollections, art
 private fun CompareGrid(
     mine: List<Book>, theirs: List<Book>, reader: Reader?, state: LibraryState, artwork: ArtworkRepository, photos: List<Int>,
     onFocus: (row: Int, book: Book) -> Unit, open: (row: Int, book: Book) -> Unit, modifier: Modifier = Modifier,
-    start: Pair<Int, Int>? = null, entryCover: FocusRequester? = null,
+    start: Pair<Int, Int>? = null, entryCover: FocusRequester? = null, entry: Book? = null,
 ) {
     val list = rememberLazyListState(initialFirstVisibleItemIndex = start?.second ?: 0)
     val base = shelfBaseInset(compact = true) + BOARD_SHADOW
@@ -474,18 +474,25 @@ private fun CompareGrid(
         ReaderLabel(reader?.name ?: "Choose a reader", reader, state, artwork, MaterialTheme.typography.bodyMedium, Modifier.offset(y = rowHeight).height(labelHeight))
         LazyRow(
             state = list,
-            modifier = Modifier.fillMaxSize().focusRestorer().focusGroup(),
+            modifier = Modifier.fillMaxSize().focusRestorer(if (entry != null) LocalDetailsReturn.current ?: entryCover ?: FocusRequester.Default else FocusRequester.Default).focusGroup(),
             contentPadding = PaddingValues(horizontal = 8.dp),
             horizontalArrangement = Arrangement.spacedBy(24.dp),
         ) {
-            items(maxOf(mine.size, theirs.size), key = { it }) { index ->
+            items(
+                count = maxOf(mine.size, theirs.size),
+                key = { index -> "${mine.getOrNull(index)?.key().orEmpty()}:${theirs.getOrNull(index)?.key().orEmpty()}" },
+            ) { index ->
                 Column(Modifier.width(columnWidth)) {
                     listOf(mine, theirs).forEachIndexed { row, books ->
                         if (row == 1) Spacer(Modifier.height(labelHeight))
                         Box(Modifier.height(rowHeight).fillMaxWidth().padding(top = FOCUS_ROOM, bottom = base), contentAlignment = Alignment.BottomCenter) {
                             books.getOrNull(index)?.let { book ->
+                                val isEntry = entryCover != null && (
+                                    if (entry != null) row == start?.first && book.isEntry(entry)
+                                    else start == (row to index)
+                                )
                                 CoverCard(book, state, artwork, coverHeight, onClick = { open(row, book) }, onFocus = { onFocus(row, book) }, columnWidth = columnWidth,
-                                    modifier = if (entryCover != null && start == (row to index)) Modifier.focusRequester(entryCover) else Modifier)
+                                    modifier = if (isEntry) Modifier.focusRequester(entryCover) else Modifier)
                             }
                         }
                     }

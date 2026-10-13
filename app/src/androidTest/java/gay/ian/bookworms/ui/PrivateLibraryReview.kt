@@ -91,7 +91,7 @@ internal class PrivateLibraryReview(
 
         destination("Book Club")
         val shared = LibraryRules.shared(fixture.social.ownBooks, fixture.social.readerBooks[fixture.preferences.readerId].orEmpty(), fixture.preferences.comparisonCount)
-        val sharedMatcher = shared.firstOrNull()?.let { hasContentDescription(description(it.book)) } ?: hasText("Find your Book Club")
+        val sharedMatcher = shared.firstOrNull()?.let { hasContentDescription(description(it.book)) } ?: hasText("Book Club")
         shared.firstOrNull()?.let { compose.onNodeWithContentDescription(description(it.book)).focus() }
         assertSourceStatus(Destination.SHARED)
         assertSpoilersHidden(listOf(shared.firstOrNull()?.mine?.review, shared.firstOrNull()?.theirs?.review))

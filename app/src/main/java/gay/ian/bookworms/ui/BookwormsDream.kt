@@ -63,10 +63,12 @@ class BookwormsDream : DreamService(), LifecycleOwner, SavedStateRegistryOwner {
                 val data by produceState(DisplayCollections(), library.books, library.social, library.preferences) {
                     value = withContext(Dispatchers.Default) { library.displayCollections(null, today) }
                 }
+                val canDisplay = data.canDisplayAmbient(library.preferences, library.social)
+                LaunchedEffect(library.isLoading, canDisplay) { if (!library.isLoading && !canDisplay) finish() }
                 val typography = MaterialTheme.typography.let { if (library.preferences.font == FontStyle.SERIF) it.withFamily(FontFamily.Serif) else it }
                 MaterialTheme(colorScheme = darkColorScheme(), typography = typography) {
                     CompositionLocalProvider(LocalMotionEnabled provides accessibility.animations) {
-                        if (!library.isLoading && !accessibility.talkBack) AmbientDisplay(state, data, container.artwork, ::finish)
+                        if (!library.isLoading && !accessibility.talkBack && canDisplay) AmbientDisplay(state, data, container.artwork, ::finish)
                     }
                 }
             }

@@ -85,6 +85,10 @@ internal fun AmbientDisplay(state: LibraryState, data: DisplayCollections, artwo
             }
         }
     }
+    if (destinations.isEmpty()) {
+        LaunchedEffect(Unit) { stop() }
+        return
+    }
     // OLED burn-in protection: shift everything a few dp once a minute, in the same frame as the
     // content change, instead of animating every frame. The screen is static between changes.
     val step = DRIFT_STEPS[minute % DRIFT_STEPS.size]

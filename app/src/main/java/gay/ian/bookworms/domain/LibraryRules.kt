@@ -114,7 +114,36 @@ object LibraryRules {
             books.putIfAbsent(book.id, book)
         }
         social.readerBooks.toSortedMap().forEach { (reader, library) -> library.forEach { add(it.book, reader, it.rating) } }
-        social.activities.forEach { activity -> activity.book?.let { add(it, activity.reader.id, activity.rating) } }
+        val feedRatings = hashMapOf<Pair<Long, Long>, Double>()
+        val feedBooks = hashMapOf<Long, Book>()
+        social.activities.forEach { activity ->
+            val book = activity.book
+            val rating = activity.rating
+            if (book != null && rating != null) {
+                val key = book.id to activity.reader.id
+                if (key !in feedRatings) {
+                    feedRatings[key] = rating
+                    feedBooks.putIfAbsent(book.id, book)
+                }
+            }
+        }
+        feedRatings.forEach { (pair, rating) ->
+            val (bookId, readerId) = pair
+            if (readerId in following && bookId !in read) {
+                if (rating in PICK_MINIMUM_RATING..5.0) {
+                    ratings.getOrPut(bookId) { hashMapOf() }[readerId] = rating
+                    books.putIfAbsent(bookId, feedBooks.getValue(bookId))
+                } else {
+                    ratings[bookId]?.let { byReader ->
+                        byReader.remove(readerId)
+                        if (byReader.isEmpty()) {
+                            ratings.remove(bookId)
+                            books.remove(bookId)
+                        }
+                    }
+                }
+            }
+        }
         return ratings.map { (id, byReader) ->
             val fans = byReader.entries.sortedWith(compareByDescending<Map.Entry<Long, Double>> { it.value }.thenBy { it.key })
             FriendPick(books.getValue(id), fans.map { following.getValue(it.key) }, byReader.values.average())

@@ -177,6 +177,13 @@ class LibraryRulesTest {
         assertEquals(listOf(4L, 2L), LibraryRules.pickReaders(social, limit = 2))
         // Until the reader's own library syncs, read books could not be left out.
         assertTrue(LibraryRules.friendPicks(social.copy(ownBooksSyncedAt = 0)).isEmpty())
+
+        // Feed rating updates below minimum rating evict the reader from fans or remove the pick entirely.
+        val downgradedSocial = social.copy(
+            activities = social.activities + Activity(2, reader(2), Book(13, "Book 13", "A"), "Rated a book", "", rating = 2.0)
+        )
+        val updatedPicks = LibraryRules.friendPicks(downgradedSocial)
+        assertEquals(listOf(12L, 11L), updatedPicks.map { it.book.id })
     }
     @Test fun `syncs keep the selected reader's library and up to ten pick readers'`() {
         val following = (1L..12L).map { Reader(it, "r$it", "Reader ${it.toString().padStart(2, '0')}") }

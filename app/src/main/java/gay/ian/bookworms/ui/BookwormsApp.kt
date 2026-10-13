@@ -96,7 +96,19 @@ internal data class DisplayCollections(
     /** The preferences these collections were prepared with; views compare them to show pending choices. */
     val preferences: Preferences? = null,
     val preparedFor: Any? = null,
-)
+) {
+    internal fun canDisplayAmbient(preferences: Preferences, social: SocialSnapshot?): Boolean =
+        preferences.ambientDestinations.any { target ->
+            when (target) {
+                Destination.SHELF -> shelf.isNotEmpty()
+                Destination.FOLLOWING -> !social?.activities.isNullOrEmpty()
+                Destination.COMPARISON -> mine.isNotEmpty() || theirs.isNotEmpty()
+                Destination.SHARED -> shared.isNotEmpty()
+                Destination.FRIENDS_PICKS -> picks.isNotEmpty()
+                Destination.YEAR_IN_REVIEW, Destination.AMBIENT, Destination.SETTINGS -> false
+            }
+        }
+}
 
 /**
  * A view change waiting for its prepared books; `entry` is the book the view focuses first. With
@@ -157,7 +169,13 @@ fun BookwormsApp(repository: LibraryRepository, artwork: ArtworkRepository, hard
     }
     var credentials by remember { mutableStateOf<Source?>(null) }
     var welcomeDismissed by rememberSaveable { mutableStateOf(false) }
-    val showWelcome = state.shouldOfferWelcome && !welcomeDismissed
+    var welcomePresented by rememberSaveable { mutableStateOf(state.shouldOfferWelcome) }
+    LaunchedEffect(state.shouldOfferWelcome) {
+        if (state.shouldOfferWelcome && !welcomeDismissed) {
+            welcomePresented = true
+        }
+    }
+    val showWelcome = welcomePresented && !welcomeDismissed
     var ambient by remember { mutableStateOf(false) }
     var suppressedKey by remember { mutableStateOf<Key?>(null) }
     val accessibility = LocalAccessibilityPreferences.current ?: rememberAccessibilityPreferences()
@@ -170,16 +188,7 @@ fun BookwormsApp(repository: LibraryRepository, artwork: ArtworkRepository, hard
     }
     var shelfChange by remember { mutableStateOf<ShelfChange?>(null) }
     val shelfReady = shelfChange.let { it == null || data.shelfFilter == it.filter }
-    val canDisplay = !state.isRefreshing && !state.isPreparingArtwork && !state.isLoading && state.preferences.ambientDestinations.any { target ->
-        when (target) {
-            Destination.SHELF -> data.shelf.isNotEmpty()
-            Destination.FOLLOWING -> !state.social?.activities.isNullOrEmpty()
-            Destination.COMPARISON -> data.mine.isNotEmpty() || data.theirs.isNotEmpty()
-            Destination.SHARED -> data.shared.isNotEmpty()
-            Destination.FRIENDS_PICKS -> data.picks.isNotEmpty()
-            Destination.YEAR_IN_REVIEW, Destination.AMBIENT, Destination.SETTINGS -> false
-        }
-    }
+    val canDisplay = !state.isRefreshing && !state.isPreparingArtwork && !state.isLoading && data.canDisplayAmbient(state.preferences, state.social)
     ReportDrawnWhen {
         !state.isLoading && data.preparedFor === preparation
     }
@@ -423,9 +432,11 @@ fun BookwormsApp(repository: LibraryRepository, artwork: ArtworkRepository, hard
                     busy = busy,
                     onComplete = {
                         model.preferences { it.copy(welcomeCompleted = true, signInOffered = true) }
+                        welcomePresented = false
                         welcomeDismissed = true
                     },
                     onDismiss = {
+                        welcomePresented = false
                         welcomeDismissed = true
                     },
                 )

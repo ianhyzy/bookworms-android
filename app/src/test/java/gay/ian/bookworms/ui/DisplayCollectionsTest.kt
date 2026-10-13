@@ -38,4 +38,16 @@ class DisplayCollectionsTest {
         val byTitle = state.copy(preferences = Preferences(sort = Sort.TITLE, count = 2)).displayCollections(null, today, filter)
         assertEquals(listOf(43L, 44), byTitle.shelf.map { it.id })
     }
+
+    @Test fun canDisplayAmbientChecksIfAnyChosenViewHasContent() {
+        val empty = DisplayCollections()
+        assertFalse(empty.canDisplayAmbient(Preferences(ambientViews = setOf(Destination.SHELF)), null))
+
+        val withShelf = DisplayCollections(shelf = listOf(Book(1, "A")))
+        assertTrue(withShelf.canDisplayAmbient(Preferences(ambientViews = setOf(Destination.SHELF)), null))
+        assertFalse(withShelf.canDisplayAmbient(Preferences(ambientViews = setOf(Destination.FOLLOWING)), null))
+
+        val social = SocialSnapshot("1", activities = listOf(Activity(1, Reader(2, "r2", "R"), Book(1, "A"), "summary", "")))
+        assertTrue(empty.canDisplayAmbient(Preferences(ambientViews = setOf(Destination.FOLLOWING)), social))
+    }
 }
