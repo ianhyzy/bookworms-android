@@ -68,9 +68,8 @@ The [manifest](../app/src/main/AndroidManifest.xml) requires Leanback, makes tou
 
 See [architecture](ARCHITECTURE.md) for module responsibilities and [privacy](PRIVACY.md) before changing retention or external transfers.
 
-- Keep complete source snapshots in Room; display limits apply after filtering, sorting, and full-library intersections. Preserve chunked reads for large Unicode snapshots, social payloads, and restore journals so they do not exceed a database cursor window.
+- Keep complete source snapshots in Room; display limits apply after filtering, sorting, and full-library intersections. Preserve chunked reads for large Unicode snapshots and social payloads so they do not exceed a database cursor window.
 - Keep Room schemas in `app/schemas`. Schema changes need an explicit migration and retained-data verification; destructive migration is not routine recovery.
-- Preserve the Room/DataStore restore journal and validate the whole archive before replacement. A failed or interrupted restore must leave usable prior data.
 - Credentials use a device-only Android Keystore-backed vault. Lost or invalidated keys require source reconnection; do not copy vault files between devices or put tokens in commands, fixtures, logs, or Git.
 - Use fixed read-only Hardcover queries and same-origin authenticated HTTPS requests for CWA. Account changes must invalidate stale responses, social caches, and protected artwork.
 - Focus movement, details, and ambient display consume prepared local artwork. Network requests and expensive decoding, sorting, and merging belong outside composable rendering and remote-input handlers.

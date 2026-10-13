@@ -8,6 +8,23 @@
     <string name="hardcover_enter_token">Enter token</string>
     <string name="hardcover_phone_help">Copy the token on your phone. With your phone and TV on the same Wi-Fi network, open the Google TV app on Android or iPhone. Select TVs nearby, choose this TV, and pair using the code shown on the TV.</string>
     <string name="hardcover_paste_help">Select the token field below to open the TV keyboard. In the Google TV phone remote, open the keyboard and paste your token. Press Back on the TV remote to close the keyboard, then select Verify and connect. You can also type with the TV remote.</string>
-    <string name="hardcover_token_help">Use a Personal Access Token beginning with hc_pat_. Your token is encrypted and stored only on this TV.</string>
+    <string name="hardcover_token_help">Use a Personal Access Token from hardcover.app/account/api. Your token is encrypted and stored only on this TV.</string>
     <string name="hardcover_setup_instructions">Setup instructions</string>
+    <string name="hardcover_link_title">Sign in to Hardcover</string>
+    <string name="hardcover_link_reverify">Sign in again with the same Hardcover account to resume syncing.</string>
+    <string name="hardcover_link_instructions">Scan the code with your phone, or go to hardcover.app/link and enter:</string>
+    <string name="hardcover_link_qr_description">QR code that opens hardcover.app/link</string>
+    <string name="hardcover_new_code">Get a new code</string>
+    <string name="hardcover_use_token">Use an access token instead</string>
+    <string name="welcome_title">Welcome to Bookworms</string>
+    <string name="welcome_subtitle">Bring your Hardcover library to the big screen, or explore a sample library.</string>
+    <string name="welcome_connect_hardcover">Connect Hardcover</string>
+    <string name="welcome_sample_library">Explore sample library</string>
+    <string name="welcome_please_wait">Please wait…</string>
+    <string name="welcome_preparing_title">Preparing your library</string>
+    <string name="welcome_preparing_step1">Loading covers and arranging your shelf…</string>
+    <string name="welcome_preparing_step2">Your books will appear when they\'re ready.</string>
+    <string name="hardcover_connecting_title">Connecting to Hardcover</string>
+    <string name="hardcover_checking_signin">Checking your sign-in…</string>
+    <string name="hardcover_device_retry">Get link code</string>
 </resources>

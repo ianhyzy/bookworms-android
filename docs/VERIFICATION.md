@@ -36,7 +36,6 @@ Record the device, Android version, ABI, artifact hash, input method, and result
 - Real remote and TalkBack spoken feedback; couch-distance readability; enlarged text; native 4K cover presentation.
 - Optimized startup, scrolling frame times, retained memory, and sustained 30/60/120-minute display sessions with Energy Saver.
 - Authorized read-only Hardcover/CWA integration, real permission denial, authenticated covers, account replacement, and offline recovery.
-- Compatible document-provider export/import roundtrip. Missing/canceled pickers and interrupted storage operations are also covered by automated fixtures.
 - Applicable Android local-network permissions, bundled native-library ABI/page compatibility, signing, and current Google Play TV requirements.
 - Candidate-specific Play Console acceptance, declarations, reviewer access, privacy/support URLs, and store-listing review.
 

@@ -2,7 +2,7 @@
   "01-my-shelf.png",
   "02-expanded-drawer.png",
   "03-book-details.png",
-  "04-following.png",
+  "04-feed.png",
   "05-spoiler-review.png",
   "06-side-by-side.png",
   "07-reader-picker.png",
@@ -11,12 +11,9 @@
   "10-settings-sources.png",
   "11-hardcover-qr.png",
   "12-hardcover-entry.png",
-  "13-cwa-entry.png",
   "14-settings-shelf.png",
   "15-settings-social.png",
   "16-settings-appearance.png",
-  "17-settings-storage.png",
-  "18-settings-status.png",
   "19-ambient-display.png",
   "20-light-shelf.png",
   "21-light-details.png",
@@ -24,5 +21,10 @@
   "23-large-text-drawer.png",
   "24-large-text-details.png",
   "25-large-text-settings.png",
-  "26-large-text-hardcover-qr.png"
+  "26-large-text-hardcover-qr.png",
+  "27-year-in-review.png",
+  "28-friends-picks.png",
+  "29-series-popup.png",
+  "30-filtered-shelf.png",
+  "31-horizontal-progress.png"
 ]

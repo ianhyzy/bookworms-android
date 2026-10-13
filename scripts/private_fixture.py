@@ -189,6 +189,14 @@ def _validate_private_fixture(folder: Path, root: Path) -> dict:
     books = _array(fixture.get("books"), "books")
     for book in books:
         _book(book)
+    # Optional, so snapshots prepared before series were saved still load.
+    series = _array(fixture.get("series", []), "series")
+    for item in series:
+        _positive_long(item.get("id"), "series ID")
+        if not isinstance(item.get("name"), str) or not item["name"].strip():
+            raise PrivateFixtureError("Private fixture series must have names")
+        for book in _array(item.get("books"), "series books"):
+            _book(book)
     social = _object(fixture.get("social"), "social")
     if social.get("ownerId") != str(owner_id):
         raise PrivateFixtureError("Private fixture social data belongs to a different account")
@@ -244,7 +252,7 @@ def _validate_private_fixture(folder: Path, root: Path) -> dict:
         digest.update(path.relative_to(folder).as_posix().encode() + b"\0")
         digest.update(content + b"\0")
     return {
-        "preparedAt": prepared_at, "books": len(books), "following": len(following),
+        "preparedAt": prepared_at, "books": len(books), "series": len(series), "following": len(following),
         "activities": len(activities), "ownRated": len(own_rated),
         "comparisonBooks": len(comparison), "artworkCount": len(files), "warnings": len(warnings),
         "fingerprint": digest.hexdigest(),

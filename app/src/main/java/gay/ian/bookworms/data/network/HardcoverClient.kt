@@ -2,11 +2,13 @@ package gay.ian.bookworms.data.network
 
 import gay.ian.bookworms.domain.Activity
 import gay.ian.bookworms.domain.Book
+import gay.ian.bookworms.domain.CommunityReview
 import gay.ian.bookworms.domain.HardcoverGateway
 import gay.ian.bookworms.domain.RatedBook
 import gay.ian.bookworms.domain.Reader
 import gay.ian.bookworms.domain.RequestRecord
 import gay.ian.bookworms.domain.Review
+import gay.ian.bookworms.domain.SeriesInfo
 import gay.ian.bookworms.domain.SourceFailure
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -23,6 +25,9 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.coroutineContext
+import kotlin.math.abs
+import kotlin.random.Random
+import java.util.Locale
 import kotlin.math.roundToInt
 
 /** Owns read-only documents, a shared pacing budget, and strict complete-snapshot decoding. */
@@ -31,6 +36,10 @@ class HardcoverClient(
     private val onRequest: (RequestRecord) -> Unit = {},
     endpoint: String = "https://api.hardcover.app/v1/graphql",
     private val pacingMillis: Long = 1100,
+    /** Waits before the second and third attempts after a failure that may pass. */
+    private val retryDelaysMillis: List<Long> = listOf(2_000, 4_000),
+    /** The TV's language as an ISO 639-1 code; other editions' covers are considered only in it. */
+    private val language: String = Locale.getDefault().toLanguageTag().substringBefore('-').lowercase().ifBlank { "en" },
 ) : HardcoverGateway {
     private val http = client.newBuilder().followRedirects(false).followSslRedirects(false)
         .callTimeout(30, TimeUnit.SECONDS).build()
@@ -51,30 +60,46 @@ class HardcoverClient(
     override suspend fun library(token: String): List<Book> {
         val owner = verify(token)
         val books = linkedMapOf<Long, Book>()
-        pages(LIBRARY, owner.id, token, maximumPages = 100) { row ->
-            val book = libraryBook(row)
+        pages(LIBRARY, owner.id, token, maximumPages = 100, language = language) { row ->
+            val book = libraryBook(row, language, own = true)
             val previous = books[book.id]
             if (previous == null || (book.finishedDate ?: "") > (previous.finishedDate ?: "")) books[book.id] = book
         }
         return books.values.sortedWith(compareByDescending<Book> { it.finishedDate ?: "" }.thenByDescending { it.id })
     }
 
+    override suspend fun owner(token: String): Reader? =
+        request(OWNER, buildJsonObject {}, token).requiredArray("me").singleOrNull()?.requiredObject()?.let(::reader)
+
     override suspend fun following(token: String, ownerId: Long): List<Reader> {
         requireIdentity(ownerId)
+        val blocked = blockedReaders(token, ownerId)
         val readers = linkedMapOf<Long, Reader>()
         pages(FOLLOWING, ownerId, token, field = "followed_users") { row ->
             val profile = reader(row.requiredObject("followed_user"))
-            readers[profile.id] = profile
+            if (profile.id !in blocked) readers[profile.id] = profile
         }
         return readers.values.sortedWith(compareBy<Reader> { it.name.lowercase() }.thenBy { it.id })
     }
 
+    /**
+     * Readers `ownerId` blocked on Hardcover. Every view of other readers' content leaves them out,
+     * so callers let a failure propagate rather than show unfiltered content. The list is never saved.
+     */
+    private suspend fun blockedReaders(token: String, ownerId: Long): Set<Long> {
+        requireIdentity(ownerId)
+        val ids = hashSetOf<Long>()
+        pages(BLOCKED, ownerId, token, field = "user_blocks") { row -> row.long("blocked_user_id")?.let(ids::add) }
+        return ids
+    }
+
+    /** Reads the latest 100 events per group of up to 200 readers, so keeping one event per book rarely leaves fewer than 20. */
     override suspend fun activities(token: String, ownerId: Long): List<Activity> {
         val users = following(token, ownerId).map { it.id }
         val activities = linkedMapOf<Long, Activity>()
         users.chunked(200).forEach { chunk ->
             coroutineContext.ensureActive()
-            val data = request(FEED, buildJsonObject { put("users", JsonArray(chunk.map { JsonPrimitive(it) })) }, token)
+            val data = request(FEED, buildJsonObject { put("users", JsonArray(chunk.map { JsonPrimitive(it) })); put("language", language) }, token)
             data.requiredArray("activities").forEach { value ->
                 val row = value.requiredObject()
                 val payload = row["data"]
@@ -91,33 +116,67 @@ class HardcoverClient(
                 }
                 val reviewText = payload.findValue("review")?.primitiveString() ?: payload.findValue("reviewSlate").plainText()
                 val spoiler = (payload.findValue("reviewHasSpoilers") ?: payload.findValue("review_has_spoilers"))?.primitiveBoolean() ?: true
-                val activity = Activity(row.requiredLong("id"), reader(row.requiredObject("user")), row.obj("book")?.let(::book), summary,
+                // A feed book has no reader edition; its cover comes from the default image or editions in the TV's language.
+                val feedBook = row.obj("book")?.let { source ->
+                    val covers = coverUrls(null, source.obj("image"), others = source.array("editions").orEmpty().mapNotNull { (it as? JsonObject)?.obj("image") })
+                    book(source).copy(coverUrl = covers.first, alternateCoverUrl = covers.second)
+                }
+                val activity = Activity(row.requiredLong("id"), reader(row.requiredObject("user")), feedBook, summary,
                     row.string("created_at").orEmpty(), payload.findValue("rating")?.primitiveDouble()?.takeIf { it in 0.0..5.0 },
                     row.int("likes_count")?.coerceAtLeast(0), cleanReview(reviewText)?.let { Review(it, spoiler) })
                 activities[activity.id] = activity
             }
         }
-        return activities.values.sortedWith(compareByDescending<Activity> { it.createdAt }.thenByDescending { it.id }).take(20)
+        // Events without a book, such as reading goals, have nothing to show on a card.
+        return activities.values.filter { it.book != null }.sortedWith(compareByDescending<Activity> { it.createdAt }.thenByDescending { it.id })
+            .distinctBy { it.book?.id }.take(20)
     }
 
     override suspend fun ratedBooks(token: String, readerId: Long): List<RatedBook> {
         requireIdentity(readerId)
         val books = linkedMapOf<Long, RatedBook>()
-        pages(SOCIAL_LIBRARY, readerId, token) { row ->
-            val book = libraryBook(row)
+        pages(SOCIAL_LIBRARY, readerId, token, language = language) { row ->
+            val book = libraryBook(row, language)
             val review = cleanReview(row.string("review"))?.let { Review(it, row.boolean("review_has_spoilers") ?: true) }
-            val value = RatedBook(book, book.personalRating, review, book.finishedDate)
+            val value = RatedBook(book, book.personalRating, review, book.finishedDate, row.int("likes_count")?.coerceAtLeast(0))
             val previous = books[book.id]
             if (previous == null || (value.readAt ?: "") >= (previous.readAt ?: "")) books[book.id] = value
         }
         return books.values.sortedBy { it.book.id }
     }
 
-    private suspend fun pages(query: String, user: Long, token: String, field: String = "user_books", maximumPages: Int = 1000, consume: (JsonObject) -> Unit) {
+    /** Requests are paced by the shared budget like library pages; any failed batch fails the whole call. */
+    override suspend fun series(token: String, ids: Set<Long>): List<SeriesInfo> = ids.sorted().chunked(50).flatMap { chunk ->
+        coroutineContext.ensureActive()
+        request(SERIES, buildJsonObject { put("ids", JsonArray(chunk.map { JsonPrimitive(it) })) }, token)
+            .requiredArray("series").mapNotNull { normalizeSeries(it.requiredObject()) }
+    }
+
+    override suspend fun reviews(token: String, bookId: Long, ownerId: Long): List<CommunityReview> {
+        requireIdentity(bookId)
+        val blocked = blockedReaders(token, ownerId)
+        // Private accounts can return a null or partial profile; show those reviews anonymously.
+        val anonymous = Reader(0, "reader", "Hardcover reader")
+        // Excluding blocked readers in the query keeps them from taking any of the 50 places.
+        val variables = buildJsonObject { put("book", bookId); put("blocked", JsonArray(blocked.sorted().map { JsonPrimitive(it) })) }
+        return request(BOOK_REVIEWS, variables, token).requiredArray("user_books").mapNotNull { value ->
+            val row = value as? JsonObject ?: return@mapNotNull null
+            val id = (row["id"] as? JsonPrimitive)?.longOrNull ?: return@mapNotNull null
+            val text = cleanReview(row.string("review")) ?: return@mapNotNull null
+            // `user_id` identifies the reviewer even when Hardcover withholds the profile. This check
+            // also covers a blocked reviewer the query filter missed, such as one with a null `user_id`.
+            val reviewer = row.long("user_id") ?: row.obj("user")?.long("id")
+            if (reviewer != null && reviewer in blocked) return@mapNotNull null
+            val reader = runCatching { row.obj("user")?.let(::reader) }.getOrNull() ?: anonymous
+            CommunityReview(id, reader, row.double("rating")?.takeIf { it in 0.0..5.0 }, text, row.boolean("review_has_spoilers") ?: true, row.int("likes_count")?.coerceAtLeast(0) ?: 0)
+        }
+    }
+
+    private suspend fun pages(query: String, user: Long, token: String, field: String = "user_books", maximumPages: Int = 1000, language: String? = null, consume: (JsonObject) -> Unit) {
         val seen = hashSetOf<Long>()
         repeat(maximumPages) { page ->
             coroutineContext.ensureActive()
-            val rows = request(query, buildJsonObject { put("user", user); put("offset", page * 100) }, token).requiredArray(field)
+            val rows = request(query, buildJsonObject { put("user", user); put("offset", page * 100); language?.let { put("language", it) } }, token).requiredArray(field)
             if (rows.size > 100) throw invalid()
             rows.forEach { value ->
                 val row = value.requiredObject()
@@ -130,7 +189,29 @@ class HardcoverClient(
         throw failure(SourceFailure.Kind.INVALID_DATA, "The library exceeded the supported pagination limit. Saved books are unchanged.")
     }
 
-    private suspend fun request(query: String, variables: JsonObject, token: String): JsonObject = withContext(Dispatchers.IO) {
+    /** A failure that may pass: `waitMillis` is the rate limit's wait, or `null` to use [retryDelaysMillis]. */
+    private class Transient(val failure: SourceFailure, val waitMillis: Long? = null) : Exception()
+
+    /**
+     * Sends a query, retrying failures that may pass. Server errors, timeouts, and dropped
+     * connections retry after about 2 and then 4 seconds, with up to a second of jitter so
+     * concurrent requests don't retry in lockstep. A rate limit retries once its Retry-After passes
+     * if that is at most 30 seconds away; a longer limit ends the request.
+     */
+    private suspend fun request(query: String, variables: JsonObject, token: String): JsonObject {
+        var attempt = 0
+        while (true) {
+            try { return requestOnce(query, variables, token) }
+            catch (retry: Transient) {
+                if (attempt >= retryDelaysMillis.size) throw retry.failure
+                val wait = retry.waitMillis ?: (retryDelaysMillis[attempt] + if (retryDelaysMillis[attempt] > 0) Random.nextLong(1_000) else 0)
+                attempt++
+                delay(wait)
+            }
+        }
+    }
+
+    private suspend fun requestOnce(query: String, variables: JsonObject, token: String): JsonObject = withContext(Dispatchers.IO) {
         val validated = normalizeToken(token)
         mutex.withLock {
             var now = System.currentTimeMillis()
@@ -146,10 +227,16 @@ class HardcoverClient(
                 http.newCall(request).awaitResponse().use { response ->
                     onRequest(RequestRecord("Hardcover", response.code.toString(), System.currentTimeMillis() - now, now))
                     when (response.code) {
-                        401 -> throw failure(SourceFailure.Kind.AUTHENTICATION, "Hardcover rejected this token. Reconnect with a current Personal Access Token.")
+                        401 -> throw failure(SourceFailure.Kind.AUTHENTICATION, "Hardcover rejected this login. Reconnect Hardcover in Settings → Sources.")
                         403 -> throw failure(SourceFailure.Kind.PERMISSION, "Hardcover denied access. Check read:me:content, read:library, and read:catalog:data permissions.")
-                        429 -> { retryAt = System.currentTimeMillis() + retryDelayMillis(response.header("Retry-After"), System.currentTimeMillis()); throw failure(SourceFailure.Kind.RATE_LIMIT, "Hardcover is limiting requests. Retry later.") }
+                        429 -> {
+                            val wait = retryDelayMillis(response.header("Retry-After"), System.currentTimeMillis())
+                            retryAt = System.currentTimeMillis() + wait
+                            val limited = failure(SourceFailure.Kind.RATE_LIMIT, "Hardcover is limiting requests. Retry later.")
+                            if (wait <= 30_000) throw Transient(limited, wait) else throw limited
+                        }
                     }
+                    if (response.code in 500..599) throw Transient(failure(SourceFailure.Kind.NETWORK, "Hardcover could not complete the request (HTTP ${response.code})."))
                     if (response.code != 200) throw failure(SourceFailure.Kind.NETWORK, "Hardcover could not complete the request (HTTP ${response.code}).")
                     val envelope = try { json.parseToJsonElement(response.boundedBody(8_000_000)).requiredObject() }
                         catch (error: SourceFailure) { throw error }
@@ -165,7 +252,7 @@ class HardcoverClient(
             } catch (_: IOException) {
                 coroutineContext.ensureActive()
                 onRequest(RequestRecord("Hardcover", "NETWORK", System.currentTimeMillis() - now, now))
-                throw failure(SourceFailure.Kind.NETWORK, "Hardcover could not be reached. Check your connection.")
+                throw Transient(failure(SourceFailure.Kind.NETWORK, "Hardcover could not be reached. Check your connection."))
             }
         }
     }
@@ -173,8 +260,9 @@ class HardcoverClient(
     companion object {
         fun normalizeToken(input: String): String {
             val token = input.trim().let { if (it.startsWith("bearer ", true)) it.substring(7).trim() else it }
-            if (!token.startsWith("hc_pat_") || token.length <= 7 || token.any { it.isWhitespace() || it.isISOControl() } || token.length > 8192)
-                throw failure(SourceFailure.Kind.INVALID_INPUT, "Enter a Hardcover Personal Access Token beginning with hc_pat_. Legacy tokens are not supported.")
+            // Device-link OAuth tokens have no fixed prefix, so only header-unsafe input is rejected.
+            if (token.isEmpty() || token.any { it.isWhitespace() || it.isISOControl() } || token.length > 8192)
+                throw failure(SourceFailure.Kind.INVALID_INPUT, "Enter a valid Hardcover access token.")
             return token
         }
         private fun requireIdentity(id: Long) { if (id <= 0) throw invalid() }
@@ -182,7 +270,7 @@ class HardcoverClient(
         private fun book(row: JsonObject): Book {
             val authors = row.array("cached_contributors").orEmpty().map { it.requiredObject() }
                 .filter { it.string("contribution") == null || it.string("contribution") == "Author" }
-                .mapNotNull { it.obj("author")?.string("name") }.joinToString(", ").ifBlank { "Unknown author" }
+                .mapNotNull { it.obj("author")?.string("name")?.collapseWhitespace()?.takeIf(String::isNotEmpty) }.distinct().joinToString(", ").ifBlank { "Unknown author" }
             val genres = row.obj("cached_tags")?.array("Genre").orEmpty().map { it.requiredObject() }
                 .filter { (it.double("spoilerRatio") ?: 0.0) < 0.2 && it.string("tag") !in listOf("Fiction", "Nonfiction") }
                 .sortedByDescending { it.int("count") ?: 0 }.mapNotNull { it.string("tag") }
@@ -191,35 +279,166 @@ class HardcoverClient(
                 val bucket = value.requiredObject(); val rating = bucket.double("rating"); val count = bucket.int("count")
                 if (rating != null && rating in 0.5..5.0 && count != null && count >= 0) distribution[(rating * 2).roundToInt() - 1] = count
             }
-            return Book(row.requiredLong("id"), row.string("title") ?: "Untitled", authors, cleanReview(row.string("description")), safeImage(row.obj("image")),
+            return Book(row.requiredLong("id"), row.string("title") ?: "Untitled", authors, cleanReview(row.string("description")), row.obj("image")?.takeIf(::isCover)?.let(::safeImage),
                 communityRating = row.double("rating")?.takeIf { it in 0.0..5.0 }, ratingsCount = row.int("ratings_count")?.takeIf { it >= 0 },
                 ratingDistribution = if (row.array("ratings_distribution") == null) emptyList() else distribution.toList(),
                 pageCount = row.int("pages")?.takeIf { it > 0 }, publicationYear = row.int("release_year"), genres = genres)
         }
-        private fun libraryBook(row: JsonObject): Book {
+        /** `own` marks the signed-in reader's library; only its rows carry Currently Reading status and progress. */
+        private fun libraryBook(row: JsonObject, language: String, own: Boolean = false): Book {
             val source = row.requiredObject("book")
             val read = row.array("user_book_reads")?.firstOrNull()?.requiredObject()
             val edition = read?.obj("edition") ?: row.obj("edition")
             val finished = read?.string("finished_at") ?: row.string("last_read_date")
+            val covers = coverUrls(
+                edition?.obj("image"), source.obj("image"),
+                others = source.array("editions").orEmpty().mapNotNull { (it as? JsonObject)?.obj("image") },
+                editionInLanguage = edition?.obj("language")?.string("code2")?.equals(language, ignoreCase = true) ?: true,
+            )
+            val series = source.array("book_series").orEmpty().mapNotNull { it as? JsonObject }.sortedByDescending { it.boolean("featured") == true }.firstOrNull()
+            // Status 2 is Hardcover's Currently Reading shelf.
+            val reading = own && row.int("status_id") == 2
+            val current = if (reading) row.array("current_read")?.firstOrNull() as? JsonObject else null
             return book(source).copy(
-                coverUrl = safeImage(source.obj("image")) ?: safeImage(edition?.obj("image")),
+                coverUrl = covers.first, alternateCoverUrl = covers.second,
                 pageCount = edition?.int("pages")?.takeIf { it > 0 } ?: source.int("pages")?.takeIf { it > 0 },
                 format = edition?.obj("reading_format")?.string("format"), finishedDate = finished,
                 personalRating = row.double("rating")?.takeIf { it in 0.0..5.0 },
                 isRead = row.int("status_id") == 3 || finished != null,
+                audioSeconds = edition?.int("audio_seconds")?.takeIf { it > 0 },
+                isReading = reading, startedDate = current?.string("started_at"),
+                progress = progress(current, row.obj("edition")?.int("pages") ?: source.int("pages"), row.obj("edition")?.int("audio_seconds")),
+                seriesId = series?.obj("series")?.long("id"), seriesPosition = series?.double("position")?.takeIf { it.isFinite() && it >= 0 },
             )
         }
+
+        /**
+         * The fraction of a current read completed, from 0 to 1, or `null` when it records no
+         * progress. Hardcover's percentage wins; otherwise pages, then listening seconds, are divided
+         * by the read's edition length, falling back to the library edition's `pages` or `audioSeconds`.
+         */
+        internal fun progress(read: JsonObject?, pages: Int?, audioSeconds: Int?): Double? {
+            if (read == null) return null
+            val edition = read.obj("edition")
+            fun part(done: Double?, total: Int?) = done?.let { value -> total?.takeIf { it > 0 }?.let { value / it } }
+            val fraction = read.double("progress")?.div(100)
+                ?: part(read.double("progress_pages"), edition?.int("pages") ?: pages)
+                ?: part(read.double("progress_seconds"), edition?.int("audio_seconds") ?: audioSeconds)
+            return fraction?.takeIf { it.isFinite() }?.coerceIn(0.0, 1.0)
+        }
+
+        /**
+         * Keeps one book per whole-number position: the first, which the query orders most read.
+         * Companion works, empty rows, and non-HTTPS covers are left out; a series without a name is skipped.
+         */
+        internal fun normalizeSeries(row: JsonObject): SeriesInfo? {
+            val id = row.requiredLong("id")
+            val name = row.string("name")?.takeIf { it.isNotBlank() } ?: return null
+            val seen = hashSetOf<Double>()
+            val books = row.array("book_series").orEmpty().mapNotNull { value ->
+                val entry = value as? JsonObject ?: return@mapNotNull null
+                val position = entry.double("position")?.takeIf { it >= 0 && it % 1.0 == 0.0 } ?: return@mapNotNull null
+                val book = entry.obj("book") ?: return@mapNotNull null
+                if (!seen.add(position)) return@mapNotNull null
+                SeriesInfo.SeriesBook(book.requiredLong("id"), book.string("title") ?: "Untitled", position, book.int("release_year"), safeImage(book.obj("image")))
+            }
+            return SeriesInfo(id, name, books)
+        }
+        /**
+         * The preferred cover and a fallback. Candidates are the reader's edition, the book's default
+         * image, and `others`, the book's most-read editions in the TV's language. Portrait shapes beat
+         * other shapes, then height wins; the reader's edition scores as if 20% taller, so it wins
+         * unless another image is clearly sharper, and ties keep it. A reader's edition in another
+         * language is used only when no other image can serve. With no full-size portrait cover, the
+         * largest square image of at least 300 pixels is used, then a small portrait image, rather
+         * than no cover.
+         */
+        internal fun coverUrls(edition: JsonObject?, book: JsonObject?, others: List<JsonObject> = emptyList(), editionInLanguage: Boolean = true): Pair<String?, String?> {
+            if (!editionInLanguage && edition != null) {
+                coverUrls(null, book, others).takeIf { it.first != null }?.let { return it }
+            }
+            val candidates = (listOfNotNull(edition, book) + others).filter { safeImage(it) != null }.distinctBy { safeImage(it) }
+            fun score(image: JsonObject): Double {
+                val width = image.int("width") ?: return 0.0
+                val height = image.int("height") ?: return 0.0
+                if (width <= 0 || height <= 0) return 0.0
+                val ratio = width.toDouble() / height
+                val boost = if (image === edition) 1.2 else 1.0
+                return (if (ratio in 0.5..0.82) 1_000_000.0 else 0.0) + minOf(height * boost, 2400.0) * 100 - abs(ratio - 0.67) * 1000
+            }
+            val covers = candidates.filter(::isCover)
+            val best = covers.maxByOrNull(::score) ?: candidates.filter { image ->
+                val width = image.int("width"); val height = image.int("height")
+                width != null && height != null && minOf(width, height) >= 300
+            }.maxByOrNull { it.int("height") ?: 0 } ?: candidates.filter(::isSmallCover).maxByOrNull(::score)
+            val alternate = covers.firstOrNull { safeImage(it) != safeImage(best) }
+            return safeImage(best) to safeImage(alternate)
+        }
+
+        /**
+         * Whether an image can serve as a cover: a safe HTTPS URL, at least 300 pixels on its shorter side,
+         * and not nearly square. Smaller or square images are usually author photos or audiobook art.
+         * Images without dimensions pass.
+         */
+        internal fun isCover(image: JsonObject): Boolean {
+            if (safeImage(image) == null) return false
+            val width = image.int("width") ?: return true
+            val height = image.int("height") ?: return true
+            return minOf(width, height) >= 300 && abs(width.toDouble() / maxOf(1, height) - 1) > 0.03
+        }
+
+        /** A portrait image below [isCover]'s minimum size, used only when no full-size cover exists. */
+        private fun isSmallCover(image: JsonObject): Boolean {
+            if (safeImage(image) == null) return false
+            val width = image.int("width") ?: return true
+            val height = image.int("height") ?: return true
+            return height > 0 && width.toDouble() / height in 0.5..0.82
+        }
+
         private fun safeImage(image: JsonObject?) = image?.string("url")?.toHttpUrlOrNull()?.takeIf { it.isHttps && it.username.isEmpty() && it.password.isEmpty() }?.toString()
         private val ACCOUNT = "query ShelfAccount { me { id } }"
+        private val OWNER = "query SocialOwner { me { id username name image { url } } }"
         private val LIBRARY = """
-            query ShelfLibrary(${ '$' }user: Int!, ${ '$' }offset: Int!) {
+            query ShelfLibrary(${ '$' }user: Int!, ${ '$' }offset: Int!, ${ '$' }language: String!) {
               user_books(where: {user_id: {_eq: ${ '$' }user}}, order_by: {id: asc}, limit: 100, offset: ${ '$' }offset) {
                 id last_read_date rating status_id
-                book { id title description pages release_year cached_contributors cached_tags rating ratings_count ratings_distribution image { url } }
-                edition { id pages image { url } reading_format { format } }
+                book { id title description pages release_year cached_contributors cached_tags rating ratings_count ratings_distribution image { url width height }
+                  book_series { featured position series { id } }
+                  editions(where: {image_id: {_is_null: false}, _or: [{language_id: {_is_null: true}}, {language: {code2: {_eq: ${ '$' }language}}}]},
+                    order_by: {users_count: desc}, limit: 5) { image { url width height } } }
+                edition { id pages audio_seconds image { url width height } reading_format { format } language { code2 } }
                 user_book_reads(where: {finished_at: {_is_null: false}}, order_by: [{finished_at: desc}, {id: desc}], limit: 1) {
-                  finished_at edition { id pages image { url } reading_format { format } }
+                  finished_at edition { id pages audio_seconds image { url width height } reading_format { format } language { code2 } }
                 }
+                current_read: user_book_reads(where: {finished_at: {_is_null: true}}, order_by: [{id: desc}], limit: 1) {
+                  started_at progress progress_pages progress_seconds edition { pages audio_seconds }
+                }
+              }
+            }
+        """.trimIndent()
+        private val SERIES = """
+            query ShelfSeries(${ '$' }ids: [Int!]!) {
+              series(where: {id: {_in: ${ '$' }ids}}) {
+                id name
+                book_series(where: {position: {_is_null: false}}, order_by: [{position: asc}, {book: {users_count: desc}}]) {
+                  position book { id title release_year image { url width height } }
+                }
+              }
+            }
+        """.trimIndent()
+        private val BOOK_REVIEWS = """
+            query BookReviews(${ '$' }book: Int!, ${ '$' }blocked: [Int!]!) {
+              user_books(where: {book_id: {_eq: ${ '$' }book}, has_review: {_eq: true}, user_id: {_nin: ${ '$' }blocked}},
+                order_by: [{likes_count: desc}, {reviewed_at: desc_nulls_last}], limit: 50) {
+                id rating review review_has_spoilers likes_count user_id user { id username name image { url } }
+              }
+            }
+        """.trimIndent()
+        /** Selects the block's own `id`, the order column, so pagination can detect a list that changes while loading. */
+        private val BLOCKED = """
+            query SocialBlocked(${ '$' }user: Int!, ${ '$' }offset: Int!) {
+              user_blocks(where: {user_id: {_eq: ${ '$' }user}}, order_by: {id: asc}, limit: 100, offset: ${ '$' }offset) {
+                id blocked_user_id
               }
             }
         """.trimIndent()
@@ -231,22 +450,26 @@ class HardcoverClient(
             }
         """.trimIndent()
         private val FEED = """
-            query SocialFeed(${ '$' }users: [Int!]!) {
-              activities(where: {user_id: {_in: ${ '$' }users}}, order_by: [{created_at: desc}, {id: desc}], limit: 20) {
+            query SocialFeed(${ '$' }users: [Int!]!, ${ '$' }language: String!) {
+              activities(where: {user_id: {_in: ${ '$' }users}}, order_by: [{created_at: desc}, {id: desc}], limit: 100) {
                 id created_at event data likes_count user { id username name image { url } }
-                book { id title description pages cached_contributors image { url } }
+                book { id title description pages release_year cached_contributors cached_tags rating ratings_count ratings_distribution image { url width height }
+                  editions(where: {image_id: {_is_null: false}, _or: [{language_id: {_is_null: true}}, {language: {code2: {_eq: ${ '$' }language}}}]},
+                    order_by: {users_count: desc}, limit: 5) { image { url width height } } }
               }
             }
         """.trimIndent()
         private val SOCIAL_LIBRARY = """
-            query SocialLibrary(${ '$' }user: Int!, ${ '$' }offset: Int!) {
+            query SocialLibrary(${ '$' }user: Int!, ${ '$' }offset: Int!, ${ '$' }language: String!) {
               user_books(where: {user_id: {_eq: ${ '$' }user}, _or: [{rating: {_is_null: false}}, {last_read_date: {_is_null: false}}, {status_id: {_eq: 3}}]},
                 order_by: {id: asc}, limit: 100, offset: ${ '$' }offset) {
-                id rating review review_has_spoilers last_read_date status_id
-                book { id title description pages release_year cached_contributors cached_tags rating ratings_count ratings_distribution image { url } }
-                edition { id pages image { url } reading_format { format } }
+                id rating review review_has_spoilers last_read_date status_id likes_count
+                book { id title description pages release_year cached_contributors cached_tags rating ratings_count ratings_distribution image { url width height }
+                  editions(where: {image_id: {_is_null: false}, _or: [{language_id: {_is_null: true}}, {language: {code2: {_eq: ${ '$' }language}}}]},
+                    order_by: {users_count: desc}, limit: 5) { image { url width height } } }
+                edition { id pages image { url width height } reading_format { format } language { code2 } }
                 user_book_reads(where: {finished_at: {_is_null: false}}, order_by: [{finished_at: desc}, {id: desc}], limit: 1) {
-                  finished_at edition { id pages image { url } reading_format { format } }
+                  finished_at edition { id pages image { url width height } reading_format { format } language { code2 } }
                 }
               }
             }
@@ -265,7 +488,8 @@ private fun JsonObject.string(key: String) = this[key].primitiveString()
 private fun JsonObject.int(key: String) = this[key].primitiveInt()
 private fun JsonObject.double(key: String) = this[key].primitiveDouble()
 private fun JsonObject.boolean(key: String) = this[key].primitiveBoolean()
-private fun JsonObject.requiredLong(key: String) = (this[key] as? JsonPrimitive)?.longOrNull?.takeIf { it > 0 } ?: throw invalid()
+private fun JsonObject.long(key: String) = (this[key] as? JsonPrimitive)?.longOrNull?.takeIf { it > 0 }
+private fun JsonObject.requiredLong(key: String) = long(key) ?: throw invalid()
 private fun JsonElement?.primitiveString() = (this as? JsonPrimitive)?.contentOrNull
 private fun JsonElement?.primitiveInt() = (this as? JsonPrimitive)?.intOrNull
 private fun JsonElement?.primitiveDouble() = (this as? JsonPrimitive)?.doubleOrNull

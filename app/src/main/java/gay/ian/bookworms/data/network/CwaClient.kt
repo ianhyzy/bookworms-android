@@ -200,7 +200,7 @@ private class FeedHandler(private val page: HttpUrl, private val base: HttpUrl) 
             if (item.id.isBlank() || item.title.isBlank() || !item.acquisition) throw invalidFeed()
             books.add(Book(
                 id = CwaClient.bookId(base.toString(), item.id), title = item.title,
-                author = item.authors.filter { it.isNotBlank() }.joinToString(", ").ifBlank { "Unknown author" },
+                author = item.authors.map { it.collapseWhitespace() }.filter { it.isNotEmpty() }.distinct().joinToString(", ").ifBlank { "Unknown author" },
                 description = cleanReview(item.summary), coverUrl = item.cover, publicationYear = item.year,
                 format = "Ebook", genres = item.tags.distinct(), sources = setOf(Source.CWA), coverSource = Source.CWA, isOwned = true,
             ))

@@ -6,14 +6,16 @@ Short description: Your reading life, on the big screen.
 
 Full description:
 
-Bring your books to your television. Bookworms turns your Hardcover and Calibre Web Automated libraries into a warm, cover-filled bookshelf designed for the Android TV remote.
+Bring your books to your television. Bookworms turns your Hardcover library into a warm, cover-filled bookshelf designed for the Android TV remote.
 
-Browse read and owned books, sort your collection, open rich book details, and compare ratings and reviews with readers you follow on Hardcover. Following shows recent reading activity; Side by Side and Shared Reads help you discover what your libraries have in common.
+Browse read and owned books, see your progress on the books you're reading, sort your collection, open rich book details that show each book's series, and compare ratings and reviews with readers you follow on Hardcover. Feed shows recent reading activity, Friends' Picks gathers unread books your friends rated highly, and Compare Shelves and Book Club help you discover what your libraries have in common.
 
-Start a dimmed, rotating display of your shelves, choose a light or dark appearance, and keep browsing cached books when the network is unavailable. Local backup files let you move library metadata and settings through a compatible document picker.
+Start a dimmed, rotating display of your shelves or, on TVs that let you choose one, use it as the screensaver, choose a light or dark appearance, and keep browsing cached books when the network is unavailable.
 
-Bookworms requires Android TV or Google TV running Android 12 or later. Source connections require your own read-only Hardcover token or CWA OPDS account. Social features require Hardcover social permissions. A fictional sample collection is available without an account.
+Bookworms requires Android TV or Google TV running Android 12 or later. Connect Hardcover by entering a short code at hardcover.app/link on your phone; Bookworms requests read-only access. Social features require Hardcover social permissions. A fictional sample collection is available without an account.
 
-Bookworms does not read ebooks or change your upstream library. It has no advertising or analytics. Ambient display is an in-app feature and respects the TV's energy-saving behavior. Backup import/export requires a compatible document picker on the TV.
+Bookworms does not read ebooks or change your upstream library. It has no advertising or analytics. Ambient mode respects the TV's energy-saving behavior.
 
-Before submission: replace this draft with the verified release description and add public support/privacy URLs, real screenshots, review access instructions, and rights confirmation.
+Privacy policy: https://ian.gay/bookworms-privacy-policy/ (add Android coverage before use). Support: https://ian.gay/bookworms-an-app-to-show-off-your-e-books/. Contact: bookworms@ian.gay.
+
+Before submission: add real screenshots, review access instructions, and rights confirmation.

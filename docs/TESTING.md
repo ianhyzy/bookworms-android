@@ -38,7 +38,7 @@ Install the matrix images once. For Apple Silicon:
 ```sh
 source scripts/android-env.sh
 "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
-  'platform-tools' 'emulator' 'platforms;android-37' 'build-tools;37.0.0' \
+  'platform-tools' 'emulator' 'platforms;android-37.0' 'build-tools;37.0.0' \
   'system-images;android-31;android-tv;arm64-v8a' \
   'system-images;android-36;google-tv-ps16k;arm64-v8a'
 ```
@@ -51,7 +51,7 @@ Each run prints its report path under ignored `.local/test-runs/<run-id>/`. `--o
 
 - An HTML screenshot gallery with runtime filters and full-resolution images, plus Markdown and machine-readable JSON summaries.
 - Exact source commit/fingerprint, runtime/API/ABI/page size, phase duration, command logs and copied JUnit XML.
-- By default, 26 fictional screenshots per runtime: all destinations, drawer, details, reviews/spoilers, credential setup, settings sections, ambient display, light mode and five enlarged-text views. Private mode substitutes the 12-image sequence described below.
+- By default, 28 fictional screenshots per runtime: all destinations, drawer, details, the series pop-up, an author-filtered shelf, reviews/spoilers, credential setup, settings sections, ambient display, light mode, the Horizontal progress style, and five enlarged-text views. Private mode substitutes the 14-image sequence described below.
 - Failure logs and a best-effort final emulator screenshot when instrumentation fails.
 
 JVM and instrumentation test tasks are forced to execute on each run; compilation still uses incremental caching. JUnit validation requires every discovered test exactly once with no failure or skip and the correct emulator identity. Capture validation requires this run's ID, a completion manifest, every expected PNG, intact image data and matching dimensions. A stale, partial or skipped capture cannot pass. The validator supports direct JUnit 4 Kotlin tests; unsupported test forms fail explicitly and require updating the discovery code and its tests.
@@ -84,7 +84,7 @@ Replace `VAULT/ITEM/FIELD` with the 1Password reference. Approve 1Password acces
 scripts/prepare-private-hardcover.sh
 ```
 
-Preparation saves the complete owner library, following list, latest 20 activities, complete owner rated/read library, and one followed reader's complete rated/read library. The first followed reader is selected initially; `--reader-id` selects a particular verified followed reader and saves that choice for later preparation. Only visible collections request artwork, with at most 100 distinct covers, 8 MiB per cover and 160 MiB total. Public cover requests have no authorization headers.
+Preparation saves the complete owner library with its current reads and series, the following list and latest 20 activities without blocked readers, the complete owner rated/read library, and the complete rated/read libraries the app would sync: the comparison reader's and up to 10 followed readers' for Friends' Picks. The first followed reader is selected initially; `--reader-id` selects a particular verified followed reader and saves that choice for later preparation. A block list that cannot load fails the following and activity datasets rather than saving unfiltered readers. Each reader library or series request that fails adds a warning instead of stopping preparation. Artwork covers the visible collections, Friends' Picks and the photos of each pick's first three fans, books finished on this date, and then series books, with at most 200 distinct images, 8 MiB per image and 160 MiB total. Public image requests have no authorization headers.
 
 Snapshots, cached covers and the reference configuration live under ignored `.local/private-hardcover/`. The command validates the completed snapshot before selecting it; failed or interrupted preparation preserves the prior selected snapshot. Permission or availability failures in optional social data produce sanitized warnings and explicit empty datasets. Missing cover downloads use the app's fallback artwork. Read those warnings when a view is empty; do not invent scores, reviews, readers, or artwork to fill it.
 
@@ -97,21 +97,24 @@ scripts/test-local.sh --private --open       # Full checks and both TV runtimes
 
 Add `--show-emulator` to watch. The runner validates and copies the credential-free snapshot into its disposable emulator. Production screens read only prepared metadata and local covers; the review neither resolves the 1Password reference nor makes live library or cover requests. All other unit and instrumentation tests still use fictional data and fake service boundaries. Changes to the upstream library appear only after another explicit preparation.
 
-Private mode captures 12 images per runtime: My Shelf, the drawer, details, Following, Side by Side, Shared Reads, source settings, ambient display, light shelf/details, and enlarged-text shelf/details. Reviews keep spoilers hidden. If the actual snapshot lacks books or social data, captures show the corresponding empty state. The expected image list is [private-review-captures.json](../scripts/private-review-captures.json); update it together with [PrivateLibraryReview.kt](../app/src/androidTest/java/gay/ian/bookworms/ui/PrivateLibraryReview.kt) when changing this sequence.
+Private mode captures 14 images per runtime: My Shelf, the drawer, details, Feed, Compare Shelves, Book Club, source settings, ambient display, light shelf/details, enlarged-text shelf/details, Friends' Picks, and the series pop-up of the first shelf book in a series. Reviews keep spoilers hidden. If the actual snapshot lacks books or social data, captures show the corresponding empty state. The expected image list is [private-review-captures.json](../scripts/private-review-captures.json); update it together with [PrivateLibraryReview.kt](../app/src/androidTest/java/gay/ian/bookworms/ui/PrivateLibraryReview.kt) when changing this sequence.
 
 Reports identify the private dataset and retain snapshot identity and counts. Private screenshots and reports contain personal reading history and followed-reader information. Keep them under ignored `.local/test-runs/`; never commit them, reuse them for store screenshots, or copy them into fictional fixtures. A passing private run verifies local rendering of that snapshot, not ongoing account connectivity or physical-TV readiness. Inspect the gallery separately for visual issues.
 
 ## Required scenarios
 
 - Hardcover QR and read-scope instructions; D-pad navigation through phone pairing, token entry, and return to setup at normal and increased text sizes; canceled entry clears the token. Verify real Google TV phone-keyboard paste separately on hardware.
-- Hardcover PAT validation, fixed-query transport, complete pagination, reading-edition precedence, reread deduplication, rate limits, and sanitized errors.
+- Hardcover PAT validation, fixed-query transport, complete pagination, reading-edition precedence, language-filtered cover candidates, square/small-cover fallbacks, reread deduplication, transient retries, rate limits, review likes, unknown spoiler flags, blocked readers left out of following and reviews with a failed block list failing the request, the newest feed event per book without bookless events, and sanitized errors.
+- Community-review requests pending during account replacement or disconnect must not return the previous account’s results.
 - CWA HTTPS authentication, nested OPDS markup, stable 64-bit IDs, cycles, oversized responses, redirect/origin restrictions, and XML external-entity rejection.
 - Merging, all filters/sorts/reverse order, unknown metadata, and intersections performed before the presentation cap.
-- Source/reader switching during pending work, expired credentials, missing social permission, independent activity/comparison failures, unfollow cleanup, cache recovery, manual refresh cooldown, and concurrent refresh.
-- Multi-megabyte Unicode library/social snapshots and restore journals must reopen without CursorWindow overflow. Failed initialization preserves data and exposes a coalesced retry.
-- Backup roundtrip, unsupported/corrupt archives, missing document picker, cancellation, restored account identity, interrupted Room/DataStore import, and invalidated Keystore keys.
-- Cold-launch navigation using real D-pad events without test-injected focus; every destination/action; Select/Back detail restoration; long descriptions; independent comparison rows; spoiler reveal; activity recreation; rapid repeated input.
-- Explicit display entry, content/view/session deadlines, first-input consumption, background exit, restored screen-on policy, and zero network work during playback.
+- Source/reader switching during pending work, expired credentials, missing social permission, independent activity/comparison failures, Friends' Picks ranking and its reader-library bound, unfollow cleanup, cache recovery, manual refresh cooldown, and concurrent refresh.
+- Multi-megabyte Unicode library and social snapshots must reopen without CursorWindow overflow. Failed initialization preserves data and exposes a coalesced retry.
+- Database upgrade from version 1 with saved libraries and social data intact, reconnection of a source that needs verification by the same account only, and invalidated Keystore keys.
+- Settings: Left from the first tab reaches the drawer; **Progress bars** choices are reachable below **Reverse order**; **Disconnect Hardcover** asks for confirmation and keeps focus on the account button; a login that needs verification offers **Reconnect Hardcover** and **Disconnect Hardcover** with **Sync now** unavailable; the sign-in card shows the link code and QR code, and Back closes it. A first launch without sources opens the welcome popup offering Hardcover connection or exploring the sample library, followed by library preparation progress; Back lands on the sample shelf, not the drawer.
+- Friends' Picks from the drawer: Right through covers, details and Back restore the cover, Left reaches the drawer, Back returns to the pick, and Back again opens My Shelf.
+- Cold-launch navigation using real D-pad events without test-injected focus; every destination/action; Select/Back detail restoration, including to a cover other than a filtered shelf's entry book; remote moves from open details never reaching the drawer or a cover beneath; the details order of Back, author and series, first genre, and description; the series pop-up's paging and cover-only opening; the details author and genre filters, the shelf's clear button, and Back reopening the details that set the filter, with no drawer item taking focus on any frame of either transition; long descriptions; independent comparison rows; spoiler reveal; activity recreation; rapid repeated input. Settings must restore both its default Views tab and a selected Shelf tab. Scope drawer-label assertions to the drawer so identically named view toggles cannot satisfy them.
+- Explicit display entry, content/view/session deadlines, first-input consumption, background exit, restored screen-on policy, and zero network work during playback. Check the system screensaver separately, including TalkBack enabled before entry and enabled during playback.
 
 ## Baseline Profiles and performance
 
@@ -119,13 +122,14 @@ On an isolated API 33+ TV emulator (or rooted API 31 test emulator):
 
 ```sh
 source scripts/android-env.sh
+./gradlew :baselineprofile:clean
 ANDROID_SERIAL=emulator-5582 ./gradlew :app:generateReleaseBaselineProfile \
   -Pandroid.testInstrumentationRunnerArguments.class=gay.ian.bookworms.baselineprofile.BookwormsBaselineProfile
 ./gradlew :app:bundleRelease
 python3 scripts/verify-release.py app/build/outputs/bundle/release/app-release.aab
 ```
 
-The test-only `baselineprofile` module captures sample-library startup, remote browsing, and details. It also supplies optimized startup and frame-timing benchmarks:
+The plugin merges every capture left in `baselineprofile/build`, so the clean step keeps rules for removed code out of the generated profile. When the plugin copies the result into `app/src/release/generated/baselineProfiles`, the app build marks every method rule hot (`H`): ART compiles only hot methods ahead of time, and captures mark most methods startup (`S`) or post-startup (`P`) only. The test-only `baselineprofile` module closes the first-launch welcome popup or Hardcover sign-in card with Back; opening it requests an anonymous link code from Hardcover. It captures sample-library startup, remote browsing, details, and opening Compare Shelves and Book Club from the drawer. It also supplies optimized startup and frame-timing benchmarks:
 ```sh
 ANDROID_SERIAL=emulator-5582 ./gradlew :baselineprofile:connectedBenchmarkReleaseAndroidTest \
   -Pandroid.testInstrumentationRunnerArguments.class=gay.ian.bookworms.baselineprofile.BookwormsBenchmarks \
@@ -135,11 +139,13 @@ ANDROID_SERIAL=emulator-5582 ./gradlew :baselineprofile:connectedBenchmarkReleas
 
 The emulator suppression is only for development measurements; omit it on physical hardware. Keep these runs separate from functional tests and coverage. Commit generated profiles; regenerate after material UI changes. Emulator profile generation is valid, but emulator timing is not evidence of physical TV smoothness.
 
+An `adb install` that streams incrementally skips ART compilation, so `adb shell dumpsys package dexopt` reports `run-from-apk` and the app runs interpreted. Before measuring, install with `adb install -r --no-incremental`, launch the app once so ProfileInstaller writes its Baseline Profile, then run `adb shell cmd package compile -m speed-profile -f gay.ian.bookworms`; `dumpsys package dexopt` then reports `speed-profile`, as after a Play install.
+
 Before release, use an optimized build on a physical TV to check startup, frame timing, retained memory, actual remote behavior, sustained display rotation, 4K cover sharpness, and readability from a couch. Record device model, OS, app version/build, input sequence, and tooling overhead with results under ignored `.local/` artifacts. Do not claim these checks passed from emulator results.
 
 ## Every-screen visual review
 
-Use `scripts/test-local.sh --ui --open` for a fresh, validated fictional gallery without starting an emulator manually. The full command captures both matrix displays. For authorized real-library screenshots, use [Private library review](#private-library-review). The capture fixture uses production composables with fictional books/readers, local placeholder artwork, disabled animations and test-local text scaling; it never retrieves credentials or contacts a library service. These images test layout and navigation, not downloaded artwork quality.
+Use `scripts/test-local.sh --ui --open` for a fresh, validated fictional gallery without starting an emulator manually. The full command captures both matrix displays. For authorized real-library screenshots, use [Private library review](#private-library-review). The capture fixture uses production composables with fictional books/readers, local placeholder artwork (substitute covers, plus a generated plain cover for the current read so its progress shows), disabled animations and test-local text scaling; it never retrieves credentials or contacts a library service. These images test layout and navigation, not downloaded artwork quality.
 
 The expected image list is [ui-review-captures.json](../scripts/ui-review-captures.json). When adding a screen, extend `UiReviewCaptureTest` and this list together. Only a complete sequence writes `manifest.json`. A supplied `uiReviewRunId` must be unique. Direct manual capture remains available with `captureUiReview=true`, but the one-command runner supplies identity validation and report collection automatically.
 

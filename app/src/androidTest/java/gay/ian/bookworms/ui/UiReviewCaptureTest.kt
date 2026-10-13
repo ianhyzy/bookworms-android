@@ -1,6 +1,8 @@
 package gay.ian.bookworms.ui
 
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Color
 import android.os.Build
 import android.provider.Settings
 import android.util.Log
@@ -42,9 +44,11 @@ class UiReviewCaptureTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
     private val repository = ReviewFixtureRepository()
     private val device get() = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
+    /** A plain generated cover for the owner's current read, so its progress overlay shows; other books use substitute art. */
+    private var progressCover: String? = null
     private val artwork = object : ArtworkRepository {
         override suspend fun prepare(books: List<Book>, configurations: List<SourceConfiguration>) = Unit
-        override fun cachedPath(book: Book, configurations: List<SourceConfiguration>): String? = null
+        override fun cachedPath(book: Book, configurations: List<SourceConfiguration>): String? = progressCover?.takeIf { book.isReading }
         override suspend fun invalidate(source: Source) = Unit
     }
     private lateinit var output: File
@@ -65,6 +69,11 @@ class UiReviewCaptureTest {
         File(output, "manifest.json").delete()
         device.executeShellCommand("rm -f $persistentOutput/manifest.json")
         File(output, "captures.txt").writeText("Bookworms fictional fixture review · Android API ${Build.VERSION.SDK_INT}\n")
+        progressCover = File(compose.activity.cacheDir, "ui-review-current-read.png").also { file ->
+            val image = Bitmap.createBitmap(400, 600, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.rgb(62, 92, 112)) }
+            file.outputStream().use { image.compress(Bitmap.CompressFormat.PNG, 100, it) }
+            image.recycle()
+        }.absolutePath
         compose.setContent {
             // Stable frames still exercise the production disabled-animation behavior.
             val density = LocalDensity.current
@@ -80,71 +89,85 @@ class UiReviewCaptureTest {
         capture("01-my-shelf", hasContentDescription(FIRST_BOOK))
 
         compose.onNodeWithContentDescription("My Shelf").focus()
-        capture("02-expanded-drawer", hasText("Shared Reads"))
+        capture("02-expanded-drawer", hasText("Book Club"))
 
         compose.onNodeWithContentDescription(FIRST_BOOK).remoteSelect()
         capture("03-book-details", hasText("Back to shelf"))
         compose.onNodeWithTag("rating-summary").assertExists()
-        compose.onNodeWithText("Mystery", substring = true).assertDoesNotExist()
+        compose.onNodeWithTag("detail-fact-Length").assertExists()
+        // Details list up to three genres.
+        compose.onNodeWithText("Adventure", substring = true).assertDoesNotExist()
         compose.onNodeWithText("Literary fiction", substring = true).assertDoesNotExist()
+        compose.onNodeWithTag("detail-series").remoteSelect()
+        capture("29-series-popup", hasTestTag("series-book-1"))
+        device.pressBack()
+        compose.waitForIdle()
+        compose.onNodeWithTag("detail-author").remoteSelect()
+        // The filtered shelf is prepared off the main thread before it shows.
+        compose.waitUntil(5_000) { compose.onAllNodesWithTag("clear-shelf-filter").fetchSemanticsNodes().isNotEmpty() }
+        capture("30-filtered-shelf", hasTestTag("clear-shelf-filter"))
+        // Back clears the filter and reopens the details that set it.
+        device.pressBack()
+        compose.waitForIdle()
         compose.onNodeWithText("Back to shelf").remoteSelect()
 
-        destination("Following")
+        destination("Feed")
         compose.onNodeWithText("Reveal spoilers").focus()
-        capture("04-following", hasText("This review contains spoilers."))
+        capture("04-feed", hasText("This review contains spoilers."))
         compose.onNodeWithText("Reveal spoilers").remoteSelect()
         capture("05-spoiler-review", hasText(SPOILER_REVIEW))
-        compose.onNodeWithText("Hide spoilers").remoteSelect()
+        device.pressBack()
+        compose.waitForIdle()
         compose.onNodeWithText(SPOILER_REVIEW).assertDoesNotExist()
 
-        destination("Side by Side")
+        destination("Compare Shelves")
         compose.onAllNodesWithContentDescription(FIRST_BOOK).onFirst().focus()
-        capture("06-side-by-side", hasText("Your shelf"))
+        capture("06-side-by-side", hasText("Select a book") or hasContentDescription("out of 5 stars", substring = true))
         compose.onNode(hasText("Morgan") and hasClickAction()).remoteSelect()
         capture("07-reader-picker", hasText("Choose a followed reader"))
         compose.onNodeWithText("Cancel").remoteSelect()
 
-        destination("Shared Reads")
+        destination("Book Club")
         compose.onNodeWithContentDescription(FIRST_BOOK).focus()
-        capture("08-shared-reads", hasText("You: 5 / 5"))
+        capture("08-shared-reads", hasContentDescription("5 out of 5 stars"))
         compose.onNodeWithText("Read review").remoteSelect()
-        compose.onNodeWithText("Close review").assertIsDisplayed()
         capture("09-written-review", hasText(MY_REVIEW))
-        compose.onNodeWithText("Close review").remoteSelect()
+        device.pressBack()
+        compose.waitForIdle()
+
+        destination("Friends' Picks")
+        compose.onAllNodes(hasContentDescription("Loved by", substring = true)).onFirst().focus()
+        capture("28-friends-picks", hasContentDescription("Loved by", substring = true))
+
+        destination("Year in Review")
+        capture("27-year-in-review", hasText("Books read"))
 
         destination("Settings")
-        compose.onAllNodesWithText("Connect").onFirst().focus()
+        settingsTab("Sources")
+        compose.onNodeWithText("Connect Hardcover").focus()
         capture("10-settings-sources", hasText("Hardcover"))
-        compose.onAllNodesWithText("Connect").onFirst().remoteSelect()
+        compose.onNodeWithText("Connect Hardcover").remoteSelect()
         capture("11-hardcover-qr", hasTestTag("hardcover-create-help"))
         compose.onNodeWithContentDescription("QR code: open hardcover.app/account/api on your phone").assertIsDisplayed()
         compose.onNodeWithText("Enter token").remoteSelect()
         capture("12-hardcover-entry", hasTestTag("hardcover-phone-help"))
         compose.onNodeWithText("Cancel").remoteSelect()
+        settingsTab("Shelf")
+        capture("14-settings-shelf", hasText("Books shown"))
+        settingsTab("Views")
+        capture("15-settings-social", hasText("Comparison limit"))
+        settingsTab("General")
+        capture("16-settings-appearance", hasText("Wood background"))
+        settingsTab("Sources")
+        compose.onNodeWithText("Request status").assertDoesNotExist()
 
-        compose.onAllNodesWithText("Connect").onLast().remoteSelect()
-        dismissKeyboardIfVisible()
-        capture("13-cwa-entry", hasContentDescription("Server URL"))
-        compose.onNodeWithText("Cancel").remoteSelect()
-
-        compose.onAllNodesWithText("Connect").onLast().focus()
-        reachWithDpad("Read ✓").focus()
-        capture("14-settings-shelf", hasText("Read ✓"))
-        reachWithDpad("Following: Enabled").focus()
-        capture("15-settings-social", hasText("Following: Enabled"))
-        reachWithDpad("System").focus()
-        capture("16-settings-appearance", hasText("System"))
-        reachWithDpad("Export backup").focus()
-        capture("17-settings-storage", hasText("Export backup"))
-        reachWithDpad("Hardcover · Fictional fixture loaded · 12 ms").focus()
-        capture("18-settings-status", hasText("Hardcover · Fictional fixture loaded · 12 ms"))
-
-        destination("My Shelf")
-        compose.onNodeWithText("Start display").remoteSelect()
+        destination("Ambient")
+        compose.onNodeWithText("Start ambient mode").remoteSelect()
         capture("19-ambient-display", hasText("Press a direction, Select, or Back to return"))
         device.pressDPadCenter()
         compose.waitForIdle()
         compose.onNodeWithText("Back to shelf").assertDoesNotExist()
+        destination("My Shelf")
         compose.onNodeWithContentDescription(FIRST_BOOK).focus()
 
         compose.runOnIdle {
@@ -154,6 +177,15 @@ class UiReviewCaptureTest {
         compose.onNodeWithContentDescription(FIRST_BOOK).remoteSelect()
         capture("21-light-details", hasText("Back to shelf"))
         compose.onNodeWithText("Back to shelf").remoteSelect()
+
+        compose.runOnIdle {
+            repository.state.value = repository.state.value.let { it.copy(preferences = it.preferences.copy(appearance = Appearance.DARK, progressStyle = ProgressStyle.HORIZONTAL)) }
+        }
+        compose.onNodeWithContentDescription(CURRENT_READ).focus()
+        capture("31-horizontal-progress", hasContentDescription(CURRENT_READ))
+        compose.runOnIdle {
+            repository.state.value = repository.state.value.let { it.copy(preferences = it.preferences.copy(progressStyle = ProgressStyle.VERTICAL)) }
+        }
 
         captureLargeTextScreens()
         val manifest = File(output, "manifest.json")
@@ -197,18 +229,24 @@ class UiReviewCaptureTest {
                 fontScale.floatValue = 1.5f
             }
             compose.onNodeWithContentDescription(FIRST_BOOK).focus()
-            assertTextScale("Start display", 1.5f)
+            assertTextScale(previousPreferences.let { "${it.collection.label()} · ${it.sort.label()}" }, 1.5f)
             capture("22-large-text-shelf", hasContentDescription(FIRST_BOOK))
             compose.onNodeWithContentDescription("My Shelf").focus()
-            capture("23-large-text-drawer", hasText("Shared Reads"))
+            capture("23-large-text-drawer", hasText("Book Club"))
             compose.onNodeWithContentDescription(FIRST_BOOK).remoteSelect()
             assertTextScale("Back to shelf", 1.5f)
             capture("24-large-text-details", hasText("Back to shelf"))
             compose.onNodeWithText("Back to shelf").remoteSelect()
             destination("Settings")
-            compose.onAllNodesWithText("Connect").onFirst().focus()
-            capture("25-large-text-settings", hasText("Hardcover"))
-            compose.onAllNodesWithText("Connect").onFirst().remoteSelect()
+            settingsTab("Sources")
+            val remote = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
+            repeat(5) {
+                if (runCatching { compose.onNode(hasText("Connect Hardcover") and isFocused()).assertExists() }.isSuccess) return@repeat
+                remote.pressDPadDown(); compose.waitForIdle()
+            }
+            // Enlarged text scrolls the panel heading away; the focused Connect Hardcover button stays visible.
+            capture("25-large-text-settings", hasText("Connect Hardcover") and isFocused())
+            compose.onNodeWithText("Connect Hardcover").remoteSelect()
             assertTextScale("Enter token", 1.5f)
             compose.onNodeWithContentDescription("QR code: open hardcover.app/account/api on your phone").assertIsDisplayed()
             capture("26-large-text-hardcover-qr", hasTestTag("hardcover-create-help"))
@@ -230,6 +268,20 @@ class UiReviewCaptureTest {
         check(layouts.isNotEmpty() && layouts.all { it.layoutInput.density.fontScale == expectedScale }) {
             "The rendered $label text did not use font scale $expectedScale"
         }
+    }
+
+    /** Moves to a Settings tab with the D-pad: Up reaches the tab row, and focusing a tab selects it. */
+    private fun settingsTab(label: String) {
+        val order = listOf("Views", "Shelf", "Sources", "General")
+        val remote = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
+        fun focusedIndex() = order.indexOfFirst { runCatching { compose.onNode(hasText(it) and isFocused()).assertExists() }.isSuccess }
+        var attempts = 0
+        while (focusedIndex() < 0 && attempts++ < 10) { remote.pressDPadUp(); compose.waitForIdle() }
+        val start = focusedIndex()
+        check(start >= 0) { "D-pad Up did not reach the Settings tabs" }
+        val steps = order.indexOf(label) - start
+        repeat(kotlin.math.abs(steps)) { if (steps > 0) remote.pressDPadRight() else remote.pressDPadLeft(); compose.waitForIdle() }
+        compose.onNode(hasText(label) and isFocused()).assertExists()
     }
 
     private fun destination(label: String) {
@@ -282,54 +334,46 @@ class UiReviewCaptureTest {
         return this
     }
 
-    private fun reachWithDpad(label: String): SemanticsNodeInteraction {
-        repeat(80) {
-            val node = compose.onNodeWithText(label)
-            if (runCatching { node.assertIsDisplayed() }.isSuccess) return node
-            device.pressDPadDown()
-            compose.waitForIdle()
-        }
-        error("D-pad did not reach $label")
-    }
-
-    private fun dismissKeyboardIfVisible() {
-        val keyboard = Settings.Secure.getString(compose.activity.contentResolver, Settings.Secure.DEFAULT_INPUT_METHOD)?.substringBefore('/') ?: return
-        if (device.wait(Until.hasObject(By.pkg(keyboard)), 3_000)) {
-            device.pressBack()
-            check(device.wait(Until.gone(By.pkg(keyboard)), 3_000)) { "The native keyboard did not close" }
-            compose.waitForIdle()
-        }
-        compose.onNodeWithContentDescription("Server URL").assertExists()
-    }
-
     companion object {
         private const val FIRST_BOOK = "The Orchard at Night, Alex Rowan. Open details"
+        /** Sample book 8, the current read that All books pins first. */
+        private const val CURRENT_READ = "Winter in the Orchard, Alex Rowan. Open details"
         private const val SPOILER_REVIEW = "The final chapter reveals why the orchard only blooms at night. A fictional spoiler used for this review."
         private const val MY_REVIEW = "Warm, thoughtful and beautifully paced. The town and its orchard stayed with me long after the last page. This is a fictional review."
     }
 
     private class ReviewFixtureRepository : LibraryRepository {
         private val reader = Reader(42L, "morgan", "Morgan")
+        private val alex = Reader(43L, "alex", "Alex")
         private val books = SampleLibrary.books.mapIndexed { index, book ->
             if (index == 0) book.copy(genres = listOf("Fantasy", "Mystery", "Historical fiction", "Adventure", "Literary fiction"), communityRating = 4.23, ratingsCount = 1_240,
                 ratingDistribution = listOf(2, 5, 8, 12, 18, 105, 150, 260, 330, 350)) else book
         }
+        /** Followed readers' copies never carry the owner's current-read status. */
+        private val theirs = books.map { it.copy(isReading = false, progress = null, startedDate = null) }
+        /** A fictional book two followed readers loved and the owner hasn't read, for Friends' Picks. */
+        private val pick = Book(201, "The Lantern Archive", "Rae Linden", publicationYear = 2024, pageCount = 336, genres = listOf("Mystery"), communityRating = 4.1, isRead = true)
         override val state = MutableStateFlow(LibraryState(
             books = books,
+            series = mapOf(SampleLibrary.series.id to SampleLibrary.series),
             sample = true,
             isLoading = false,
-            preferences = Preferences(readerId = reader.id, appearance = Appearance.DARK),
+            preferences = Preferences(readerId = reader.id, appearance = Appearance.DARK, signInOffered = true),
             requests = listOf(RequestRecord("Hardcover", "Fictional fixture loaded", 12, 0)),
             social = SocialSnapshot(
                 ownerId = "7",
-                following = listOf(reader, Reader(43L, "alex", "Alex")),
+                following = listOf(reader, alex),
                 activities = listOf(
                     Activity(91L, reader, books.first(), "Finished a book", "2026-09-17", 4.0, 3, Review(SPOILER_REVIEW, spoiler = true)),
-                    Activity(92L, Reader(43L, "alex", "Alex"), books[1], "Started reading", "2026-09-16", null, 1, Review("A promising beginning to another fictional adventure.")),
+                    Activity(92L, alex, books[1], "Started reading", "2026-09-16", null, 1, Review("A promising beginning to another fictional adventure.")),
                     Activity(93L, reader, books[2], "Rated a book", "2026-09-15", 4.5, 8),
                 ),
                 ownBooks = books.mapIndexed { index, book -> RatedBook(book, 5.0 - index * .1, if (index == 0) Review(MY_REVIEW) else null, book.finishedDate) },
-                readerBooks = mapOf(reader.id to books.mapIndexed { index, book -> RatedBook(book, 4.0, if (index == 0) Review(SPOILER_REVIEW, spoiler = true) else null, book.finishedDate) }),
+                readerBooks = mapOf(
+                    reader.id to theirs.mapIndexed { index, book -> RatedBook(book, 4.0, if (index == 0) Review(SPOILER_REVIEW, spoiler = true) else null, book.finishedDate) } + RatedBook(pick, 4.5),
+                    alex.id to listOf(RatedBook(pick, 5.0)),
+                ),
+                ownBooksSyncedAt = 1,
             ),
         ))
         override suspend fun initialize() = Unit
@@ -339,9 +383,6 @@ class UiReviewCaptureTest {
         override suspend fun connectCwa(server: String, username: String, password: String) = error("Capture fixtures never connect accounts")
         override suspend fun setSourceEnabled(source: Source, enabled: Boolean) = Unit
         override suspend fun disconnect(source: Source) = Unit
-        override suspend fun exportBackup(): ByteArray = error("Capture fixtures never export data")
-        override suspend fun inspectBackup(bytes: ByteArray): BackupArchive = error("Capture fixtures never import data")
-        override suspend fun restoreBackup(archive: BackupArchive) = error("Capture fixtures never replace data")
         override fun clearMessage() { state.value = state.value.copy(message = null) }
     }
 }

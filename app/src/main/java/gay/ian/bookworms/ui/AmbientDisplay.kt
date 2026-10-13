@@ -3,51 +3,95 @@
 package gay.ian.bookworms.ui
 
 import android.os.SystemClock
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.runtime.*
+import java.io.File
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.IntOffset
+import androidx.tv.material3.Button
+import androidx.tv.material3.Icon
+import androidx.tv.material3.LocalContentColor
 import androidx.tv.material3.MaterialTheme
-import androidx.tv.material3.Text
 import gay.ian.bookworms.domain.*
 import kotlinx.coroutines.delay
 
+/**
+ * The Ambient drawer page. View and timing choices live here, and only its button starts a
+ * presentation. Like Settings, it uses the system font.
+ */
+@Composable
+internal fun AmbientScreen(state: LibraryState, model: BookwormsViewModel, canStart: Boolean, systemTypography: androidx.tv.material3.Typography, start: () -> Unit) {
+    MaterialTheme(colorScheme = MaterialTheme.colorScheme, typography = systemTypography) { AmbientPage(state, model, canStart, start) }
+}
+
+@Composable
+private fun AmbientPage(state: LibraryState, model: BookwormsViewModel, canStart: Boolean, start: () -> Unit) {
+    val prefs = state.preferences
+    // Two columns keep Start above the fold at TV resolutions and larger text sizes.
+    Row(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(48.dp)) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(20.dp)) {
+            Text("Ambient mode", style = MaterialTheme.typography.headlineMedium)
+            FocusableParagraph("Shows books from the views you choose here and changes them every minute. Press any remote button to return. Reviews with spoilers stay hidden, and TalkBack turns ambient mode off.")
+            Button(onClick = start, enabled = canStart) {
+                Icon(Icons.Default.PlayArrow, contentDescription = null, Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("Start ambient mode")
+            }
+            if (!canStart) Text("Available when a chosen view has books and covers are ready. Choose at least one view.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+            Text("Views", style = MaterialTheme.typography.titleSmall)
+            // Independent of the drawer; hiding a view from the menu doesn't remove it here.
+            AMBIENT_VIEWS.forEach { view ->
+                val included = view in prefs.ambientDestinations
+                ToggleRow(view.title(), included) {
+                    model.preferences { it.copy(ambientViews = if (included) it.ambientDestinations - view else it.ambientDestinations + view) }
+                }
+            }
+            ChoiceRow("Switch views every", listOf(5, 10, 15), prefs.viewMinutes, { "$it minutes" }) { choice -> model.preferences { it.copy(viewMinutes = choice) } }
+            ChoiceRow("Stop after", listOf(30, 60, 120, 0), prefs.sessionMinutes, { if (it == 0) "Until stopped" else if (it < 60) "$it minutes" else "${it / 60} hour${if (it > 60) "s" else ""}" }) { choice -> model.preferences { it.copy(sessionMinutes = choice) } }
+        }
+    }
+}
+
 /** A user-started presentation of already prepared data, with no repository or network actions. */
 @Composable
-internal fun AmbientDisplay(state: LibraryState, data: DisplayCollections, artwork: ArtworkRepository, animations: Boolean, stop: () -> Unit) {
+internal fun AmbientDisplay(state: LibraryState, data: DisplayCollections, artwork: ArtworkRepository, stop: () -> Unit) {
     val focus = remember { FocusRequester() }
     var minute by remember { mutableIntStateOf(0) }
     val started = remember { SystemClock.elapsedRealtime() }
-    val destinations = remember(state.preferences.enabledViews, data, state.social) {
-        state.preferences.enabledViews.sortedBy { it.ordinal }.filter {
+    val destinations = remember(state.preferences.ambientDestinations, data, state.social) {
+        state.preferences.ambientDestinations.sortedBy { it.ordinal }.filter {
             when (it) {
                 Destination.SHELF -> data.shelf.isNotEmpty()
                 Destination.FOLLOWING -> !state.social?.activities.isNullOrEmpty()
                 Destination.COMPARISON -> data.mine.isNotEmpty() || data.theirs.isNotEmpty()
                 Destination.SHARED -> data.shared.isNotEmpty()
-                Destination.SETTINGS -> false
+                Destination.FRIENDS_PICKS -> data.picks.isNotEmpty()
+                Destination.YEAR_IN_REVIEW, Destination.AMBIENT, Destination.SETTINGS -> false
             }
         }
     }
-    val drift = if (animations) {
-        val transition = rememberInfiniteTransition(label = "Display drift")
-        val value by transition.animateFloat(initialValue = -3f, targetValue = 3f, animationSpec = infiniteRepeatable(tween(60_000, easing = LinearEasing), RepeatMode.Reverse), label = "Horizontal display drift")
-        value
-    } else 0f
+    if (destinations.isEmpty()) {
+        LaunchedEffect(Unit) { stop() }
+        return
+    }
+    // OLED burn-in protection: shift everything a few dp once a minute, in the same frame as the
+    // content change, instead of animating every frame. The screen is static between changes.
+    val step = DRIFT_STEPS[minute % DRIFT_STEPS.size]
     LaunchedEffect(Unit) { focus.requestFocus() }
     LaunchedEffect(started, state.preferences.sessionMinutes) {
         while (true) {
@@ -60,7 +104,7 @@ internal fun AmbientDisplay(state: LibraryState, data: DisplayCollections, artwo
     val frame = DisplayTimeline.frame(minute.toLong() * 60_000, state.preferences.viewMinutes, state.preferences.sessionMinutes, destinations.size)
     val destination = destinations.getOrNull(frame.viewIndex) ?: Destination.SHELF
     Box(Modifier.fillMaxSize().background(Color(0xFF151411)).focusRequester(focus).focusable()) {
-        Column(Modifier.fillMaxSize().padding(horizontal = 48.dp, vertical = 32.dp).offset { IntOffset(drift.dp.roundToPx(), 0) }, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Column(Modifier.fillMaxSize().padding(horizontal = 48.dp, vertical = 32.dp).offset { IntOffset(step.first.dp.roundToPx(), step.second.dp.roundToPx()) }, verticalArrangement = Arrangement.spacedBy(12.dp)) {
             if (state.sample) Text("Fictional sample library", color = Color(0xFFBBAF9B), style = MaterialTheme.typography.labelMedium)
             when (destination) {
                 Destination.FOLLOWING -> {
@@ -84,6 +128,8 @@ internal fun AmbientDisplay(state: LibraryState, data: DisplayCollections, artwo
                     Text(state.readerName() ?: "Followed reader", color = Color(0xFFD9D0BF), style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     AmbientBooks(data.theirs.map { it.book }, state, artwork, minute, Modifier.weight(1f))
                 }
+                // Covers only, as on tvOS; the browsing caption names the fans.
+                Destination.FRIENDS_PICKS -> AmbientBooks(data.picks.map { it.book }, state, artwork, minute, Modifier.weight(1f))
                 Destination.SHARED -> {
                     val shared = data.shared.getOrNull(minute % data.shared.size.coerceAtLeast(1))
                     shared?.let {
@@ -100,10 +146,18 @@ internal fun AmbientDisplay(state: LibraryState, data: DisplayCollections, artwo
                     }
                 }
                 else -> {
-                    AmbientBooks(data.shelf, state, artwork, minute, Modifier.weight(1f))
-                    data.shelf.getOrNull(minute % data.shelf.size.coerceAtLeast(1))?.let {
-                        Text(it.title, color = Color(0xFFD9D0BF), style = MaterialTheme.typography.headlineSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                        Text(it.author, color = Color(0xFFBBAF9B), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    // Books finished on this date in earlier years lead each visit, one a minute. Only
+                    // prepared covers lead: the date can change after the last preparation, and the
+                    // presentation never downloads one. The file check covers a cache the system cleared.
+                    val leads = remember(data.onThisDay, state.configurations) { data.onThisDay.filter { artwork.cachedPath(it, state.configurations)?.let { File(it).isFile } == true } }
+                    val lead = leads.getOrNull(frame.visitIndex)
+                    if (lead != null) OnThisDay(lead, data.onThisDayYear, state, artwork, Modifier.weight(1f))
+                    else {
+                        AmbientBooks(data.shelf, state, artwork, minute, Modifier.weight(1f))
+                        data.shelf.getOrNull(minute % data.shelf.size.coerceAtLeast(1))?.let {
+                            Text(it.title, color = Color(0xFFD9D0BF), style = MaterialTheme.typography.headlineSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            Text(it.author, color = Color(0xFFBBAF9B), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
                     }
                 }
             }
@@ -122,13 +176,41 @@ private fun AmbientBooks(books: List<Book>, state: LibraryState, artwork: Artwor
             val count = books.size.coerceAtMost(5)
             val gap = 24.dp
             val availableWidth = ((maxWidth - gap * (count - 1)) / count).coerceAtLeast(1.dp)
-            val coverHeight = minOf(maxHeight, 292.dp, availableWidth * 1.5f)
-            Row(horizontalArrangement = Arrangement.spacedBy(gap), verticalAlignment = Alignment.CenterVertically) {
+            val base = shelfBaseInset(compact = false) + 8.dp
+            val coverHeight = minOf(maxHeight - base, 292.dp, availableWidth * 1.5f)
+            // Ambient mode is always dark, so its board uses the dark wood color.
+            ShelfBoard(Modifier.align(Alignment.BottomCenter), color = shelfColor(dark = true, wood = true))
+            Row(Modifier.align(Alignment.BottomCenter).padding(bottom = base), horizontalArrangement = Arrangement.spacedBy(gap), verticalAlignment = Alignment.Bottom) {
                 repeat(count) { index ->
                     val book = books[(index + offset) % books.size]
-                    BookArtwork(book, state, artwork, Modifier.width(coverHeight / 1.5f).height(coverHeight))
+                    // Only the owner's current reads carry progress, so comparison rows draw nothing.
+                    BookArtwork(book, state, artwork, Modifier.width(coverHeight / 1.5f).height(coverHeight), state.preferences.progressStyle)
                 }
             }
         }
     }
 }
+
+/** One book finished on this date in an earlier year, beside its cover; `year` is the current one. */
+@Composable
+private fun OnThisDay(book: Book, year: Int, state: LibraryState, artwork: ArtworkRepository, modifier: Modifier) {
+    val years = year - (book.finishedYearMonth()?.first ?: 0)
+    Row(modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(48.dp), verticalAlignment = Alignment.CenterVertically) {
+        BookArtwork(book, state, artwork, Modifier.fillMaxHeight(.8f).aspectRatio(2f / 3f, matchHeightConstraintsFirst = true))
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text(if (years == 1) "One year ago today" else "$years years ago today", color = Color(0xFFBBAF9B), style = MaterialTheme.typography.titleMedium)
+            Text(book.title, color = Color(0xFFD9D0BF), style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.SemiBold, maxLines = 3, overflow = TextOverflow.Ellipsis)
+            Text(book.author, color = Color(0xFFD9D0BF), style = MaterialTheme.typography.titleLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            // Stars take the surrounding text color, which outside ambient mode can be dark.
+            CompositionLocalProvider(LocalContentColor provides Color(0xFFD9D0BF)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("You finished it", color = Color(0xFFBBAF9B), style = MaterialTheme.typography.bodyLarge)
+                    book.personalRating?.let { StarRating(it, size = 22.dp) }
+                }
+            }
+        }
+    }
+}
+
+/** A loop of small offsets in dp (x to y), one per minute, so no pixel shows the same thing for long. */
+private val DRIFT_STEPS = listOf(0 to 0, 2 to 1, 3 to -1, 1 to -2, -1 to -1, -3 to 1, -2 to 2, 0 to 1)

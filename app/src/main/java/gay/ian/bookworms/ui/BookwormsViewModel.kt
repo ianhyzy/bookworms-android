@@ -1,32 +1,50 @@
 package gay.ian.bookworms.ui
 
-import android.content.ContentResolver
-import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import gay.ian.bookworms.domain.*
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 
-/** Owns user operations without retaining activities, open documents, or credential entry text. */
-class BookwormsViewModel(private val repository: LibraryRepository) : ViewModel() {
+/** Owns user operations without retaining activities or credential entry text. */
+class BookwormsViewModel(private val repository: LibraryRepository, private val linkGateway: HardcoverLinkGateway? = null) : ViewModel() {
     val library = repository.state
     private val mutableNotice = MutableStateFlow<String?>(null)
     val notice = mutableNotice.asStateFlow()
-    private val mutableBackup = MutableStateFlow<BackupArchive?>(null)
-    val pendingBackup = mutableBackup.asStateFlow()
     private val mutableBusy = MutableStateFlow(false)
     val busy = mutableBusy.asStateFlow()
     private val mutableInitializationFailed = MutableStateFlow(false)
     val initializationFailed = mutableInitializationFailed.asStateFlow()
-    private val preferencesMutex = Mutex()
+    private val mutableLink = MutableStateFlow<HardcoverLinkState?>(null)
+    /** The visible device-link progress; the device code and approved token are never published. */
+    val link = mutableLink.asStateFlow()
+    val canLink get() = linkGateway != null
+    private var linkJob: Job? = null
+    private val mutableReviewYear = MutableStateFlow<Int?>(null)
+    /** The Year in Review year chosen this session; `null` shows the most recent year. */
+    val reviewYear = mutableReviewYear.asStateFlow()
+    fun selectReviewYear(year: Int) {
+        mutableReviewYear.value = year
+        action { repository.selectReviewYear(year) }
+    }
+    private val mutableShelfFilter = MutableStateFlow<ShelfFilter?>(null)
+    /** The author or genre My Shelf shows, chosen in details; it lasts for this session and never changes saved shelf choices. */
+    val shelfFilter = mutableShelfFilter.asStateFlow()
+    private val mutableFilterOrigin = MutableStateFlow<Pair<Book, Destination>?>(null)
+    /** The book whose details set [shelfFilter] and the view they opened over; Back on the filtered shelf returns there once. */
+    val filterOrigin = mutableFilterOrigin.asStateFlow()
+    fun filterShelf(filter: ShelfFilter?, origin: Pair<Book, Destination>? = null) {
+        mutableShelfFilter.value = filter
+        mutableFilterOrigin.value = origin
+        action { repository.filterShelf(filter) }
+    }
+    /** Loads community reviews on explicit request; failures surface as [SourceFailure]. */
+    suspend fun communityReviews(book: Book) = repository.communityReviews(book)
     var displaying: Boolean = false
         private set
 
@@ -45,7 +63,7 @@ class BookwormsViewModel(private val repository: LibraryRepository) : ViewModel(
         }
     }
     fun preferences(transform: (Preferences) -> Preferences) = action {
-        preferencesMutex.withLock { repository.updatePreferences(transform(library.value.preferences).validated()) }
+        repository.updatePreferences { transform(it).validated() }
     }
     fun enable(source: Source, enabled: Boolean) = action { repository.setSourceEnabled(source, enabled) }
     fun disconnect(source: Source) = action { repository.disconnect(source) }
@@ -53,55 +71,53 @@ class BookwormsViewModel(private val repository: LibraryRepository) : ViewModel(
         repository.connectHardcover(token)
         complete()
     }
+    /**
+     * Requests a hardcover.app/link code and polls until the user approves, denies, or cancels.
+     * Expired codes are replaced automatically. Approval connects through the same verified path
+     * as a pasted token.
+     */
+    fun startHardcoverLink(complete: () -> Unit) {
+        val gateway = linkGateway ?: return
+        linkJob?.cancel()
+        linkJob = viewModelScope.launch {
+            try {
+                while (true) {
+                    mutableLink.value = HardcoverLinkState(null, "Requesting code…")
+                    val code = gateway.requestCode()
+                    mutableLink.value = HardcoverLinkState(code.userCode, "Waiting for approval…")
+                    var interval = code.intervalSeconds * 1000L
+                    var outcome: LinkPoll
+                    do {
+                        delay(interval)
+                        outcome = gateway.poll(code.deviceCode)
+                        if (outcome == LinkPoll.SlowDown) interval += 5_000
+                    } while (outcome == LinkPoll.Pending || outcome == LinkPoll.SlowDown)
+                    when (outcome) {
+                        LinkPoll.Expired -> continue
+                        LinkPoll.Denied -> { mutableLink.value = HardcoverLinkState(null, "Hardcover authorization was denied. Request a new code to try again."); return@launch }
+                        is LinkPoll.Approved -> {
+                            mutableLink.value = HardcoverLinkState(null, "Approved. Loading your Hardcover library…", connecting = true)
+                            mutableBusy.value = true
+                            try { repository.connectHardcover(outcome.token) } finally { mutableBusy.value = false }
+                            mutableLink.value = null
+                            complete()
+                            return@launch
+                        }
+                        else -> return@launch
+                    }
+                }
+            } catch (cancel: CancellationException) { throw cancel }
+            catch (error: SourceFailure) { mutableLink.value = HardcoverLinkState(null, error.message ?: "Hardcover could not be linked. Request a new code.") }
+            catch (_: Exception) { mutableLink.value = HardcoverLinkState(null, "Hardcover could not be linked. Request a new code.") }
+        }
+    }
+    fun cancelHardcoverLink() { linkJob?.cancel(); linkJob = null; mutableLink.value = null }
     fun cwa(server: String, username: String, password: String, complete: () -> Unit) = exclusive {
         repository.connectCwa(server, username, password)
         complete()
     }
     fun message(value: String) { mutableNotice.value = value }
     fun dismissMessage() { mutableNotice.value = null; repository.clearMessage() }
-    fun discardImport() { mutableBackup.value = null }
-    fun confirmImport() {
-        val archive = mutableBackup.value ?: return
-        exclusive {
-            repository.restoreBackup(archive)
-            mutableBackup.value = null
-            message("Backup restored. Verify each source account before refreshing.")
-        }
-    }
-
-    fun export(resolver: ContentResolver, uri: Uri?) {
-        if (uri == null) { message("Export canceled."); return }
-        exclusive {
-            val bytes = repository.exportBackup()
-            withContext(Dispatchers.IO) {
-                val stream = resolver.openOutputStream(uri, "wt") ?: error("Document unavailable")
-                stream.use { it.write(bytes); it.flush() }
-            }
-            message("Backup exported. Credentials and downloaded artwork were excluded.")
-        }
-    }
-
-    fun inspectImport(resolver: ContentResolver, uri: Uri?) {
-        if (uri == null) { message("Import canceled."); return }
-        exclusive {
-            val bytes = withContext(Dispatchers.IO) {
-                val stream = resolver.openInputStream(uri) ?: error("Document unavailable")
-                stream.use {
-                    val buffer = java.io.ByteArrayOutputStream()
-                    val chunk = ByteArray(8_192)
-                    while (true) {
-                        val count = it.read(chunk)
-                        if (count < 0) break
-                        require(buffer.size() + count <= MAX_BACKUP_BYTES) { "Backup exceeds 32 MB" }
-                        buffer.write(chunk, 0, count)
-                    }
-                    buffer.toByteArray()
-                }
-            }
-            mutableBackup.value = repository.inspectBackup(bytes)
-        }
-    }
-
     private fun action(block: suspend () -> Unit) { viewModelScope.launch { guarded(block) } }
     private fun exclusive(block: suspend () -> Unit) {
         if (mutableBusy.value) return
@@ -124,7 +140,7 @@ class BookwormsViewModel(private val repository: LibraryRepository) : ViewModel(
                     append("\n  at ${frame.className}.${frame.methodName}(${frame.fileName}:${frame.lineNumber})")
                 }
             })
-            message("Could not complete this operation. Check the source or document and try again.")
+            message("Could not complete this operation. Check the source and try again.")
         } finally {
             // Dismissing an alert does not repair storage; only a published library clears retry state.
             if (!library.value.isLoading) mutableInitializationFailed.value = false
@@ -132,10 +148,12 @@ class BookwormsViewModel(private val repository: LibraryRepository) : ViewModel(
     }
 
     companion object {
-        private const val MAX_BACKUP_BYTES = 32 * 1024 * 1024
-        fun factory(repository: LibraryRepository) = object : ViewModelProvider.Factory {
+        fun factory(repository: LibraryRepository, link: HardcoverLinkGateway?) = object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
-            override fun <T : ViewModel> create(modelClass: Class<T>): T = BookwormsViewModel(repository) as T
+            override fun <T : ViewModel> create(modelClass: Class<T>): T = BookwormsViewModel(repository, link) as T
         }
     }
 }
+
+/** Device-link progress; `connecting` means Hardcover approved the link and the library is loading. */
+data class HardcoverLinkState(val userCode: String?, val status: String, val connecting: Boolean = false)

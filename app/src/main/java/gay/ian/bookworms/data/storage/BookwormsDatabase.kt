@@ -2,11 +2,9 @@ package gay.ian.bookworms.data.storage
 
 import android.content.Context
 import androidx.room.*
-import kotlinx.serialization.Serializable
 
 /** Full snapshots are committed as a unit; an incomplete page never replaces offline data. */
 @Entity(tableName = "sources")
-@Serializable
 data class SourceRow(
     @PrimaryKey val source: String,
     val configuration: String,
@@ -14,10 +12,7 @@ data class SourceRow(
     val failedAt: Long = 0,
 )
 @Entity(tableName = "social")
-@Serializable
 data class SocialRow(@PrimaryKey val id: Int = 1, val payload: String)
-@Entity(tableName = "restore_journal")
-data class RestoreJournal(@PrimaryKey val id: Int = 1, val previous: String)
 
 @Dao
 abstract class BookwormsDao {
@@ -36,7 +31,6 @@ abstract class BookwormsDao {
     }
     @Insert(onConflict = OnConflictStrategy.REPLACE) abstract suspend fun putSource(row: SourceRow)
     @Query("DELETE FROM sources WHERE source = :source") abstract suspend fun deleteSource(source: String)
-    @Query("DELETE FROM sources") abstract suspend fun clearSources()
 
     @Query("SELECT length(payload) FROM social WHERE id = 1")
     protected abstract suspend fun socialLength(): Int?
@@ -48,17 +42,6 @@ abstract class BookwormsDao {
     }
     @Insert(onConflict = OnConflictStrategy.REPLACE) abstract suspend fun putSocial(row: SocialRow)
     @Query("DELETE FROM social") abstract suspend fun clearSocial()
-
-    @Query("SELECT length(previous) FROM restore_journal WHERE id = 1")
-    protected abstract suspend fun journalLength(): Int?
-    @Query("SELECT substr(previous, :start, :size) FROM restore_journal WHERE id = 1")
-    protected abstract suspend fun journalChunk(start: Int, size: Int): String?
-    @Transaction
-    open suspend fun journal(): RestoreJournal? = journalLength()?.let { length ->
-        RestoreJournal(previous = readPayload(length, ::journalChunk))
-    }
-    @Insert(onConflict = OnConflictStrategy.REPLACE) abstract suspend fun putJournal(row: RestoreJournal)
-    @Query("DELETE FROM restore_journal") abstract suspend fun clearJournal()
 
     private suspend fun readPayload(length: Int, chunk: suspend (Int, Int) -> String?): String {
         val result = StringBuilder(length)
@@ -75,9 +58,15 @@ abstract class BookwormsDao {
     }
 }
 
-@Database(entities = [SourceRow::class, SocialRow::class, RestoreJournal::class], version = 1, exportSchema = true)
+/** Version 2 drops `restore_journal`, an unused version 1 table; saved sources and social data carry over. */
+@Database(
+    entities = [SourceRow::class, SocialRow::class], version = 2, exportSchema = true,
+    autoMigrations = [AutoMigration(from = 1, to = 2, spec = BookwormsDatabase.DropRestoreJournal::class)],
+)
 abstract class BookwormsDatabase : RoomDatabase() {
     abstract fun records(): BookwormsDao
+    @DeleteTable(tableName = "restore_journal")
+    class DropRestoreJournal : androidx.room.migration.AutoMigrationSpec
     companion object {
         fun create(context: Context): BookwormsDatabase = Room.databaseBuilder(
             context.applicationContext, BookwormsDatabase::class.java, "bookworms.db",

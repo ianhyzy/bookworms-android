@@ -1,4 +1,4 @@
-@file:OptIn(androidx.tv.material3.ExperimentalTvMaterial3Api::class, androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+@file:OptIn(androidx.tv.material3.ExperimentalTvMaterial3Api::class, androidx.compose.foundation.layout.ExperimentalLayoutApi::class, androidx.compose.ui.ExperimentalComposeUiApi::class)
 
 package gay.ian.bookworms.ui
 
@@ -15,15 +15,33 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.focus.focusRestorer
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.semantics.toggleableState
+import androidx.compose.ui.state.ToggleableState
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.foundation.ScrollState
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Remove
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.animation.core.*
+import androidx.compose.foundation.Canvas
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.focusRequester
@@ -43,114 +61,211 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.tv.material3.*
 import gay.ian.bookworms.domain.*
 
+/**
+ * Offers Calibre Web Automated in Settings. Off while the published privacy policy names Hardcover
+ * as the only source; the client, storage, and sync code remain for when it returns.
+ */
+private const val OFFERS_CWA = false
+
+private enum class SettingsSection(val title: String) { VIEWS("Views"), SHELF("Shelf"), SOURCES("Sources"), GENERAL("General") }
+
+/**
+ * Library, source, and app-wide choices in four tabbed sections. Per-view choices such as the
+ * comparison reader and order live on their views; ambient timing lives on the Ambient page.
+ * Settings always uses the system font so the font choice can be compared against it.
+ */
 @Composable
-internal fun SettingsScreen(state: LibraryState, model: BookwormsViewModel, busy: Boolean, onConnect: (Source) -> Unit, onExport: () -> Unit, onImport: () -> Unit) {
+internal fun SettingsScreen(state: LibraryState, model: BookwormsViewModel, busy: Boolean, systemTypography: Typography, onConnect: (Source) -> Unit) {
     var disconnect by remember { mutableStateOf<Source?>(null) }
-    var reader by remember { mutableStateOf(false) }
+    var sectionName by rememberSaveable { mutableStateOf(SettingsSection.VIEWS.name) }
+    val section = SettingsSection.valueOf(sectionName)
     val prefs = state.preferences
-    LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(20.dp), contentPadding = PaddingValues(horizontal = 8.dp, vertical = 12.dp)) {
-        item { SectionTitle("Library sources", "One account per source. Libraries are read-only and combined on your shelf.") }
-        items(Source.entries) { source ->
-            val config = state.configurations.firstOrNull { it.source == source }
-            SettingsPanel {
-                Text(source.label(), style = MaterialTheme.typography.titleMedium)
-                Text(config?.let { "${it.username.ifBlank { it.accountId }}${if (it.requiresVerification) " · Account verification required" else ""}" } ?: "Not connected", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Button(onClick = { onConnect(source) }, enabled = !busy) { Text(if (config == null) "Connect" else if (config.requiresVerification) "Verify account" else "Replace credentials") }
-                    if (config != null) {
-                        Button(onClick = { model.enable(source, !config.enabled) }, enabled = !busy) { Text(if (config.enabled) "Enabled ✓" else "Disabled") }
-                        Button(onClick = { disconnect = source }, enabled = !busy) { Text("Disconnect") }
+    MaterialTheme(colorScheme = MaterialTheme.colorScheme, typography = systemTypography) {
+        Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(20.dp)) {
+            val selectedTab = remember { FocusRequester() }
+            // Entering the row lands on the selected tab, because focusing a tab selects it.
+            TabRow(selectedTabIndex = section.ordinal, modifier = Modifier.focusRestorer(selectedTab)) {
+                SettingsSection.entries.forEach { tab ->
+                    Tab(selected = tab == section, onFocus = { sectionName = tab.name }, modifier = if (tab == section) Modifier.focusRequester(selectedTab) else Modifier) {
+                        Text(tab.title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp))
                     }
                 }
             }
-        }
-        item { SectionTitle("Your shelf", "Unknown dates, ratings, and lengths stay at the end of every sort.") }
-        item {
-            SettingsPanel {
-                ChoiceRow("Collection", gay.ian.bookworms.domain.Collection.entries, prefs.collection, { it.label() }) { choice -> model.preferences { it.copy(collection = choice) } }
-                ChoiceRow("Sort by", Sort.entries, prefs.sort, { it.label() }) { choice -> model.preferences { it.copy(sort = choice) } }
-                Button(onClick = { model.preferences { it.copy(reversed = !it.reversed) } }) { Text("Reverse order: ${if (prefs.reversed) "On" else "Off"}") }
-                NumberSetting("Books on shelf", prefs.count, { model.preferences { it.copy(count = it.count - 1) } }, { model.preferences { it.copy(count = it.count + 1) } })
-            }
-        }
-        item { SectionTitle("Social views", "Social features use your Hardcover account and followed readers.") }
-        item {
-            SettingsPanel {
-                Destination.entries.filter { it != Destination.SETTINGS && it != Destination.SHELF }.forEach { destination ->
-                    val enabled = destination in prefs.enabledViews
-                    Button(onClick = { model.preferences { it.copy(enabledViews = if (enabled) it.enabledViews - destination else it.enabledViews + destination) } }) { Text("${destination.title()}: ${if (enabled) "Enabled" else "Disabled"}") }
+            Column(Modifier.fillMaxSize().verticalScroll(remember(section) { ScrollState(0) }).padding(horizontal = 8.dp, vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(20.dp)) {
+                when (section) {
+                    SettingsSection.VIEWS -> Columns({
+                        SettingLabel("Views", "Choose which views appear in the menu. At least one stays on. Choose ambient views on the Ambient page.")
+                        prefs.drawerViews.size.let { shown ->
+                            Destination.entries.filter { it != Destination.AMBIENT && it != Destination.SETTINGS }.forEach { destination ->
+                                val enabled = destination in prefs.enabledViews
+                                // The last visible view stays on.
+                                ToggleRow(destination.title(), enabled, enabled = !(enabled && shown == 1)) { model.preferences { it.copy(enabledViews = if (enabled) it.enabledViews - destination else it.enabledViews + destination) } }
+                            }
+                        }
+                    }) {
+                        SettingLabel("Spoilers", "Control review spoilers across views.")
+                        ToggleRow("Show spoilers for read books", prefs.spoilersForRead) { model.preferences { it.copy(spoilersForRead = !it.spoilersForRead) } }
+                        Note(if (prefs.spoilersForRead) "Showing spoilers for books you have read on Hardcover. Ambient mode always hides them." else "Always hiding review spoilers. Select Reveal spoilers on a review to read it.")
+                        CountCard("Comparison limit", "Books per reader in Compare Shelves and Book Club. Choose the reader and order on each view.", prefs.comparisonCount) { value -> model.preferences { it.copy(comparisonCount = value) } }
+                    }
+                    SettingsSection.SHELF -> Columns({
+                        SettingLabel("Collection", "Choose which books appear. Default and All books lead with up to ${LibraryRules.READING_LIMIT} current reads; Default then shows read books.")
+                        ChoiceRow(null, gay.ian.bookworms.domain.Collection.entries, prefs.collection, { it.label() }) { choice -> model.preferences { it.copy(collection = choice) } }
+                        SettingLabel("Order", "Unknown dates, ratings, and lengths stay last in either order.")
+                        ChoiceRow(null, Sort.entries, prefs.sort, { it.label() }) { choice -> model.preferences { it.copy(sort = choice) } }
+                        ToggleRow("Reverse order", prefs.reversed) { model.preferences { it.copy(reversed = !it.reversed) } }
+                        SettingLabel("Progress bars", "How current reads show progress on My Shelf and in ambient mode.")
+                        ChoiceRow(null, ProgressStyle.entries, prefs.progressStyle, { it.label() }) { choice -> model.preferences { it.copy(progressStyle = choice) } }
+                    }) {
+                        CountCard("Books shown", "Books from enabled sources on My Shelf.", prefs.count) { value -> model.preferences { it.copy(count = value) } }
+                        Button(onClick = {
+                            val defaults = Preferences()
+                            model.preferences { it.copy(collection = defaults.collection, sort = defaults.sort, reversed = defaults.reversed, count = defaults.count, progressStyle = defaults.progressStyle) }
+                        }) { Text("Reset shelf choices") }
+                    }
+                    SettingsSection.SOURCES -> {
+                        Note(if (OFFERS_CWA) "One account per source. Libraries are read-only and combined on your shelf. The app refreshes when it opens if your library is more than a day old."
+                            else "Your library is read-only. The app refreshes when it opens if your library is more than a day old.")
+                        Columns({ SourcePanel(Source.HARDCOVER, state, busy, model, onConnect) { disconnect = it } }) {
+                            if (OFFERS_CWA) SourcePanel(Source.CWA, state, busy, model, onConnect) { disconnect = it }
+                        }
+                        // Unavailable while no enabled source has a working login, such as after Hardcover rejects it.
+                        Button(onClick = model::refresh, enabled = !state.isRefreshing && !busy && state.canSync) {
+                            if (state.isRefreshing) BusyIndicator() else Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(20.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text(if (state.isRefreshing) "Syncing…" else "Sync now")
+                        }
+                        Note("${state.snapshots.sumOf { it.books.size }} source books stored locally · No cloud synchronization")
+                    }
+                    SettingsSection.GENERAL -> Columns({
+                        SettingLabel("Appearance", "Follow the system or choose a color scheme.")
+                        ChoiceRow(null, Appearance.entries, prefs.appearance, { it.name.lowercase().replaceFirstChar(Char::uppercase) }) { choice -> model.preferences { it.copy(appearance = choice) } }
+                        ToggleRow("Wood background", prefs.woodBackground) { model.preferences { it.copy(woodBackground = !it.woodBackground) } }
+                        Note("Turn off for a plain dark or light background across all views.")
+                        SettingLabel("Font", "Used throughout the app except Settings and the Ambient page.")
+                        ChoiceRow(null, FontStyle.entries, prefs.font, { if (it == FontStyle.SERIF) "Serif" else "Sans-serif" }) { choice -> model.preferences { it.copy(font = choice) } }
+                        Text("Hardcover.app is a great way to discover new books and share your favorite reads with friends.", style = MaterialTheme.typography.bodyLarge.copy(fontFamily = FontFamily.Serif))
+                    }) {
+                        SettingLabel("Date format", "Choose how dates appear.")
+                        ChoiceRow(null, DateStyle.entries, prefs.dateStyle, { it.label }) { choice -> model.preferences { it.copy(dateStyle = choice) } }
+                    }
                 }
-                Button(onClick = { reader = true }) { Text("Comparison reader: ${state.readerName() ?: "Choose reader"}") }
-                ChoiceRow("Comparison order", ComparisonOrder.entries, prefs.comparisonOrder, { if (it == ComparisonOrder.RATING) "Top rated" else "Recently read" }) { choice -> model.preferences { it.copy(comparisonOrder = choice) } }
-                NumberSetting("Books per comparison", prefs.comparisonCount, { model.preferences { it.copy(comparisonCount = it.comparisonCount - 1) } }, { model.preferences { it.copy(comparisonCount = it.comparisonCount + 1) } })
+                Spacer(Modifier.height(12.dp))
             }
         }
-        item { SectionTitle("Display and appearance", "Start display from the header. A remote press exits; playback stops when the app leaves the screen.") }
-        item {
-            SettingsPanel {
-                ChoiceRow("Appearance", Appearance.entries, prefs.appearance, { it.name.lowercase().replaceFirstChar(Char::uppercase) }) { choice -> model.preferences { it.copy(appearance = choice) } }
-                ChoiceRow("Switch views every", listOf(5, 10, 15), prefs.viewMinutes, { "$it minutes" }) { choice -> model.preferences { it.copy(viewMinutes = choice) } }
-                ChoiceRow("Stop display after", listOf(30, 60, 120, 0), prefs.sessionMinutes, { if (it == 0) "Until stopped" else "$it minutes" }) { choice -> model.preferences { it.copy(sessionMinutes = choice) } }
-                Text("Books change every minute. Display mode keeps reviews with spoilers hidden and uses prepared artwork. TalkBack disables automatic presentation.", style = MaterialTheme.typography.bodyMedium)
-            }
-        }
-        item { SectionTitle("Local storage", "Backups include settings, source configuration, and library snapshots. Credentials, social data, artwork, and diagnostics stay out of exports.") }
-        item {
-            SettingsPanel {
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Button(onClick = onExport, enabled = !busy) { Text("Export backup") }
-                    Button(onClick = onImport, enabled = !busy) { Text("Import backup") }
-                }
-                Text("${state.snapshots.sumOf { it.books.size }} source books stored locally · No cloud synchronization", style = MaterialTheme.typography.bodyMedium)
-            }
-        }
-        item { SectionTitle("Request status", "Recent sanitized status is kept locally. No analytics or remote crash reporting.") }
-        if (state.requests.isEmpty()) item { Text("No requests in this session.") }
-        items(state.requests.takeLast(20).reversed()) { request ->
-            FocusableParagraph("${request.service} · ${request.status} · ${request.durationMs} ms")
-        }
-        item { Spacer(Modifier.height(12.dp)) }
+        disconnect?.let { source -> ConfirmationDialog("Disconnect ${source.label()}?", "Remove this account's credentials, local snapshot, and protected artwork from this device.", "Disconnect", busy, { model.disconnect(source); disconnect = null }, { disconnect = null }) }
     }
-    disconnect?.let { source -> ConfirmationDialog("Disconnect ${source.label()}?", "Remove this account's credentials, local snapshot, and protected artwork from this device.", "Disconnect", busy, { model.disconnect(source); disconnect = null }, { disconnect = null }) }
-    if (reader) ReaderDialog(state, model) { reader = false }
 }
 
 @Composable
-private fun NumberSetting(label: String, value: Int, decrease: () -> Unit, increase: () -> Unit) {
-    Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-        Text("$label: $value", Modifier.weight(1f))
-        Button(onClick = decrease, enabled = value > 1, modifier = Modifier.semantics { contentDescription = "Decrease $label" }) { Text("−") }
-        Button(onClick = increase, enabled = value < 20, modifier = Modifier.semantics { contentDescription = "Increase $label" }) { Text("+") }
+private fun SourcePanel(source: Source, state: LibraryState, busy: Boolean, model: BookwormsViewModel, onConnect: (Source) -> Unit, onDisconnect: (Source) -> Unit) {
+    val config = state.configurations.firstOrNull { it.source == source }
+    SettingsPanel {
+        Text(source.label(), style = MaterialTheme.typography.titleMedium)
+        Note(config?.let { "${it.username.ifBlank { it.accountId }}${if (it.requiresVerification) " · Account verification required" else ""}" } ?: "Not connected")
+        // Sync marks a login Hardcover rejected as needing verification; the saved login stays until a new link replaces it.
+        if (source == Source.HARDCOVER && config?.requiresVerification == true) {
+            Text("Your Hardcover login expired or needs to be confirmed. Select Reconnect Hardcover to resume syncing.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary)
+        }
+        if (config != null) ToggleRow("Enabled", config.enabled, enabled = !busy) { model.enable(source, !config.enabled) }
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            if (source == Source.HARDCOVER) {
+                // One account button that keeps its slot, so focus stays on it as its label changes. A working
+                // login offers only Disconnect. A login needing verification also offers Disconnect, because only
+                // the same account can reconnect it.
+                val reconnect = config?.requiresVerification == true
+                Button(onClick = { if (config == null || reconnect) onConnect(source) else onDisconnect(source) }, enabled = !busy) {
+                    Text(if (config == null) "Connect Hardcover" else if (reconnect) "Reconnect Hardcover" else "Disconnect Hardcover")
+                }
+                if (reconnect) Button(onClick = { onDisconnect(source) }, enabled = !busy) { Text("Disconnect Hardcover") }
+            } else {
+                Button(onClick = { onConnect(source) }, enabled = !busy) { Text(if (config == null) "Connect" else if (config.requiresVerification) "Verify account" else "Replace credentials") }
+                if (config != null) Button(onClick = { onDisconnect(source) }, enabled = !busy) { Text("Disconnect") }
+            }
+        }
+    }
+}
+
+/** Lays out a section in two equal columns to use widescreen space. */
+@Composable
+private fun Columns(leading: @Composable ColumnScope.() -> Unit, trailing: @Composable ColumnScope.() -> Unit) {
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(48.dp)) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(16.dp), content = leading)
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(16.dp), content = trailing)
+    }
+}
+
+/**
+ * Sets a book limit in steps of five, from 5 to [BOOK_LIMIT]. The buttons stay enabled at the limits and do
+ * nothing there, because disabling the focused button would move focus elsewhere.
+ */
+@Composable
+private fun CountCard(title: String, description: String, value: Int, set: (Int) -> Unit) {
+    SettingLabel(title, description)
+    Row(horizontalArrangement = Arrangement.spacedBy(28.dp), verticalAlignment = Alignment.CenterVertically) {
+        CountButton(Icons.Default.Remove, "Decrease $title", atLimit = value <= 5) { if (value > 5) set(((value - 1) / 5 * 5).coerceAtLeast(5)) }
+        Column(
+            Modifier.background(MaterialTheme.colorScheme.surface, RoundedCornerShape(24.dp)).padding(horizontal = 28.dp, vertical = 10.dp)
+                .semantics(mergeDescendants = true) {},
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Text("$value", style = MaterialTheme.typography.displaySmall)
+            Text("of $BOOK_LIMIT books", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        CountButton(Icons.Default.Add, "Increase $title", atLimit = value >= BOOK_LIMIT) { if (value < BOOK_LIMIT) set((value / 5 * 5 + 5).coerceAtMost(BOOK_LIMIT)) }
     }
 }
 
 @Composable
-private fun <T> ChoiceRow(title: String, choices: List<T>, selected: T, label: (T) -> String, choose: (T) -> Unit) {
-    Text(title, style = MaterialTheme.typography.titleSmall)
-    LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(4.dp)) {
-        items(choices) { choice ->
-            Button(onClick = { choose(choice) }) { Text("${label(choice)}${if (choice == selected) " ✓" else ""}") }
+private fun CountButton(icon: ImageVector, label: String, atLimit: Boolean, onClick: () -> Unit) {
+    IconButton(onClick = onClick, modifier = Modifier.semantics { contentDescription = label; if (atLimit) stateDescription = "At limit" }) {
+        Icon(icon, contentDescription = null, modifier = Modifier.alpha(if (atLimit) .35f else 1f))
+    }
+}
+
+@Composable
+internal fun ToggleRow(label: String, checked: Boolean, enabled: Boolean = true, toggle: () -> Unit) {
+    ListItem(
+        selected = false, onClick = toggle, enabled = enabled,
+        headlineContent = { Text(label) },
+        trailingContent = { Switch(checked = checked, onCheckedChange = null, enabled = enabled) },
+        scale = ListItemDefaults.scale(focusedScale = 1f),
+        modifier = Modifier.semantics { role = Role.Switch; toggleableState = ToggleableState(checked) },
+    )
+}
+
+@Composable
+internal fun <T> ChoiceRow(title: String?, choices: List<T>, selected: T, label: (T) -> String, choose: (T) -> Unit) {
+    title?.let { Text(it, style = MaterialTheme.typography.titleSmall) }
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        choices.forEach { choice ->
+            FilterChip(selected = choice == selected, onClick = { choose(choice) }) { Text(label(choice)) }
         }
     }
 }
 
 @Composable
 private fun SettingsPanel(content: @Composable ColumnScope.() -> Unit) {
-    Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface, RoundedCornerShape(16.dp)).padding(20.dp), verticalArrangement = Arrangement.spacedBy(16.dp), content = content)
+    Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface, RoundedCornerShape(16.dp)).padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp), content = content)
 }
 
 @Composable
-private fun SectionTitle(title: String, description: String) {
-    Column(Modifier.padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+private fun SettingLabel(title: String, description: String) {
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Text(title, style = MaterialTheme.typography.titleLarge)
-        Text(description, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Note(description)
     }
+}
+
+@Composable
+private fun Note(text: String) {
+    Text(text, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
 }
 
 @Composable
 internal fun CredentialDialog(source: Source, configuration: SourceConfiguration?, busy: Boolean, model: BookwormsViewModel, dismiss: () -> Unit) {
     if (source == Source.HARDCOVER) {
-        HardcoverCredentialDialog(busy, model, dismiss)
+        HardcoverCredentialDialog(busy, configuration?.requiresVerification == true, model, dismiss)
         return
     }
     // Credential text is intentionally absent from saved instance state and ViewModel state.
@@ -232,7 +347,7 @@ internal fun NativeTextField(label: String, value: String, change: (String) -> U
 }
 
 @Composable
-internal fun ReaderDialog(state: LibraryState, model: BookwormsViewModel, dismiss: () -> Unit) {
+internal fun ReaderDialog(state: LibraryState, model: BookwormsViewModel, artwork: ArtworkRepository, dismiss: () -> Unit) {
     val initialFocus = remember { FocusRequester() }
     val readers = state.social?.following.orEmpty()
     TvDialog(dismiss) {
@@ -244,8 +359,8 @@ internal fun ReaderDialog(state: LibraryState, model: BookwormsViewModel, dismis
                 state.isRefreshing -> "Loading readers you follow…"
                 errors.isNotEmpty() -> errors.joinToString(" ")
                 configuration == null -> "Connect Hardcover and refresh to load readers you follow."
-                !configuration.enabled -> "Enable Hardcover in Library sources to load readers you follow."
-                configuration.requiresVerification -> "Verify your Hardcover account in Library sources to load readers you follow."
+                !configuration.enabled -> "Enable Hardcover in Settings → Sources to load readers you follow."
+                configuration.requiresVerification -> "Select Reconnect Hardcover in Settings → Sources to load readers you follow."
                 state.social?.followingSyncedAt?.let { it > 0 } == true -> "No followed readers are available. Follow a reader on Hardcover, then refresh."
                 else -> "Refresh to load readers you follow."
             }
@@ -253,10 +368,26 @@ internal fun ReaderDialog(state: LibraryState, model: BookwormsViewModel, dismis
         }
         readers.forEachIndexed { index, reader ->
             Button(onClick = { model.preferences { it.copy(readerId = reader.id) }; dismiss() }, scale = ButtonDefaults.scale(focusedScale = 1f), modifier = Modifier.fillMaxWidth().then(if (index == 0) Modifier.focusRequester(initialFocus) else Modifier)) {
-                Text("${reader.name} · @${reader.username}${if (reader.id == state.preferences.readerId) " ✓" else ""}", maxLines = 2, overflow = TextOverflow.Ellipsis)
+                ReaderLabel("${reader.name} · @${reader.username}${if (reader.id == state.preferences.readerId) " ✓" else ""}", reader, state, artwork, MaterialTheme.typography.labelLarge)
             }
         }
         Button(onClick = dismiss, modifier = if (readers.isEmpty()) Modifier.focusRequester(initialFocus) else Modifier) { Text("Cancel") }
+    }
+    LaunchedEffect(Unit) { initialFocus.requestFocus() }
+}
+
+/** Lists `options` with a check on `selected`, which takes focus; choosing one closes the dialog. */
+@Composable
+internal fun <T> OptionDialog(title: String, options: List<T>, selected: T, label: (T) -> String, dismiss: () -> Unit, choose: (T) -> Unit) {
+    val initialFocus = remember { FocusRequester() }
+    TvDialog(dismiss) {
+        Text(title, style = MaterialTheme.typography.headlineSmall)
+        options.forEach { option ->
+            Button(onClick = { choose(option) }, scale = ButtonDefaults.scale(focusedScale = 1f),
+                modifier = Modifier.fillMaxWidth().then(if (option == selected) Modifier.focusRequester(initialFocus) else Modifier)) {
+                Text("${label(option)}${if (option == selected) " ✓" else ""}")
+            }
+        }
     }
     LaunchedEffect(Unit) { initialFocus.requestFocus() }
 }
@@ -287,13 +418,13 @@ internal fun MessageDialog(message: String, dismiss: () -> Unit) {
 }
 
 @Composable
-internal fun TvDialog(dismiss: () -> Unit, scrollResetKey: Any? = Unit, content: @Composable ColumnScope.() -> Unit) {
+internal fun TvDialog(dismiss: () -> Unit, scrollResetKey: Any? = Unit, scroll: androidx.compose.foundation.ScrollState? = null, content: @Composable ColumnScope.() -> Unit) {
     val density = LocalDensity.current
     val maximumHeight = with(density) { LocalWindowInfo.current.containerSize.height.toDp() } - 64.dp
     Dialog(onDismissRequest = dismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurface, LocalDensity provides density) {
             Column(Modifier.fillMaxWidth(.86f).widthIn(max = 820.dp).heightIn(max = maximumHeight).background(MaterialTheme.colorScheme.surface, RoundedCornerShape(20.dp)).padding(24.dp)) {
-                remember(scrollResetKey) { androidx.compose.foundation.ScrollState(0) }.let { scroll ->
+                (scroll ?: remember(scrollResetKey) { androidx.compose.foundation.ScrollState(0) }).let { scroll ->
                     Column(Modifier.fillMaxWidth().weight(1f, fill = false).verticalScroll(scroll), verticalArrangement = Arrangement.spacedBy(18.dp), content = content)
                 }
             }
@@ -302,3 +433,18 @@ internal fun TvDialog(dismiss: () -> Unit, scrollResetKey: Any? = Unit, content:
 }
 
 internal fun Source.label() = if (this == Source.HARDCOVER) "Hardcover" else "Calibre-Web Automated"
+
+/** Shows work in progress, without animating when the TV's animation setting is off. */
+@Composable
+internal fun BusyIndicator(size: androidx.compose.ui.unit.Dp = 20.dp) {
+    val rotation = if (LocalMotionEnabled.current) {
+        val transition = rememberInfiniteTransition(label = "Sync progress")
+        val angle by transition.animateFloat(0f, 360f,
+            infiniteRepeatable(tween(1000, easing = LinearEasing)), label = "Sync rotation")
+        angle
+    } else 0f
+    val color = LocalContentColor.current
+    Canvas(Modifier.size(size).semantics { progressBarRangeInfo = ProgressBarRangeInfo.Indeterminate }) {
+        drawArc(color, rotation, 270f, useCenter = false, style = Stroke(width = 2.dp.toPx()))
+    }
+}

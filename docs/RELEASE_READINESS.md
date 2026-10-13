@@ -11,9 +11,9 @@ Preserve these constraints while preparing a release:
 - Android/Google TV only, Android 12/API 31 or later, with native D-pad, Select, and Back behavior.
 - Cover-only presentation. No AI generation, ebook reader, home-screen book carousel, or cloud synchronization.
 - One active Hardcover account and one active CWA account; enabled libraries can be combined with source provenance. Access remains read-only.
-- Local metadata, preferences, and social caches; device-only encrypted credentials. Manual archive export/import excludes credentials, social data, artwork, and diagnostics.
+- Local metadata, preferences, and social caches; device-only encrypted credentials. Android cloud backup and device transfer exclude all app data.
 - No analytics, advertising, or remote crash-reporting SDK. Diagnostics remain local and sanitized.
-- Ambient display starts explicitly, uses cached content, and exits on input, backgrounding, session expiry, or active TalkBack. Device Energy Saver remains authoritative.
+- Ambient display starts explicitly, uses cached content, and exits on input, backgrounding, session expiry, or active TalkBack. The screensaver uses the same presentation, starts from the TV's idle timer, and ends on any input. Device Energy Saver remains authoritative.
 
 See [architecture](ARCHITECTURE.md), [privacy](PRIVACY.md), and [UI review](UI_REVIEW.md) for implemented behavior.
 
@@ -41,7 +41,7 @@ Record each result against the exact optimized candidate. Retain the device mode
 | Display sessions | Content and view rotation, 30/60/120-minute sessions, until-stopped mode, first-input exit without activation, background exit, cleared screen-on requests, and device Energy Saver behavior. |
 | Source access | Authorized read-only Hardcover/CWA setup, real Google TV phone-keyboard paste, required read scopes, authenticated covers, access denial, expired credentials, local-network permission where applicable, and offline recovery. |
 | Account isolation | Account replacement during requests, protected artwork invalidation, retained cached metadata after reconnection failures, and no prior-account social data after replacement. |
-| Backup and storage | Compatible document-provider export/import, explicit cancellation and missing-picker feedback, full validation before replacement, matching-account verification after restore, and recovery without resetting saved data. |
+| Local storage | A matching-certificate update over a populated earlier install keeps sources, preferences, credentials, and cached libraries without signing in again. |
 
 Use fictional fixtures for automated failure and interruption scenarios. Do not deliberately invalidate or wipe a user's real library or Keystore to reproduce a test. Preserve accounts during physical checks; additional hands-on gates remain pending unless candidate-specific evidence records them.
 
@@ -54,7 +54,7 @@ Check the existing Play Console application before making changes. Local prepara
 - Recheck Google's [TV app quality requirements](https://developer.android.com/docs/quality-guidelines/tv-app-quality) for the candidate, including applicable native ABIs, 16 KB support, launcher assets, and device compatibility. Do not treat a historical requirements review as current acceptance.
 - Validate the final signed App Bundle and inspect actual Play errors. Keep R8 mapping information; supply matching native symbols when available. A missing third-party native symbol file is separate from a bundle rejection.
 - Review the [listing draft](store/LISTING.md) and [store assets](store/ASSETS.md). Refresh unaltered screenshots from the candidate, use fictional or authorized content, and confirm artwork and source-service distribution rights.
-- Publish and verify public privacy-policy and support URLs. Complete Data safety declarations from the real data flows in [privacy](PRIVACY.md), including source credentials and user-selected document providers.
+- Publish and verify public privacy-policy and support URLs. Complete Data safety declarations from the real data flows in [privacy](PRIVACY.md), including source credentials.
 - Provide authorized read-only reviewer access and instructions for features requiring an account. Sample mode alone does not verify social-source integration.
 - Verify install and update through the TV's Google Play account using the tester opt-in flow. A local ADB install does not establish Play availability, distribution signing compatibility, or store acceptance.
 

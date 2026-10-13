@@ -17,6 +17,9 @@ class MainActivity : ComponentActivity() {
             systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
         }
         val container = (application as BookwormsApplication).container
-        setContent { BookwormsApp(container.repository, container.artwork) }
+        setContent { BookwormsApp(container.repository, container.artwork, container.hardcoverLink) }
+        // The content covers the whole window in every state, so the theme background only serves the
+        // starting window; left under the content, it adds a full-screen fill to every frame.
+        window.setBackgroundDrawable(null)
     }
 }
