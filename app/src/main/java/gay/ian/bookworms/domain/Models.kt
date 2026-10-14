@@ -166,8 +166,8 @@ data class Preferences(
     val activeViews: Set<Destination> get() = enabledViews + ambientDestinations
 }
 
-/** Views ambient mode can show, in drawer order. Year in Review is browse-only. */
-val AMBIENT_VIEWS = listOf(Destination.SHELF, Destination.FOLLOWING, Destination.COMPARISON, Destination.SHARED, Destination.FRIENDS_PICKS)
+/** Views ambient mode can show, in drawer order. */
+val AMBIENT_VIEWS = listOf(Destination.SHELF, Destination.YEAR_IN_REVIEW, Destination.FOLLOWING, Destination.COMPARISON, Destination.SHARED, Destination.FRIENDS_PICKS)
 
 @Serializable
 data class SourceConfiguration(

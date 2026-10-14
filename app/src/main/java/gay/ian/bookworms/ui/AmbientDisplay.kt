@@ -77,11 +77,12 @@ internal fun AmbientDisplay(state: LibraryState, data: DisplayCollections, artwo
         state.preferences.ambientDestinations.sortedBy { it.ordinal }.filter {
             when (it) {
                 Destination.SHELF -> data.shelf.isNotEmpty()
+                Destination.YEAR_IN_REVIEW -> data.years.isNotEmpty()
                 Destination.FOLLOWING -> !state.social?.activities.isNullOrEmpty()
                 Destination.COMPARISON -> data.mine.isNotEmpty() || data.theirs.isNotEmpty()
                 Destination.SHARED -> data.shared.isNotEmpty()
                 Destination.FRIENDS_PICKS -> data.picks.isNotEmpty()
-                Destination.YEAR_IN_REVIEW, Destination.AMBIENT, Destination.SETTINGS -> false
+                Destination.AMBIENT, Destination.SETTINGS -> false
             }
         }
     }
@@ -103,10 +104,12 @@ internal fun AmbientDisplay(state: LibraryState, data: DisplayCollections, artwo
     }
     val frame = DisplayTimeline.frame(minute.toLong() * 60_000, state.preferences.viewMinutes, state.preferences.sessionMinutes, destinations.size)
     val destination = destinations.getOrNull(frame.viewIndex) ?: Destination.SHELF
-    Box(Modifier.fillMaxSize().background(Color(0xFF151411)).focusRequester(focus).focusable()) {
+    Box(Modifier.fillMaxSize().background(AMBIENT_BACKGROUND).focusRequester(focus).focusable()) {
+      CompositionLocalProvider(LocalBookTextGround provides AMBIENT_BACKGROUND) {
         Column(Modifier.fillMaxSize().padding(horizontal = 48.dp, vertical = 32.dp).offset { IntOffset(step.first.dp.roundToPx(), step.second.dp.roundToPx()) }, verticalArrangement = Arrangement.spacedBy(12.dp)) {
             if (state.sample) Text("Fictional sample library", color = Color(0xFFBBAF9B), style = MaterialTheme.typography.labelMedium)
             when (destination) {
+                Destination.YEAR_IN_REVIEW -> data.years.firstOrNull()?.let { AmbientYear(it, state, artwork, minute, Modifier.weight(1f)) }
                 Destination.FOLLOWING -> {
                     val entries = state.social?.activities.orEmpty()
                     val activity = entries.getOrNull(minute % entries.size.coerceAtLeast(1))
@@ -163,12 +166,17 @@ internal fun AmbientDisplay(state: LibraryState, data: DisplayCollections, artwo
             }
             Text("Press a direction, Select, or Back to return", color = Color(0xFF817A6E), style = MaterialTheme.typography.labelMedium)
         }
+      }
         Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = .16f)))
     }
 }
 
+/**
+ * Up to five covers standing on a dark board, starting at `offset`. Each cover takes its prepared
+ * proportions, so it stands on the board, and `stacks` gives the series stacks the covers front.
+ */
 @Composable
-private fun AmbientBooks(books: List<Book>, state: LibraryState, artwork: ArtworkRepository, offset: Int, modifier: Modifier) {
+private fun AmbientBooks(books: List<Book>, state: LibraryState, artwork: ArtworkRepository, offset: Int, modifier: Modifier, stacks: Map<String, ShelfItem> = emptyMap()) {
     BoxWithConstraints(modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
         if (books.isEmpty()) {
             Text("No rated books available", color = Color(0xFFBBAF9B))
@@ -183,8 +191,15 @@ private fun AmbientBooks(books: List<Book>, state: LibraryState, artwork: Artwor
             Row(Modifier.align(Alignment.BottomCenter).padding(bottom = base), horizontalArrangement = Arrangement.spacedBy(gap), verticalAlignment = Alignment.Bottom) {
                 repeat(count) { index ->
                     val book = books[(index + offset) % books.size]
-                    // Only the owner's current reads carry progress, so comparison rows draw nothing.
-                    BookArtwork(book, state, artwork, Modifier.width(coverHeight / 1.5f).height(coverHeight), state.preferences.progressStyle)
+                    val cover = artwork.cachedCover(book, state.configurations)
+                    val ratio = cover?.ratio ?: (2f / 3f)
+                    val width = minOf(coverHeight * ratio, coverHeight / 1.5f)
+                    val stack = stacks[book.key()]?.books?.size ?: 1
+                    Box(Modifier.width(width).height(width / ratio).seriesStack(stack)) {
+                        // Only the owner's current reads carry progress, so comparison rows draw nothing.
+                        BookArtwork(book, state, artwork, Modifier.fillMaxSize(), state.preferences.progressStyle, cover?.path)
+                        StackCount(stack)
+                    }
                 }
             }
         }
@@ -211,6 +226,66 @@ private fun OnThisDay(book: Book, year: Int, state: LibraryState, artwork: Artwo
         }
     }
 }
+
+/**
+ * The most recent year in review for viewing from across the room: the year, its four totals in
+ * large type, one highlight that changes each minute, and five places of the year's shelf, which
+ * move on by one a minute, above the first place's title. Everything comes from the prepared
+ * review; nothing takes focus or animates.
+ */
+@Composable
+private fun AmbientYear(review: YearInReview, state: LibraryState, artwork: ArtworkRepository, minute: Int, modifier: Modifier) {
+    val totals = remember(review) { review.totals() }
+    val highlights = remember(review) { review.highlights() }
+    val covers = remember(review) { review.shelf.map { it.book } }
+    val stacks = remember(review) { review.shelf.associateBy { it.book.key() } }
+    val cream = Color(0xFFD9D0BF)
+    val muted = Color(0xFFBBAF9B)
+    Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Text("${review.year} in books", color = cream, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.SemiBold)
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(32.dp)) {
+            totals.forEach { (title, value, _) ->
+                Column(Modifier.weight(1f)) {
+                    Text(title, color = muted, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(value, color = cream, style = MaterialTheme.typography.displaySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
+        }
+        highlights.getOrNull(minute % highlights.size.coerceAtLeast(1))?.let { (label, value, book) ->
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("$label: ", color = muted, style = MaterialTheme.typography.titleLarge, maxLines = 1, softWrap = false)
+                BookText(value, book, color = cream, style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+        AmbientBooks(covers, state, artwork, minute, Modifier.weight(1f), stacks)
+        review.shelf.getOrNull(minute % review.shelf.size.coerceAtLeast(1))?.let { place ->
+            val series = place.seriesName
+            if (series != null) Text("$series ×${place.books.size}", color = cream, style = MaterialTheme.typography.headlineSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            else BookText(place.book.title, place.book, color = cream, style = MaterialTheme.typography.headlineSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(place.book.author, color = muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+    }
+}
+
+/**
+ * The review's highlights as a label, a value, and the book the value names, if any: top genres,
+ * the most-read author, formats, and the longest, shortest, and highest-rated books.
+ */
+private fun YearInReview.highlights(): List<Triple<String, String, Book?>> {
+    val number = java.text.NumberFormat.getIntegerInstance()
+    fun pages(book: Book) = "${book.title} · ${number.format(book.pageCount ?: 0)} pages"
+    return listOfNotNull(
+        genres.takeIf { it.isNotEmpty() }?.let { Triple("Top genres", it.joinToString(" · ") { genre -> genre.name }, null) },
+        topAuthor?.let { Triple("Most-read author", "${it.name} · ${bookCount(it.count)}", null) },
+        formats.takeIf { it.isNotEmpty() }?.let { Triple("Formats", it.joinToString(" · ") { format -> "${format.name} ${format.count}" }, null) },
+        longest?.let { Triple("Longest", pages(it), it) },
+        shortest?.let { Triple("Shortest", pages(it), it) },
+        favorite?.let { book -> book.personalRating?.let { Triple("Highest rated", "${book.title} · ★${it.score()}", book) } },
+    )
+}
+
+/** Ambient mode's background, which is always dark. */
+private val AMBIENT_BACKGROUND = Color(0xFF151411)
 
 /** A loop of small offsets in dp (x to y), one per minute, so no pixel shows the same thing for long. */
 private val DRIFT_STEPS = listOf(0 to 0, 2 to 1, 3 to -1, 1 to -2, -1 to -1, -3 to 1, -2 to 2, 0 to 1)

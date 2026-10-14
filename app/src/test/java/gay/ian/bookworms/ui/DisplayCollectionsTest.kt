@@ -16,6 +16,15 @@ class DisplayCollectionsTest {
         assertTrue(withoutShelf.onThisDay.isEmpty())
     }
 
+    @Test fun yearsArePreparedForAmbientModeWithoutTheDrawer() {
+        val books = listOf(Book(1, "A", finishedDate = "2026-01-01"))
+        val today = LocalDate.of(2026, 10, 4)
+        val ambientOnly = Preferences(enabledViews = setOf(Destination.SHELF), ambientViews = setOf(Destination.YEAR_IN_REVIEW))
+        assertEquals(listOf(2026), LibraryState(books = books, preferences = ambientOnly).displayCollections(null, today).years.map { it.year })
+        val neither = Preferences(enabledViews = setOf(Destination.SHELF), ambientViews = setOf(Destination.SHELF))
+        assertTrue(LibraryState(books = books, preferences = neither).displayCollections(null, today).years.isEmpty())
+    }
+
     @Test fun friendsPicksNameUpToThreeFansThenCountTheRest() {
         val readers = listOf("Rae", "Imogen", "Sam", "Alex", "Jo").mapIndexed { index, name -> Reader(index + 1L, name.lowercase(), name) }
         fun pick(fans: Int) = FriendPick(Book(1, "A"), readers.take(fans), 4.5)
@@ -46,6 +55,10 @@ class DisplayCollectionsTest {
         val withShelf = DisplayCollections(shelf = listOf(Book(1, "A")))
         assertTrue(withShelf.canDisplayAmbient(Preferences(ambientViews = setOf(Destination.SHELF)), null))
         assertFalse(withShelf.canDisplayAmbient(Preferences(ambientViews = setOf(Destination.FOLLOWING)), null))
+
+        val years = DisplayCollections(years = YearInReview.all(listOf(Book(1, "A", finishedDate = "2026-01-01"))))
+        assertTrue(years.canDisplayAmbient(Preferences(ambientViews = setOf(Destination.YEAR_IN_REVIEW)), null))
+        assertFalse(empty.canDisplayAmbient(Preferences(ambientViews = setOf(Destination.YEAR_IN_REVIEW)), null))
 
         val social = SocialSnapshot("1", activities = listOf(Activity(1, Reader(2, "r2", "R"), Book(1, "A"), "summary", "")))
         assertTrue(empty.canDisplayAmbient(Preferences(ambientViews = setOf(Destination.FOLLOWING)), social))
