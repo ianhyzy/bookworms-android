@@ -71,6 +71,8 @@ data class Book(
     val seriesId: Long? = null,
     /** The book's position in [seriesId]; companion works can have fractional positions such as 2.5. */
     val seriesPosition: Double? = null,
+    /** The name of [seriesId], when known; snapshots saved before names were fetched take it from the saved series. */
+    val seriesName: String? = null,
 ) {
     /** The reading format's display name. Hardcover records Read, Listened, Both, or Ebook. */
     val formatLabel: String? get() = when (format?.lowercase()) {
@@ -189,6 +191,16 @@ data class SourceSnapshot(
 data class SeriesInfo(val id: Long, val name: String, /** One book per whole-number position, earliest first. */ val books: List<SeriesBook>) {
     @Serializable
     data class SeriesBook(val id: Long, val title: String, val position: Double, val releaseYear: Int? = null, val coverUrl: String? = null)
+}
+
+/**
+ * One place on a shelf: a single book, or two or more books of one named series shown together
+ * as one stack. [book] is the stack's front book, the earliest in series order.
+ */
+data class ShelfItem(val books: List<Book>) {
+    val book: Book get() = books.first()
+    /** The series name when this is a stack of several books, otherwise `null`. */
+    val seriesName: String? get() = if (books.size > 1) book.seriesName else null
 }
 
 @Serializable

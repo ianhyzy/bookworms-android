@@ -30,7 +30,9 @@ import kotlin.random.Random
  * One calendar year of reading: totals, books per month, top genres, the most-read author,
  * formats, and the longest, shortest, and highest-rated books, above a shelf of the year's covers with the My Shelf caption. The header's year button
  * switches years; statistics are prepared with the library, so this view only reads them. Focus
- * first enters at `entry`'s cover, not the year button.
+ * first enters at `entry`'s cover, or the stack holding it, not the year button. Two or more books
+ * of one series stand as one stack; selecting it opens the stack's books in the series pop-up, and
+ * selecting one there opens its details.
  */
 @Composable
 internal fun YearInReviewScreen(state: LibraryState, years: List<YearInReview>, artwork: ArtworkRepository, model: BookwormsViewModel, entry: Book? = null, open: (Book) -> Unit) {
@@ -44,10 +46,13 @@ internal fun YearInReviewScreen(state: LibraryState, years: List<YearInReview>, 
     // Statistics are text, not controls, so they take focus only for TalkBack.
     val talkBack = LocalAccessibilityPreferences.current?.talkBack == true
     val photo = remember { shelfPhotos(Random.nextInt(3)).first() }
-    val start = remember { review.shelf.firstOrNull { it.isEntry(entry) } }
+    val covers = remember(review) { review.shelf.map { it.book } }
+    val places = remember(review) { review.shelf.associateBy { it.book.key() } }
+    val start = remember { review.shelf.firstOrNull { place -> place.books.any { it.isEntry(entry) } }?.book }
     val shelfFocus = remember { FocusRequester() }
-    var selectedId by rememberSaveable(review.year) { mutableStateOf((start ?: review.shelf.firstOrNull())?.id) }
-    val selected = review.shelf.firstOrNull { it.id == selectedId } ?: review.shelf.firstOrNull()
+    var selectedId by rememberSaveable(review.year) { mutableStateOf((start ?: covers.firstOrNull())?.id) }
+    val selected = review.shelf.firstOrNull { it.book.id == selectedId } ?: review.shelf.firstOrNull()
+    var stack by remember { mutableStateOf<ShelfItem?>(null) }
     Column(Modifier.fillMaxSize().entryFocus(shelfFocus.takeIf { start != null }), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
             Text("${review.year} in books", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
@@ -61,28 +66,46 @@ internal fun YearInReviewScreen(state: LibraryState, years: List<YearInReview>, 
             if (review.longest != null) Records(review, Modifier.width(270.dp).focusable(talkBack))
         }
         // Another year's shelf doesn't hold `start`.
-        BookShelf(review.shelf, state, artwork, onFocus = { selectedId = it.id }, open = open, modifier = Modifier.weight(1f).focusRequester(shelfFocus), photo = photo,
-            entryKey = start?.key()?.takeIf { key -> review.shelf.any { it.key() == key } })
-        selected?.let { BookCaption(it, state) }
+        BookShelf(covers, state, artwork, onFocus = { selectedId = it.id }, modifier = Modifier.weight(1f).focusRequester(shelfFocus), photo = photo,
+            open = { book -> val place = places[book.key()]; if (place?.seriesName != null) stack = place else open(book) },
+            entryKey = start?.key()?.takeIf { key -> covers.any { it.key() == key } },
+            describe = { book -> places[book.key()]?.let { place -> place.seriesName?.let { "$it, ${bookCount(place.books.size)}. Open series" } } ?: coverDescription(book) },
+            stackSize = { places[it.key()]?.books?.size ?: 1 })
+        selected?.let { BookCaption(it.book, state, place = it) }
+    }
+    stack?.let { place ->
+        SeriesPopup(place.asSeries(), null, state, artwork, dismiss = { stack = null }, subtitle = "${bookCount(place.books.size)} read in ${review.year}") { chosen ->
+            stack = null
+            open(chosen)
+        }
     }
     if (picking) OptionDialog("Choose a year", years.map { it.year }, review.year, { it.toString() }, dismiss = { picking = false }) { model.selectReviewYear(it); picking = false }
 }
 
+/** A stack's books as a series for [SeriesPopup], in series order; an unknown position is NaN. */
+private fun ShelfItem.asSeries() = SeriesInfo(book.seriesId ?: 0, seriesName.orEmpty(),
+    books.map { SeriesInfo.SeriesBook(it.id, it.title, it.seriesPosition ?: Double.NaN, it.publicationYear, it.coverUrl) })
+
+/** The four totals, each a title, value, and detail: books read, pages, average rating, and busiest month. */
+internal fun YearInReview.totals(): List<Triple<String, String, String>> {
+    val number = NumberFormat.getIntegerInstance()
+    val pagesDetail = when (booksWithPages) {
+        0 -> "No page counts recorded"
+        books.size -> "Across every book"
+        else -> "Across $booksWithPages of ${books.size} books"
+    }
+    return listOf(
+        Triple("Books read", number.format(books.size), "Finished in $year"),
+        Triple("Pages", if (pages > 0) number.format(pages) else "—", pagesDetail),
+        Triple("Average rating", averageRating?.let { String.format(Locale.getDefault(), "%.1f", it) } ?: "—",
+            if (ratedBooks > 0) "From ${bookCount(ratedBooks)} rated" else "No ratings recorded"),
+        Triple("Busiest month", busiestMonth?.let(::monthName) ?: "—", busiestMonth?.let { bookCount(monthlyCounts[it - 1]) }.orEmpty()),
+    )
+}
+
 @Composable
 private fun Totals(review: YearInReview, modifier: Modifier) {
-    val number = NumberFormat.getIntegerInstance()
-    val pagesDetail = when (review.booksWithPages) {
-        0 -> "No page counts recorded"
-        review.books.size -> "Across every book"
-        else -> "Across ${review.booksWithPages} of ${review.books.size} books"
-    }
-    val tiles = listOf(
-        Triple("Books read", number.format(review.books.size), "Finished in ${review.year}"),
-        Triple("Pages", if (review.pages > 0) number.format(review.pages) else "—", pagesDetail),
-        Triple("Average rating", review.averageRating?.let { String.format(Locale.getDefault(), "%.1f", it) } ?: "—",
-            if (review.ratedBooks > 0) "From ${bookCount(review.ratedBooks)} rated" else "No ratings recorded"),
-        Triple("Busiest month", review.busiestMonth?.let(::monthName) ?: "—", review.busiestMonth?.let { bookCount(review.monthlyCounts[it - 1]) }.orEmpty()),
-    )
+    val tiles = review.totals()
     Row(modifier.fillMaxWidth().semantics(mergeDescendants = true) {}, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
         tiles.forEach { (title, value, detail) ->
             Column(Modifier.weight(1f).background(MaterialTheme.colorScheme.surface.copy(alpha = .85f), RoundedCornerShape(14.dp)).padding(horizontal = 14.dp, vertical = 6.dp)) {
@@ -175,5 +198,5 @@ private fun Labeled(label: String, value: @Composable () -> Unit) {
 /** One line of [Records]; `spoken` replaces symbols in `detail` for TalkBack. */
 private class Record(val label: String, val book: Book, val detail: String, val spoken: String = detail)
 
-private fun monthName(month: Int) = Month.of(month).getDisplayName(TextStyle.FULL, Locale.getDefault())
-private fun bookCount(count: Int) = if (count == 1) "1 book" else "$count books"
+internal fun monthName(month: Int) = Month.of(month).getDisplayName(TextStyle.FULL, Locale.getDefault())
+internal fun bookCount(count: Int) = if (count == 1) "1 book" else "$count books"

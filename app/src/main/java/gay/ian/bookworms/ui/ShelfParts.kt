@@ -14,6 +14,8 @@ import androidx.compose.ui.platform.LocalDensity
 import kotlinx.coroutines.launch
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.LibraryBooks
 import androidx.compose.material.icons.automirrored.filled.MenuBook
@@ -92,6 +94,31 @@ internal fun ShelfBoard(modifier: Modifier = Modifier, compact: Boolean = false,
         Box(Modifier.fillMaxWidth().height(edge).background(Brush.verticalGradient(listOf(lerp(color, Color.White, .08f), lerp(color, Color.Black, .12f)))))
         Box(Modifier.fillMaxWidth().height(8.dp).background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = .18f), Color.Transparent))))
     }
+}
+
+/**
+ * Draws a series stack's other books standing behind a cover: up to two, each a little farther
+ * right on the same base and in deeper shadow, so only their right edges show beside it. The
+ * modified element must be the cover's exact size, so the books touch it and the shelf. Static
+ * fills only, drawn outside the element's bounds.
+ */
+internal fun Modifier.seriesStack(count: Int) = if (count < 2) this else drawBehind {
+    val step = size.width * .045f
+    val edge = 1.dp.toPx()
+    for (layer in minOf(count - 1, 2) downTo 1) {
+        val left = step * layer
+        drawRect(lerp(Color(0xFF6B5A48), Color.Black, .2f * layer), Offset(left, 0f), size)
+        // The lit edge of the book's boards.
+        drawRect(Color.White.copy(alpha = .14f), Offset(left + size.width - edge, 0f), Size(edge, size.height))
+    }
+}
+
+/** A series stack's book count, such as "×5", in a dark capsule at the cover's lower right; the cover's label speaks it. */
+@Composable
+internal fun BoxScope.StackCount(count: Int) {
+    if (count < 2) return
+    Text("×$count", Modifier.align(Alignment.BottomEnd).padding(6.dp).background(Color.Black.copy(alpha = .72f), RoundedCornerShape(6.dp))
+        .padding(horizontal = 8.dp, vertical = 2.dp).clearAndSetSemantics {}, color = Color.White, style = MaterialTheme.typography.titleMedium, maxLines = 1, softWrap = false)
 }
 
 /**

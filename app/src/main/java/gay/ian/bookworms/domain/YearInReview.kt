@@ -12,8 +12,12 @@ data class YearInReview(
     val year: Int,
     /** Every book finished this year, earliest first. */
     val books: List<Book>,
-    /** The cover row: every book, or the [BOOK_LIMIT] highest rated when the year has more, earliest first. */
-    val shelf: List<Book>,
+    /**
+     * The cover row, earliest first: every book, with two or more books of one series stacked as one
+     * place ([LibraryRules.groupSeries]). When there are more than [BOOK_LIMIT] places, it keeps the
+     * places with the highest-rated books.
+     */
+    val shelf: List<ShelfItem>,
     /** The page total across books with a recorded page count. */
     val pages: Int,
     val booksWithPages: Int,
@@ -54,9 +58,12 @@ data class YearInReview(
             val books = entries.map { it.second }.sortedWith(compareBy<Book> { it.finishedDate.orEmpty() }.thenBy { it.id })
             val favorites = books.sortedWith(compareByDescending<Book> { it.personalRating ?: -1.0 }
                 .thenByDescending { it.finishedDate.orEmpty() }.thenByDescending { it.id })
-            val shelf = if (books.size <= BOOK_LIMIT) books else {
-                val kept = favorites.take(BOOK_LIMIT).map { it.id }.toSet()
-                books.filter { it.id in kept }
+            val places = LibraryRules.groupSeries(books)
+            val shelf = if (places.size <= BOOK_LIMIT) places else {
+                // A stack ranks as its best book, found by its place in `favorites`.
+                val rank = favorites.withIndex().associate { it.value.id to it.index }
+                val kept = places.indices.sortedBy { index -> places[index].books.minOf { rank.getValue(it.id) } }.take(BOOK_LIMIT).toSet()
+                places.filterIndexed { index, _ -> index in kept }
             }
             // `books` is earliest first, so the last of equal page counts is the latest finish.
             val withPages = books.filter { (it.pageCount ?: 0) > 0 }
