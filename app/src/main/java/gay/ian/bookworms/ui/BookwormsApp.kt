@@ -268,7 +268,8 @@ fun BookwormsApp(repository: LibraryRepository, artwork: ArtworkRepository, hard
     }
     MaterialTheme(colorScheme = colors, typography = typography) {
       CompositionLocalProvider(LocalContentColor provides colors.onBackground, LocalMotionEnabled provides accessibility.animations,
-          LocalAccessibilityPreferences provides accessibility, LocalShelfColor provides shelfColor(dark, state.preferences.woodBackground)) {
+          LocalAccessibilityPreferences provides accessibility, LocalShelfColor provides shelfColor(dark, state.preferences.woodBackground),
+          LocalBookTextGround provides bookTextGround(dark, state.preferences.woodBackground)) {
         Box(Modifier.fillMaxSize().onPreviewKeyEvent { event ->
             if (suppressedKey == event.key) {
                 if (event.type == KeyEventType.KeyUp) suppressedKey = null
@@ -475,6 +476,17 @@ internal fun LibraryState.displayCollections(preparedFor: Any?, today: LocalDate
         preferences = preferences,
         preparedFor = preparedFor,
     )
+}
+
+/**
+ * The ground [BookText] fits House of Leaves' blue to on the browsing views: in the dark appearance
+ * the lightest one, the surface variant; in the light one the darkest, the oak wall's lower end or,
+ * without wood, the surface variant.
+ */
+private fun bookTextGround(dark: Boolean, wood: Boolean) = when {
+    dark -> HouseOfLeaves.DARK_GROUND
+    wood -> Color(0xFFC4AB8A)
+    else -> Color(0xFFE0D6C8)
 }
 
 internal fun Destination.title(): String = when (this) {

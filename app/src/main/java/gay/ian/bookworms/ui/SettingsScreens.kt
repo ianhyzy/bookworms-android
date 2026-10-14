@@ -422,7 +422,7 @@ internal fun TvDialog(dismiss: () -> Unit, scrollResetKey: Any? = Unit, scroll: 
     val density = LocalDensity.current
     val maximumHeight = with(density) { LocalWindowInfo.current.containerSize.height.toDp() } - 64.dp
     Dialog(onDismissRequest = dismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurface, LocalDensity provides density) {
+        CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurface, LocalDensity provides density, LocalBookTextGround provides MaterialTheme.colorScheme.surface) {
             Column(Modifier.fillMaxWidth(.86f).widthIn(max = 820.dp).heightIn(max = maximumHeight).background(MaterialTheme.colorScheme.surface, RoundedCornerShape(20.dp)).padding(24.dp)) {
                 (scroll ?: remember(scrollResetKey) { androidx.compose.foundation.ScrollState(0) }).let { scroll ->
                     Column(Modifier.fillMaxWidth().weight(1f, fill = false).verticalScroll(scroll), verticalArrangement = Arrangement.spacedBy(18.dp), content = content)

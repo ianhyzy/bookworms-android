@@ -116,8 +116,8 @@ internal fun AmbientDisplay(state: LibraryState, data: DisplayCollections, artwo
                             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                                 Text(it.reader.name, color = Color(0xFFD9D0BF), style = MaterialTheme.typography.headlineSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 Text(it.summary, color = Color(0xFFD9D0BF), style = MaterialTheme.typography.bodyLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                                it.book?.let { book -> Text(book.title, color = Color(0xFFD9D0BF), style = MaterialTheme.typography.titleLarge, maxLines = 2, overflow = TextOverflow.Ellipsis) }
-                                it.review?.let { review -> Text(if (review.spoiler) "Review hidden because it contains spoilers" else review.text, color = Color(0xFFBBAF9B), style = MaterialTheme.typography.bodyMedium, maxLines = 3, overflow = TextOverflow.Ellipsis) }
+                                it.book?.let { book -> BookText(book.title, book, color = Color(0xFFD9D0BF), style = MaterialTheme.typography.titleLarge, maxLines = 2, overflow = TextOverflow.Ellipsis) }
+                                it.review?.let { review -> BookText(if (review.spoiler) "Review hidden because it contains spoilers" else review.text, it.book, color = Color(0xFFBBAF9B), style = MaterialTheme.typography.bodyMedium, maxLines = 3, overflow = TextOverflow.Ellipsis) }
                             }
                         }
                     }
@@ -136,7 +136,7 @@ internal fun AmbientDisplay(state: LibraryState, data: DisplayCollections, artwo
                         Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(32.dp), verticalAlignment = Alignment.CenterVertically) {
                             BookArtwork(it.book, state, artwork, Modifier.width(190.dp).heightIn(max = 300.dp).fillMaxHeight())
                             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                                Text(it.book.title, color = Color(0xFFD9D0BF), style = MaterialTheme.typography.headlineSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                BookText(it.book.title, it.book, color = Color(0xFFD9D0BF), style = MaterialTheme.typography.headlineSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
                                 Text(it.book.author, color = Color(0xFFBBAF9B), style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
                                 Text("You: ${it.mine.rating?.score() ?: "Unrated"} / 5", color = Color(0xFFD9D0BF))
                                 Text("${state.readerName() ?: "Reader"}: ${it.theirs.rating?.score() ?: "Unrated"} / 5", color = Color(0xFFD9D0BF), maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -155,7 +155,7 @@ internal fun AmbientDisplay(state: LibraryState, data: DisplayCollections, artwo
                     else {
                         AmbientBooks(data.shelf, state, artwork, minute, Modifier.weight(1f))
                         data.shelf.getOrNull(minute % data.shelf.size.coerceAtLeast(1))?.let {
-                            Text(it.title, color = Color(0xFFD9D0BF), style = MaterialTheme.typography.headlineSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            BookText(it.title, it, color = Color(0xFFD9D0BF), style = MaterialTheme.typography.headlineSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
                             Text(it.author, color = Color(0xFFBBAF9B), maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     }
@@ -199,7 +199,7 @@ private fun OnThisDay(book: Book, year: Int, state: LibraryState, artwork: Artwo
         BookArtwork(book, state, artwork, Modifier.fillMaxHeight(.8f).aspectRatio(2f / 3f, matchHeightConstraintsFirst = true))
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text(if (years == 1) "One year ago today" else "$years years ago today", color = Color(0xFFBBAF9B), style = MaterialTheme.typography.titleMedium)
-            Text(book.title, color = Color(0xFFD9D0BF), style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.SemiBold, maxLines = 3, overflow = TextOverflow.Ellipsis)
+            BookText(book.title, book, color = Color(0xFFD9D0BF), style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.SemiBold, maxLines = 3, overflow = TextOverflow.Ellipsis)
             Text(book.author, color = Color(0xFFD9D0BF), style = MaterialTheme.typography.titleLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
             // Stars take the surrounding text color, which outside ambient mode can be dark.
             CompositionLocalProvider(LocalContentColor provides Color(0xFFD9D0BF)) {

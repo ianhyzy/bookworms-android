@@ -148,7 +148,7 @@ private fun Records(review: YearInReview, modifier: Modifier) {
             Labeled(record.label) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     // The title before any subtitle truncates first, so the detail stays whole.
-                    Text(record.book.title.substringBefore(':'), Modifier.weight(1f, fill = false), style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    BookText(record.book.title.substringBefore(':'), record.book, Modifier.weight(1f, fill = false), style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text(" · ${record.detail}", style = MaterialTheme.typography.bodyMedium, maxLines = 1, softWrap = false)
                 }
             }

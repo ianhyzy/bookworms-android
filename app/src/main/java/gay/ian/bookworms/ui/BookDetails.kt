@@ -115,7 +115,8 @@ internal fun BookDetails(
         }
     }
     BackHandler(onBack = dismiss)
-    CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onBackground) {
+    // The page's background is darker than its review cards in the dark appearance and lighter in the light one.
+    CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onBackground, LocalBookTextGround provides MaterialTheme.colorScheme.surface) {
         Row(
             Modifier.fillMaxSize().testTag("book-details").background(MaterialTheme.colorScheme.background)
                 // The view beneath stays composed; pointer input stops here instead of reaching it.
@@ -146,7 +147,7 @@ internal fun BookDetails(
             ) {
                 item {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(book.title, style = MaterialTheme.typography.headlineMedium, modifier = Modifier.semantics { heading() })
+                        BookText(book.title, book, style = MaterialTheme.typography.headlineMedium, modifier = Modifier.semantics { heading() })
                         // The series button wraps below the author when the row is too narrow. Right moves
                         // only from the author to the series, never down to the ratings.
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -172,11 +173,11 @@ internal fun BookDetails(
                     is ReviewsState.Loaded -> {
                         item { Text("Reviews", style = MaterialTheme.typography.titleLarge, modifier = Modifier.semantics { heading() }) }
                         if (current.reviews.isEmpty()) item { FocusableParagraph("No written reviews on Hardcover yet.") }
-                        items(current.reviews, key = { it.id }) { review -> ReviewCard(review, state.revealsSpoilers(book), state, artwork) }
+                        items(current.reviews, key = { it.id }) { review -> ReviewCard(review, book, state.revealsSpoilers(book), state, artwork) }
                     }
                 }
                 item { Text("About this book", style = MaterialTheme.typography.titleLarge, modifier = Modifier.semantics { heading() }) }
-                item { FocusableParagraph(description, Modifier.testTag("description-preview"), maxLines = 6, onOverflow = { truncated = it }) }
+                item { FocusableParagraph(description, Modifier.testTag("description-preview"), maxLines = 6, onOverflow = { truncated = it }, book = book) }
                 // The full text opens in its own dialog, so focus stays on Show more and returns there.
                 if (truncated) item {
                     Button(onClick = { reading = true }) { Text("Show more") }
@@ -184,8 +185,8 @@ internal fun BookDetails(
             }
         }
     }
-    if (reading) LongTextDialog(description, dismiss = { reading = false }, textTag = "description-text") {
-        Text(book.title, style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    if (reading) LongTextDialog(description, dismiss = { reading = false }, textTag = "description-text", book = book) {
+        BookText(book.title, book, style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
     if (showsSeries && series != null) SeriesPopup(series, book, state, artwork, dismiss = { showsSeries = false }) { chosen ->
         showsSeries = false
@@ -197,7 +198,7 @@ internal fun BookDetails(
 
 /** A community review showing five lines; selecting it opens the complete review. */
 @Composable
-private fun ReviewCard(review: CommunityReview, revealed: Boolean, state: LibraryState, artwork: ArtworkRepository) {
+private fun ReviewCard(review: CommunityReview, book: Book, revealed: Boolean, state: LibraryState, artwork: ArtworkRepository) {
     var reading by remember { mutableStateOf(false) }
     var focused by remember { mutableStateOf(false) }
     val hidden = review.spoiler && !revealed
@@ -215,11 +216,11 @@ private fun ReviewCard(review: CommunityReview, revealed: Boolean, state: Librar
             StarRating(review.rating, size = 16.dp)
             LikesLabel(review.likes)
         }
-        Text(if (hidden) "Contains spoilers. Select to read." else review.text, style = MaterialTheme.typography.bodyMedium, maxLines = 5, overflow = TextOverflow.Ellipsis)
+        BookText(if (hidden) "Contains spoilers. Select to read." else review.text, book, style = MaterialTheme.typography.bodyMedium, maxLines = 5, overflow = TextOverflow.Ellipsis)
     }
     if (reading) {
         // Selecting the card is the spoiler confirmation; the review opens with spoilers shown.
-        LongTextDialog(review.text, dismiss = { reading = false }) {
+        LongTextDialog(review.text, dismiss = { reading = false }, book = book) {
             BylineRow(Byline(review.reader.name, review.reader, review.rating, review.likes), state, artwork)
         }
     }

@@ -126,7 +126,7 @@ internal fun BookCaption(book: Book, state: LibraryState, comparesCommunity: Boo
                 book.formatParts.forEach { Icon(formatIcon(it), contentDescription = null, modifier = Modifier.size(22.dp)) }
             }
             // The title truncates first, so the reading status stays whole.
-            Text(book.title, Modifier.weight(1f, fill = false), style = MaterialTheme.typography.headlineSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            BookText(book.title, book, Modifier.weight(1f, fill = false), style = MaterialTheme.typography.headlineSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (book.isReading) Text("(Currently Reading)", style = MaterialTheme.typography.headlineSmall, maxLines = 1, softWrap = false)
         }
         // Non-breaking spaces keep each separator with the item it follows.
@@ -334,10 +334,10 @@ internal fun BookArtwork(
                 val scale = (maxWidth.value / 160f).coerceAtMost(1f)
                 // This is lettering on substitute cover artwork; accessible book text lives outside it.
                 val density = LocalDensity.current
-                CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale = 1f)) {
+                CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale = 1f), LocalBookTextGround provides Color.hsv(hue, .36f, .46f)) {
                     Column(Modifier.fillMaxSize().padding(12.dp * scale), verticalArrangement = Arrangement.SpaceBetween) {
                         Text(book.author.uppercase(), color = Color.White.copy(alpha = .85f), fontSize = (12 * scale).sp, lineHeight = (16 * scale).sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                        Text(book.title, color = Color.White, fontWeight = FontWeight.Bold, fontSize = (18 * scale).sp, lineHeight = (24 * scale).sp, maxLines = 4, overflow = TextOverflow.Ellipsis)
+                        BookText(book.title, book, color = Color.White, fontWeight = FontWeight.Bold, fontSize = (18 * scale).sp, lineHeight = (24 * scale).sp, maxLines = 4, overflow = TextOverflow.Ellipsis)
                         Text(if (state.sample) "BOOKWORMS\nSAMPLE EDITION" else "COVER UNAVAILABLE", color = Color.White.copy(alpha = .75f), fontSize = (10 * scale).sp, lineHeight = (14 * scale).sp, maxLines = 2)
                     }
                 }
@@ -377,7 +377,7 @@ internal fun FollowingScreen(state: LibraryState, artwork: ArtworkRepository, mo
                                     Text("${activity.reader.name}: ${activity.summary}", maxLines = 4, overflow = TextOverflow.Ellipsis)
                                 }
                             }
-                            book?.let { Text(it.title, style = MaterialTheme.typography.titleMedium) }
+                            book?.let { BookText(it.title, it, style = MaterialTheme.typography.titleMedium) }
                             ReaderLabel(activity.reader.name, activity.reader, state, artwork, MaterialTheme.typography.bodyMedium)
                             Text(activity.summary, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onBackground.copy(alpha = .75f))
                             Text(listOfNotNull(activity.rating?.let { "Rated ${it.score()} / 5" }, activity.likes?.let { if (it == 1) "1 like" else "$it likes" },
@@ -387,7 +387,7 @@ internal fun FollowingScreen(state: LibraryState, artwork: ArtworkRepository, mo
                     }
                 }
             }
-            ReviewPreview(selected.review, Byline(selected.reader.name, selected.reader, selected.rating, selected.likes), state, artwork, state.revealsSpoilers(selected.book), maxLines = 2)
+            ReviewPreview(selected.review, selected.book, Byline(selected.reader.name, selected.reader, selected.rating, selected.likes), state, artwork, state.revealsSpoilers(selected.book), maxLines = 2)
         }
     }
 }
@@ -518,7 +518,7 @@ private fun ComparisonCaption(state: LibraryState, artwork: ArtworkRepository, s
     Row(Modifier.fillMaxWidth().height(80.dp), horizontalArrangement = Arrangement.spacedBy(32.dp), verticalAlignment = Alignment.Top) {
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
             val book = selected?.book?.let { it.copy(finishedDate = it.finishedDate ?: selected.readAt) }
-            Text(book?.title ?: "Select a book", style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            BookText(book?.title ?: "Select a book", book, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
             book?.let {
                 Text(it.author, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis, color = MaterialTheme.colorScheme.onBackground.copy(alpha = .82f))
                 ReadingLine(it, state.preferences.dateStyle)
@@ -572,7 +572,7 @@ internal fun SharedScreen(state: LibraryState, shared: List<SharedRead>, artwork
     val selected = shared.firstOrNull { it.book.id == selectedId } ?: shared.firstOrNull()
     Column(Modifier.fillMaxSize().entryFocus(shelfFocus.takeIf { start != null }), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(selected?.book?.title.orEmpty(), modifier = Modifier.weight(1f), style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            BookText(selected?.book?.title.orEmpty(), selected?.book, modifier = Modifier.weight(1f), style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
             ReaderButton(state, artwork) { picker = true }
             OptionButton(state.preferences.sharedSort.label(), busy = sorting) { ordering = true }
         }
@@ -593,7 +593,7 @@ internal fun SharedScreen(state: LibraryState, shared: List<SharedRead>, artwork
                         StarRating(selected.mine.rating)
                         LikesLabel(selected.mine.likes)
                     }
-                    ReviewPreview(selected.mine.review, Byline("You", state.social?.owner, selected.mine.rating, selected.mine.likes), state, artwork, state.revealsSpoilers(selected.book), Modifier.weight(1f, fill = false), reviewFocus.takeIf { firstReview == 0 })
+                    ReviewPreview(selected.mine.review, selected.book, Byline("You", state.social?.owner, selected.mine.rating, selected.mine.likes), state, artwork, state.revealsSpoilers(selected.book), Modifier.weight(1f, fill = false), reviewFocus.takeIf { firstReview == 0 })
                 }
                 Column(Modifier.weight(1f).fillMaxHeight().background(MaterialTheme.colorScheme.surface, RoundedCornerShape(12.dp)).padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Row(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -601,7 +601,7 @@ internal fun SharedScreen(state: LibraryState, shared: List<SharedRead>, artwork
                         StarRating(selected.theirs.rating)
                         LikesLabel(selected.theirs.likes)
                     }
-                    ReviewPreview(selected.theirs.review, Byline(state.readerName() ?: "Reader", state.selectedReader(), selected.theirs.rating, selected.theirs.likes), state, artwork, state.revealsSpoilers(selected.book), Modifier.weight(1f, fill = false), reviewFocus.takeIf { firstReview == 1 })
+                    ReviewPreview(selected.theirs.review, selected.book, Byline(state.readerName() ?: "Reader", state.selectedReader(), selected.theirs.rating, selected.theirs.likes), state, artwork, state.revealsSpoilers(selected.book), Modifier.weight(1f, fill = false), reviewFocus.takeIf { firstReview == 1 })
                 }
             }
         }
@@ -642,7 +642,7 @@ private fun PickCaption(pick: FriendPick, state: LibraryState, artwork: ArtworkR
     val secondary = MaterialTheme.colorScheme.onBackground.copy(alpha = .82f)
     // Every line is a single line, so focusing another pick never moves the shelf.
     Column(Modifier.fillMaxWidth().heightIn(min = 80.dp).clearAndSetSemantics {}, verticalArrangement = Arrangement.spacedBy(3.dp)) {
-        Text(pick.book.title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        BookText(pick.book.title, pick.book, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
             Text("Loved by", style = MaterialTheme.typography.bodyMedium, color = secondary, softWrap = false)
             pick.fans.take(3).forEach { ReaderLabel(it.name, it, state, artwork, MaterialTheme.typography.bodyMedium, Modifier.weight(1f, fill = false)) }
@@ -661,7 +661,7 @@ internal fun FriendPick.lovedBy(): String {
 private fun FriendPick.average() = String.format(java.util.Locale.getDefault(), "%.1f", averageRating)
 
 @Composable
-private fun ReviewPreview(review: Review?, byline: Byline, state: LibraryState, artwork: ArtworkRepository, revealed: Boolean, modifier: Modifier = Modifier, focus: FocusRequester? = null, maxLines: Int = Int.MAX_VALUE) {
+private fun ReviewPreview(review: Review?, book: Book?, byline: Byline, state: LibraryState, artwork: ArtworkRepository, revealed: Boolean, modifier: Modifier = Modifier, focus: FocusRequester? = null, maxLines: Int = Int.MAX_VALUE) {
     var reading by remember(review) { mutableStateOf(false) }
     if (review == null || review.text.isBlank()) {
         Text("No written review", style = MaterialTheme.typography.bodyMedium)
@@ -670,25 +670,25 @@ private fun ReviewPreview(review: Review?, byline: Byline, state: LibraryState, 
     Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
         val hidden = review.spoiler && !revealed
         // Fills the card's free height; the button opens the complete review.
-        Text(if (hidden) "This review contains spoilers." else review.text, style = MaterialTheme.typography.bodyMedium, maxLines = maxLines, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+        BookText(if (hidden) "This review contains spoilers." else review.text, book, style = MaterialTheme.typography.bodyMedium, maxLines = maxLines, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
         Button(onClick = { reading = true }, modifier = if (focus != null) Modifier.focusRequester(focus) else Modifier) { Text(if (hidden) "Reveal spoilers" else "Read review") }
     }
     // Revealing is the spoiler confirmation; the review opens with spoilers shown.
-    if (reading) LongTextDialog(review.text, dismiss = { reading = false }) { BylineRow(byline, state, artwork) }
+    if (reading) LongTextDialog(review.text, dismiss = { reading = false }, book = book) { BylineRow(byline, state, artwork) }
 }
 
 /**
  * Text that takes focus, so D-pad scrolling and TalkBack reach it. A soft platter, not an outline,
  * marks focus. With `maxLines`, the text ends in an ellipsis and `onOverflow` reports whether it
- * was cut short.
+ * was cut short. Text about `book`, such as its description, is lettered as [BookText].
  */
 @Composable
 internal fun FocusableParagraph(
     text: String, modifier: Modifier = Modifier, style: TextStyle = MaterialTheme.typography.bodyLarge,
-    maxLines: Int = Int.MAX_VALUE, onOverflow: (Boolean) -> Unit = {},
+    maxLines: Int = Int.MAX_VALUE, onOverflow: (Boolean) -> Unit = {}, book: Book? = null,
 ) {
     var focused by remember { mutableStateOf(false) }
-    Text(text, style = style, maxLines = maxLines, overflow = TextOverflow.Ellipsis, onTextLayout = { onOverflow(it.hasVisualOverflow) },
+    BookText(text, book, style = style, maxLines = maxLines, overflow = TextOverflow.Ellipsis, onTextLayout = { onOverflow(it.hasVisualOverflow) },
         modifier = modifier.fillMaxWidth()
             .background(LocalContentColor.current.copy(alpha = if (focused) .12f else 0f), RoundedCornerShape(10.dp))
             .onFocusChanged { focused = it.isFocused }.focusable().padding(8.dp))

@@ -237,11 +237,12 @@ internal fun BylineRow(byline: Byline, state: LibraryState, artwork: ArtworkRepo
 
 /**
  * Long text in a dialog with no close button, as one block that holds focus without a highlight.
+ * Text about `book`, such as a review of it, is lettered as [BookText].
  * Up and Down scroll it, and the remote's Back closes the dialog and returns focus to what opened
  * it. Rapid presses add up, so each scrolls a full step.
  */
 @Composable
-internal fun LongTextDialog(text: String, dismiss: () -> Unit, textTag: String? = null, header: @Composable () -> Unit) {
+internal fun LongTextDialog(text: String, dismiss: () -> Unit, textTag: String? = null, book: Book? = null, header: @Composable () -> Unit) {
     val focus = remember { FocusRequester() }
     val scroll = rememberScrollState()
     val scope = rememberCoroutineScope()
@@ -250,7 +251,7 @@ internal fun LongTextDialog(text: String, dismiss: () -> Unit, textTag: String? 
     var target by remember { mutableIntStateOf(0) }
     TvDialog(dismiss, scroll = scroll) {
         header()
-        Text(text, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.fillMaxWidth()
+        BookText(text, book, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.fillMaxWidth()
             .then(textTag?.let { Modifier.testTag(it) } ?: Modifier)
             .focusRequester(focus)
             .onKeyEvent { event ->
