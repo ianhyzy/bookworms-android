@@ -173,10 +173,10 @@ internal fun AmbientDisplay(state: LibraryState, data: DisplayCollections, artwo
 
 /**
  * Up to five covers standing on a dark board, starting at `offset`. Each cover takes its prepared
- * proportions, so it stands on the board, and `stacks` gives the series stacks the covers front.
+ * proportions, so it stands on the board.
  */
 @Composable
-private fun AmbientBooks(books: List<Book>, state: LibraryState, artwork: ArtworkRepository, offset: Int, modifier: Modifier, stacks: Map<String, ShelfItem> = emptyMap()) {
+private fun AmbientBooks(books: List<Book>, state: LibraryState, artwork: ArtworkRepository, offset: Int, modifier: Modifier) {
     BoxWithConstraints(modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
         if (books.isEmpty()) {
             Text("No rated books available", color = Color(0xFFBBAF9B))
@@ -194,12 +194,8 @@ private fun AmbientBooks(books: List<Book>, state: LibraryState, artwork: Artwor
                     val cover = artwork.cachedCover(book, state.configurations)
                     val ratio = cover?.ratio ?: (2f / 3f)
                     val width = minOf(coverHeight * ratio, coverHeight / 1.5f)
-                    val stack = stacks[book.key()]?.books?.size ?: 1
-                    Box(Modifier.width(width).height(width / ratio).seriesStack(stack)) {
-                        // Only the owner's current reads carry progress, so comparison rows draw nothing.
-                        BookArtwork(book, state, artwork, Modifier.fillMaxSize(), state.preferences.progressStyle, cover?.path)
-                        StackCount(stack)
-                    }
+                    // Only the owner's current reads carry progress, so comparison rows draw nothing.
+                    BookArtwork(book, state, artwork, Modifier.width(width).height(width / ratio), state.preferences.progressStyle, cover?.path)
                 }
             }
         }
@@ -229,16 +225,14 @@ private fun OnThisDay(book: Book, year: Int, state: LibraryState, artwork: Artwo
 
 /**
  * The most recent year in review for viewing from across the room: the year, its four totals in
- * large type, one highlight that changes each minute, and five places of the year's shelf, which
- * move on by one a minute, above the first place's title. Everything comes from the prepared
+ * large type, one highlight that changes each minute, and five covers of the year's shelf, which
+ * move on by one a minute, above the first one's title. Everything comes from the prepared
  * review; nothing takes focus or animates.
  */
 @Composable
 private fun AmbientYear(review: YearInReview, state: LibraryState, artwork: ArtworkRepository, minute: Int, modifier: Modifier) {
     val totals = remember(review) { review.totals() }
     val highlights = remember(review) { review.highlights() }
-    val covers = remember(review) { review.shelf.map { it.book } }
-    val stacks = remember(review) { review.shelf.associateBy { it.book.key() } }
     val cream = Color(0xFFD9D0BF)
     val muted = Color(0xFFBBAF9B)
     Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -257,12 +251,10 @@ private fun AmbientYear(review: YearInReview, state: LibraryState, artwork: Artw
                 BookText(value, book, color = cream, style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
-        AmbientBooks(covers, state, artwork, minute, Modifier.weight(1f), stacks)
-        review.shelf.getOrNull(minute % review.shelf.size.coerceAtLeast(1))?.let { place ->
-            val series = place.seriesName
-            if (series != null) Text("$series ×${place.books.size}", color = cream, style = MaterialTheme.typography.headlineSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            else BookText(place.book.title, place.book, color = cream, style = MaterialTheme.typography.headlineSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(place.book.author, color = muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        AmbientBooks(review.shelf, state, artwork, minute, Modifier.weight(1f))
+        review.shelf.getOrNull(minute % review.shelf.size.coerceAtLeast(1))?.let { book ->
+            BookText(book.title, book, color = cream, style = MaterialTheme.typography.headlineSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(book.author, color = muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
 }

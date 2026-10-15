@@ -30,26 +30,6 @@ object LibraryRules {
         return merged.values.sortedWith(compareByDescending<Book> { it.finishedDate ?: "" }.thenByDescending { it.id })
     }
 
-    /**
-     * `books` as shelf places in the same order. Two or more books of a series with a known name
-     * become one [ShelfItem] at the place of the first of them, ordered by series position, then
-     * by their order in `books`. Books without a series name stay single.
-     */
-    fun groupSeries(books: List<Book>): List<ShelfItem> {
-        fun series(book: Book) = book.seriesId?.takeIf { !book.seriesName.isNullOrBlank() }
-        val groups = books.filter { series(it) != null }.groupBy { series(it) }
-        val placed = hashSetOf<Long>()
-        return books.mapNotNull { book ->
-            val id = series(book)
-            val group = id?.let(groups::get)
-            when {
-                group == null || group.size < 2 -> ShelfItem(listOf(book))
-                placed.add(id) -> ShelfItem(group.sortedBy { it.seriesPosition ?: Double.MAX_VALUE })
-                else -> null
-            }
-        }
-    }
-
     /** The most current reads that lead the Default and All books collections. */
     const val READING_LIMIT = 3
 

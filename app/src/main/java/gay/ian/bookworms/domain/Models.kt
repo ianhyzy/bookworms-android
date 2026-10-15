@@ -193,16 +193,6 @@ data class SeriesInfo(val id: Long, val name: String, /** One book per whole-num
     data class SeriesBook(val id: Long, val title: String, val position: Double, val releaseYear: Int? = null, val coverUrl: String? = null)
 }
 
-/**
- * One place on a shelf: a single book, or two or more books of one named series shown together
- * as one stack. [book] is the stack's front book, the earliest in series order.
- */
-data class ShelfItem(val books: List<Book>) {
-    val book: Book get() = books.first()
-    /** The series name when this is a stack of several books, otherwise `null`. */
-    val seriesName: String? get() = if (books.size > 1) book.seriesName else null
-}
-
 @Serializable
 data class Reader(val id: Long, val username: String, val name: String = username, val avatarUrl: String? = null) {
     /** The profile photo as a Hardcover artwork entry, so it is prepared and cached like a cover. */

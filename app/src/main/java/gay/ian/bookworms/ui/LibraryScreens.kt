@@ -115,23 +115,10 @@ internal fun ShelfScreen(
  * The focused book's caption, shared by My Shelf and Year in Review: the format icon and title,
  * with "(Currently Reading)" for a current read, then the author, primary genre, and finish date,
  * then the user's star rating. With `comparesCommunity`, for the Hot takes sort, a book with both
- * ratings shows them side by side instead of the stars. For a series stack, `place`, the title is
- * the series name and book count, such as "The Island Cycle ×2", the date is the latest finish, and
- * the rating row stays empty.
+ * ratings shows them side by side instead of the stars.
  */
 @Composable
-internal fun BookCaption(book: Book, state: LibraryState, comparesCommunity: Boolean = false, place: ShelfItem? = null) {
-    val series = place?.seriesName
-    if (place != null && series != null) {
-        val latest = place.books.maxBy { it.finishedDate.orEmpty() }
-        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text("$series ×${place.books.size}", Modifier.heightIn(min = 22.dp), style = MaterialTheme.typography.headlineSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(listOfNotNull(book.author, book.primaryGenre, latest.finishedDate?.let(state.preferences.dateStyle::format)).joinToString("\u00A0· "),
-                style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Spacer(Modifier.height(18.dp))
-        }
-        return
-    }
+internal fun BookCaption(book: Book, state: LibraryState, comparesCommunity: Boolean = false) {
     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
         Row(Modifier.heightIn(min = 22.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
             // One icon per format; a book read in two formats shows both.
@@ -166,8 +153,7 @@ internal fun BookCaption(book: Book, state: LibraryState, comparesCommunity: Boo
  * A row of covers standing on a shelf board. When every book fits and at least 40% of the row
  * stays empty, `photo` stands in the empty space. A newly composed row starts at the book with
  * `entryKey`, and focus first enters there; afterward the row restores the cover last focused.
- * `describe` gives each cover's spoken label, and `stackSize` how many books of a series stack each
- * cover fronts.
+ * `describe` gives each cover's spoken label.
  */
 @Composable
 internal fun BookShelf(
@@ -176,7 +162,6 @@ internal fun BookShelf(
     onFocus: (Book) -> Unit = {}, compact: Boolean = false,
     photo: Int? = null, downTo: FocusRequester? = null, entryKey: String? = null,
     describe: (Book) -> String = ::coverDescription,
-    stackSize: (Book) -> Int = { 1 },
 ) {
     val list = rememberLazyListState(initialFirstVisibleItemIndex = remember { entryKey?.let { key -> books.indexOfFirst { it.key() == key }.coerceAtLeast(0) } ?: 0 })
     val entry = remember { FocusRequester() }
@@ -201,7 +186,7 @@ internal fun BookShelf(
             verticalAlignment = Alignment.Bottom,
         ) {
             items(books, key = { it.key() }) { book ->
-                CoverCard(book, state, artwork, coverHeight, onClick = { open(book) }, onFocus = { onFocus(book) }, description = describe(book), downTo = downTo, stack = stackSize(book),
+                CoverCard(book, state, artwork, coverHeight, onClick = { open(book) }, onFocus = { onFocus(book) }, description = describe(book), downTo = downTo,
                     modifier = if (entryKey != null && book.key() == entryKey) Modifier.focusRequester(entry) else Modifier)
             }
         }
@@ -227,8 +212,7 @@ private val BOARD_SHADOW = 8.dp
  *
  * Focus lifts the cover as on tvOS, with no outline: it rises 3% of its height, grows 4% from its
  * base, brightens slightly, and casts a shadow. With animations off, only the brightening and
- * shadow show. A `stack` of two or more books draws the others standing behind the cover
- * ([seriesStack]) and the count on it; they lift with it.
+ * shadow show.
  */
 @Composable
 internal fun CoverCard(
@@ -239,7 +223,6 @@ internal fun CoverCard(
     columnWidth: androidx.compose.ui.unit.Dp? = null,
     onShelf: Boolean = true,
     downTo: FocusRequester? = null,
-    stack: Int = 1,
 ) {
     val cover = artwork.cachedCover(book, state.configurations)
     // A prepared cover carries its proportions, so the card has its final size in its first frame.
@@ -275,7 +258,6 @@ internal fun CoverCard(
                     translationY = -size.height * .03f * rise
                     shadowElevation = 14.dp.toPx() * lift.value
                 }
-                .seriesStack(stack)
                 .focusProperties { if (downTo != null) down = downTo }
                 .onFocusChanged { focused = it.isFocused; if (it.isFocused) onFocus() }
                 .semantics {
@@ -283,13 +265,10 @@ internal fun CoverCard(
                     if (progressStyle != ProgressStyle.HIDDEN) book.progress?.let { stateDescription = "${(it * 100).roundToInt()} percent read" }
                 },
         ) {
-            Box(Modifier.fillMaxSize()) {
-                BookArtwork(book, state, artwork, Modifier.fillMaxSize().drawWithContent {
-                    drawContent()
-                    drawRect(Color.White.copy(alpha = .08f * lift.value))
-                }, progressStyle, cover?.path)
-                StackCount(stack)
-            }
+            BookArtwork(book, state, artwork, Modifier.fillMaxSize().drawWithContent {
+                drawContent()
+                drawRect(Color.White.copy(alpha = .08f * lift.value))
+            }, progressStyle, cover?.path)
         }
     }
 }

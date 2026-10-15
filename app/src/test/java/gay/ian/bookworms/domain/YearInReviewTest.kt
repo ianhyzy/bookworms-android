@@ -36,37 +36,16 @@ class YearInReviewTest {
     @Test fun `large years keep the highest rated books on the shelf in reading order`() {
         val books = (1..(BOOK_LIMIT + 5)).map { book(it.toLong(), "2026-01-%02d".format(it % 28 + 1), rating = if (it <= 5) 1.0 else 5.0) }
         val review = YearInReview.all(books).single()
-        val shelf = review.shelf.map { it.book }
+        val shelf = review.shelf
         assertEquals(BOOK_LIMIT, shelf.size)
         assertTrue(shelf.none { it.personalRating == 1.0 })
         assertEquals(shelf.sortedBy { it.finishedDate }, shelf.sortedWith(compareBy<Book> { it.finishedDate }.thenBy { it.id }))
     }
 
-    @Test fun `the shelf stacks two or more books of a named series at the first one's place`() {
-        fun carl(id: Long, finished: String, position: Double?) = book(id, finished).copy(seriesId = 7, seriesName = "Dungeon Crawler Carl", seriesPosition = position)
-        val review = YearInReview.all(listOf(
-            carl(1, "2026-01-05", 2.0), book(2, "2026-02-01"), carl(3, "2026-03-01", 1.0), carl(4, "2026-04-01", null),
-            // A series without a name, as in a snapshot saved before names, stays single.
-            book(5, "2026-05-01").copy(seriesId = 8), book(6, "2026-06-01").copy(seriesId = 8),
-        )).single()
-        assertEquals(listOf(listOf(3L, 1L, 4L), listOf(2L), listOf(5L), listOf(6L)), review.shelf.map { place -> place.books.map { it.id } })
-        assertEquals("Dungeon Crawler Carl", review.shelf.first().seriesName)
-        assertNull(review.shelf[1].seriesName)
-        assertEquals("Statistics still count every book", 6, review.books.size)
-    }
-
-    @Test fun `a lone book of a series stays single`() {
-        val review = YearInReview.all(listOf(book(1, "2026-01-01").copy(seriesId = 7, seriesName = "Solo"))).single()
-        assertNull(review.shelf.single().seriesName)
-    }
-
-    @Test fun `large years rank a stack by its best book`() {
-        val stacked = (1..3).map { book(it.toLong(), "2026-01-01", rating = if (it == 1) 5.0 else 1.0).copy(seriesId = 9, seriesName = "Cycle", seriesPosition = it.toDouble()) }
-        val others = (4..(BOOK_LIMIT + 6)).map { book(it.toLong(), "2026-02-01", rating = if (it <= 7) 1.0 else 4.0) }
-        val shelf = YearInReview.all(stacked + others).single().shelf
-        assertEquals(BOOK_LIMIT, shelf.size)
-        assertEquals("Cycle", shelf.first().seriesName)
-        assertTrue(shelf.drop(1).none { it.book.personalRating == 1.0 })
+    @Test fun `every book of a series stands alone on the shelf`() {
+        val carl = (1..8).map { book(it.toLong(), "2026-01-%02d".format(it)).copy(seriesId = 7, seriesName = "Dungeon Crawler Carl", seriesPosition = it.toDouble()) }
+        val review = YearInReview.all(carl + book(9, "2026-02-01")).single()
+        assertEquals((1L..9L).toList(), review.shelf.map { it.id })
     }
 
     @Test fun `records pick the longest, shortest, and highest rated with the latest finish winning ties`() {

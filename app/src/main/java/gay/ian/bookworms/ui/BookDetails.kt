@@ -226,8 +226,8 @@ private fun ReviewCard(review: CommunityReview, book: Book, revealed: Boolean, s
     }
 }
 
-/** "#3" or "#2.5", a book's place in its series, or `null` for an unknown place (NaN). */
-private fun positionLabel(position: Double) = if (position.isNaN()) null else "#${position.score()}"
+/** "#3" or "#2.5", a book's place in its series. */
+private fun positionLabel(position: Double) = "#${position.score()}"
 
 /**
  * A compact capsule in details that filters My Shelf or opens the series. TalkBack names its
@@ -453,15 +453,13 @@ private fun RatingDistribution(distribution: List<Int>, yours: Int?) {
 }
 
 /**
- * Every main book in the series on pages of two rows, opened from details, or a Year in Review
- * series stack's books. Covers come only from prepared artwork, so opening it makes no request.
- * Books you haven't read are faded; selecting a book you own calls `open`, and other books show
- * their position, year, and title only. Focus starts on `current`, labeled "This book", or on the
- * first book when it is `null`, and the pager turns the page as focus crosses its edge. `subtitle`
- * replaces the count of books read.
+ * Every main book in the series on pages of two rows, opened from details. Covers come only from
+ * prepared artwork, so opening it makes no request. Books you haven't read are faded; selecting a
+ * book you own calls `open`, and other books show their position, year, and title only. Focus
+ * starts on the current book, and the pager turns the page as focus crosses its edge.
  */
 @Composable
-internal fun SeriesPopup(series: SeriesInfo, current: Book?, state: LibraryState, artwork: ArtworkRepository, dismiss: () -> Unit, subtitle: String? = null, open: (Book) -> Unit) {
+private fun SeriesPopup(series: SeriesInfo, current: Book, state: LibraryState, artwork: ArtworkRepository, dismiss: () -> Unit, open: (Book) -> Unit) {
     val density = LocalDensity.current
     val owned = remember(state.books) { state.books.filter { Source.HARDCOVER in it.sources }.associateBy { it.id } }
     val year = remember { LocalDate.now().year }
@@ -469,20 +467,18 @@ internal fun SeriesPopup(series: SeriesInfo, current: Book?, state: LibraryState
     val columns = if (density.fontScale > 1.2f) 5 else 7
     val columnWidth = 84.dp * density.fontScale.coerceIn(1f, 1.4f)
     val pages = remember(series, columns) { series.books.chunked(columns * 2) }
-    val focusId = current?.id ?: series.books.firstOrNull()?.id
-    val pager = rememberPagerState(series.books.indexOfFirst { it.id == focusId }.coerceAtLeast(0) / (columns * 2)) { pages.size }
+    val pager = rememberPagerState(series.books.indexOfFirst { it.id == current.id }.coerceAtLeast(0) / (columns * 2)) { pages.size }
     val initialFocus = remember { FocusRequester() }
     var focusPlaced by remember { mutableStateOf(false) }
     fun read(book: Book?) = book != null && !book.isReading && (book.isRead || book.finishedDate != null)
     Dialog(onDismissRequest = dismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        // Its covers close with it, so none may become the details origin.
-        CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurface, LocalDensity provides density, LocalDetailsOrigin provides { _, _ -> }) {
+        CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurface, LocalDensity provides density) {
             val caption = LocalContentColor.current.copy(alpha = .72f)
             Column(Modifier.background(MaterialTheme.colorScheme.surface, RoundedCornerShape(22.dp)).verticalScroll(rememberScrollState())
                 .padding(horizontal = 30.dp, vertical = 20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Column(Modifier.padding(horizontal = 36.dp)) {
                     Text(series.name, style = MaterialTheme.typography.headlineSmall, modifier = Modifier.semantics { heading() })
-                    Text(subtitle ?: "${series.books.count { read(owned[it.id]) }} of ${series.books.size} read", style = MaterialTheme.typography.titleMedium, color = caption)
+                    Text("${series.books.count { read(owned[it.id]) }} of ${series.books.size} read", style = MaterialTheme.typography.titleMedium, color = caption)
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, contentDescription = null, tint = if (pager.currentPage > 0) caption else Color.Transparent)
@@ -493,18 +489,17 @@ internal fun SeriesPopup(series: SeriesInfo, current: Book?, state: LibraryState
                                 Row(horizontalArrangement = Arrangement.spacedBy(18.dp), verticalAlignment = Alignment.Top) {
                                     row.forEach { entry ->
                                         val mine = owned[entry.id]
-                                        val isCurrent = entry.id == current?.id
-                                        val focusFirst = entry.id == focusId
+                                        val isCurrent = entry.id == current.id
                                         val position = positionLabel(entry.position)
                                         Column(Modifier.width(columnWidth), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                             CoverCard(mine ?: Book(entry.id, entry.title, author = "", coverUrl = entry.coverUrl), state, artwork, 108.dp,
                                                 onClick = { mine?.let(open) }, onFocus = {}, columnWidth = 72.dp, onShelf = false,
-                                                description = listOfNotNull(position, entry.title + if (mine == null) ", not in your library" else "").joinToString(", "),
+                                                description = "$position, ${entry.title}${if (mine == null) ", not in your library" else ""}",
                                                 modifier = Modifier.testTag("series-book-${entry.id}")
                                                     .then(if (isCurrent || read(mine)) Modifier else Modifier.graphicsLayer { alpha = .4f; compositingStrategy = CompositingStrategy.ModulateAlpha })
-                                                    .then(if (focusFirst) Modifier.focusRequester(initialFocus) else Modifier))
-                                            // The pager composes covers as it lays out, so the first focused one takes focus when it first appears.
-                                            if (focusFirst) LaunchedEffect(Unit) { if (!focusPlaced) { focusPlaced = true; initialFocus.requestFocus() } }
+                                                    .then(if (isCurrent) Modifier.focusRequester(initialFocus) else Modifier))
+                                            // The pager composes covers as it lays out, so the current one takes focus when it first appears.
+                                            if (isCurrent) LaunchedEffect(Unit) { if (!focusPlaced) { focusPlaced = true; initialFocus.requestFocus() } }
                                             Text(listOfNotNull(position, entry.releaseYear?.toString()).joinToString(" · "), style = MaterialTheme.typography.labelMedium, maxLines = 1)
                                             Text(when {
                                                 isCurrent -> "This book"

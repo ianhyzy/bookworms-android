@@ -540,10 +540,9 @@ class DefaultLibraryRepository(
                 }
                 if (Destination.YEAR_IN_REVIEW in views) {
                     val years = YearInReview.all(snapshot.books)
-                    // Every book of a series stack, so the stack's pop-up shows real covers.
-                    addAll((years.firstOrNull { it.year == reviewYear } ?: years.firstOrNull())?.shelf.orEmpty().flatMap { it.books })
+                    addAll((years.firstOrNull { it.year == reviewYear } ?: years.firstOrNull())?.shelf.orEmpty())
                     // Ambient mode shows the most recent year, whichever year the view shows.
-                    if (Destination.YEAR_IN_REVIEW in snapshot.preferences.ambientDestinations) addAll(years.firstOrNull()?.shelf.orEmpty().map { it.book })
+                    if (Destination.YEAR_IN_REVIEW in snapshot.preferences.ambientDestinations) addAll(years.firstOrNull()?.shelf.orEmpty())
                 }
                 if (Destination.SHARED in views) addAll(LibraryRules.shared(social?.ownBooks.orEmpty(), social?.readerBooks?.get(reader).orEmpty(), snapshot.preferences.comparisonCount, snapshot.preferences.sharedSort).map { it.book })
                 addAll(picks.map { it.book })
