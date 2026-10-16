@@ -1,0 +1,70 @@
+# yaml-language-server: $schema=https://www.coderabbit.ai/integrations/schema.v2.json
+#
+# Review settings for the CodeRabbit GitHub app and the local `coderabbit review`
+# CLI, which reads this file from the repository root. CodeRabbit also reads
+# AGENTS.md as coding guidelines, so these instructions cover the workspace-wide
+# rules that live outside this repository and the checks that matter most.
+language: en-US
+tone_instructions: >-
+  Be brief and concrete. Lead with frame-rate, D-pad focus, legibility, and
+  book-realism problems. Skip style nits that Android lint already reports.
+
+reviews:
+  profile: chill
+  poem: false
+  in_progress_fortune: false
+  sequence_diagrams: false
+
+  # Generated, bundled, or binary content. Excluding it keeps reviews (and the
+  # trial's rate limit) on source code.
+  path_filters:
+    - "!**/build/**"
+    - "!.gradle/**"
+    - "!.kotlin/**"
+    - "!.local/**"
+    - "!gradle/wrapper/**"
+    - "!app/src/*/generated/**" # Baseline Profiles from the baselineprofile module.
+    - "!app/schemas/**" # Room schema exports.
+    - "!releases/**"
+    - "!design/**"
+    - "!docs/screenshots/**"
+    - "!**/*.png"
+    - "!**/*.jpg"
+    - "!**/*.jpeg"
+    - "!**/*.webp"
+    - "!**/*.mp4"
+    - "!**/[Rr]enders/**"
+    - "!**/[Kk]eepsakes/**"
+
+  path_instructions:
+    - path: "**/*.kt"
+      instructions: |
+        Frame rate: every screen must hold 60 fps or better on Google TV and Android TV devices. Flag:
+        - Sorting, filtering, merging, formatting, parsing, or allocation in composition that is not wrapped in `remember` or `derivedStateOf`, or that belongs in the data layer.
+        - Fast-changing state (scroll, animation, focus progress) read during composition instead of in layout or draw lambdas such as `Modifier.offset { }`, `graphicsLayer { }`, or `drawBehind`.
+        - Unstable parameters or capturing lambdas that recompose large trees, and lazy lists without stable `key`s.
+        - Network, database, image decoding, or disk work on the main thread or during focus movement; artwork must come from prepared caches.
+        - Swallowed `CancellationException`, `GlobalScope`, or coroutines that outlive their screen.
+        - Animations or "delight" effects that delay D-pad input, focus movement, or navigation, or that ignore disabled animations.
+
+        Focus: every action works with D-pad, Select, and Back. Flag focus repaired with delays or synthetic key injection, lost book focus or scroll position after details, an unreachable left drawer, and Back loops.
+
+        Legibility at TV distance: flag text sized in dp instead of sp, text below 12 sp, and text colors likely to miss WCAG 4.5:1 contrast (3:1 for large text) against their background in System, Light, and Dark appearances. Pairs and sets of colors should complement each other. Respect TalkBack and increased text size.
+
+        Privacy: Hardcover and CWA access stays read-only. Credentials stay in the Keystore-backed vault and never appear in source, logs, fixtures, or exports. Readers the user blocked are filtered wherever other readers' content appears.
+
+    - path: "app/src/main/**/*.kt"
+      instructions: |
+        Book visuals: books obey gravity. Stacked books lie flat on the book below with level top and bottom edges, with only small sideways offsets and a few degrees of yaw; flag tilt in the screen's plane, gaps, overlaps, or floating. Covers and spines keep book proportions; never squash them to fit more. Lettering stays legible: use more space or fewer columns before truncating a title. If spine lettering is added, never use Impact or any italic, oblique, or slanted face, including in fallbacks and stored designs. Generated spines and cloud sync are outside the Android scope; flag code that enables them.
+
+    - path: "app/src/test/**"
+      instructions: |
+        Tests must be deterministic and use fictional fixtures. Flag live credentials, network calls, or private reading data.
+
+    - path: "app/src/androidTest/**"
+      instructions: |
+        Tests must be deterministic and use fictional fixtures. Flag live credentials, network calls, or private reading data.
+
+  tools:
+    detekt:
+      enabled: false # The repository has no detekt configuration and uses Android lint.
