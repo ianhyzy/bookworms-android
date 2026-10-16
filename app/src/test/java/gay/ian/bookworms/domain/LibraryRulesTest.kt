@@ -223,7 +223,7 @@ class LibraryRulesTest {
         assertEquals(listOf(Destination.SHELF, Destination.YEAR_IN_REVIEW, Destination.FOLLOWING, Destination.FRIENDS_PICKS), saved.drawerViews)
         val turnedOff = saved.copy(enabledViews = saved.enabledViews - Destination.YEAR_IN_REVIEW - Destination.FRIENDS_PICKS).migrated()
         assertEquals(listOf(Destination.SHELF, Destination.FOLLOWING), turnedOff.drawerViews)
-        assertFalse(Destination.YEAR_IN_REVIEW in saved.ambientDestinations)
+        assertTrue(Destination.YEAR_IN_REVIEW in saved.ambientDestinations)
         assertTrue(Destination.FRIENDS_PICKS in saved.ambientDestinations)
         val offeredYearInReview = Preferences(enabledViews = setOf(Destination.SHELF), yearInReviewOffered = true).migrated()
         assertEquals(listOf(Destination.SHELF, Destination.FRIENDS_PICKS), offeredYearInReview.drawerViews)

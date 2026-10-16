@@ -68,21 +68,26 @@ internal fun YearInReviewScreen(state: LibraryState, years: List<YearInReview>, 
     if (picking) OptionDialog("Choose a year", years.map { it.year }, review.year, { it.toString() }, dismiss = { picking = false }) { model.selectReviewYear(it); picking = false }
 }
 
+/** The four totals, each a title, value, and detail: books read, pages, average rating, and busiest month. */
+internal fun YearInReview.totals(): List<Triple<String, String, String>> {
+    val number = NumberFormat.getIntegerInstance()
+    val pagesDetail = when (booksWithPages) {
+        0 -> "No page counts recorded"
+        books.size -> "Across every book"
+        else -> "Across $booksWithPages of ${books.size} books"
+    }
+    return listOf(
+        Triple("Books read", number.format(books.size), "Finished in $year"),
+        Triple("Pages", if (pages > 0) number.format(pages) else "—", pagesDetail),
+        Triple("Average rating", averageRating?.let { String.format(Locale.getDefault(), "%.1f", it) } ?: "—",
+            if (ratedBooks > 0) "From ${bookCount(ratedBooks)} rated" else "No ratings recorded"),
+        Triple("Busiest month", busiestMonth?.let(::monthName) ?: "—", busiestMonth?.let { bookCount(monthlyCounts[it - 1]) }.orEmpty()),
+    )
+}
+
 @Composable
 private fun Totals(review: YearInReview, modifier: Modifier) {
-    val number = NumberFormat.getIntegerInstance()
-    val pagesDetail = when (review.booksWithPages) {
-        0 -> "No page counts recorded"
-        review.books.size -> "Across every book"
-        else -> "Across ${review.booksWithPages} of ${review.books.size} books"
-    }
-    val tiles = listOf(
-        Triple("Books read", number.format(review.books.size), "Finished in ${review.year}"),
-        Triple("Pages", if (review.pages > 0) number.format(review.pages) else "—", pagesDetail),
-        Triple("Average rating", review.averageRating?.let { String.format(Locale.getDefault(), "%.1f", it) } ?: "—",
-            if (review.ratedBooks > 0) "From ${bookCount(review.ratedBooks)} rated" else "No ratings recorded"),
-        Triple("Busiest month", review.busiestMonth?.let(::monthName) ?: "—", review.busiestMonth?.let { bookCount(review.monthlyCounts[it - 1]) }.orEmpty()),
-    )
+    val tiles = review.totals()
     Row(modifier.fillMaxWidth().semantics(mergeDescendants = true) {}, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
         tiles.forEach { (title, value, detail) ->
             Column(Modifier.weight(1f).background(MaterialTheme.colorScheme.surface.copy(alpha = .85f), RoundedCornerShape(14.dp)).padding(horizontal = 14.dp, vertical = 6.dp)) {
@@ -148,7 +153,7 @@ private fun Records(review: YearInReview, modifier: Modifier) {
             Labeled(record.label) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     // The title before any subtitle truncates first, so the detail stays whole.
-                    Text(record.book.title.substringBefore(':'), Modifier.weight(1f, fill = false), style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    BookText(record.book.title.substringBefore(':'), record.book, Modifier.weight(1f, fill = false), style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text(" · ${record.detail}", style = MaterialTheme.typography.bodyMedium, maxLines = 1, softWrap = false)
                 }
             }
@@ -175,5 +180,5 @@ private fun Labeled(label: String, value: @Composable () -> Unit) {
 /** One line of [Records]; `spoken` replaces symbols in `detail` for TalkBack. */
 private class Record(val label: String, val book: Book, val detail: String, val spoken: String = detail)
 
-private fun monthName(month: Int) = Month.of(month).getDisplayName(TextStyle.FULL, Locale.getDefault())
-private fun bookCount(count: Int) = if (count == 1) "1 book" else "$count books"
+internal fun monthName(month: Int) = Month.of(month).getDisplayName(TextStyle.FULL, Locale.getDefault())
+internal fun bookCount(count: Int) = if (count == 1) "1 book" else "$count books"

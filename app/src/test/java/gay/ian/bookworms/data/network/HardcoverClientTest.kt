@@ -192,7 +192,7 @@ class HardcoverClientTest {
         owner()
         enqueue("""{"user_books":[
           {"id":1,"status_id":2,"book":{"id":42,"title":"Listening","pages":100,
-            "book_series":[{"featured":false,"position":4,"series":{"id":5}},{"featured":true,"position":2.5,"series":{"id":9007199254740991}}]},
+            "book_series":[{"featured":false,"position":4,"series":{"id":5}},{"featured":true,"position":2.5,"series":{"id":9007199254740991,"name":" A  Fictional Cycle "}}]},
            "edition":{"pages":null,"audio_seconds":44550,"reading_format":{"format":"Listened"}},
            "current_read":[{"started_at":"2026-09-22","progress":84.5,"progress_pages":null,"progress_seconds":72505,"edition":{"pages":null,"audio_seconds":85800}}]},
           {"id":2,"status_id":3,"last_read_date":"2026-01-01","book":{"id":43,"title":"Finished"},
@@ -206,12 +206,13 @@ class HardcoverClientTest {
         assertEquals(44550, reading.audioSeconds)
         assertEquals("743 minutes", reading.lengthLabel)
         assertEquals(9007199254740991L to 2.5, reading.seriesId to reading.seriesPosition)
+        assertEquals("A Fictional Cycle", reading.seriesName)
         val finished = books.getValue(43)
         assertFalse(finished.isReading)
         assertNull(finished.progress); assertNull(finished.startedDate); assertNull(finished.seriesId)
         server.takeRequest()
         val query = Json.parseToJsonElement(server.takeRequest().body.readUtf8()).jsonObject["query"]!!.jsonPrimitive.content
-        assertTrue(query.contains("current_read: user_book_reads") && query.contains("audio_seconds") && query.contains("book_series { featured position series { id } }"))
+        assertTrue(query.contains("current_read: user_book_reads") && query.contains("audio_seconds") && query.contains("book_series { featured position series { id name } }"))
         assertFalse(query.contains("mutation"))
     }
     @Test fun `another reader's current read is never kept`() = runBlocking {

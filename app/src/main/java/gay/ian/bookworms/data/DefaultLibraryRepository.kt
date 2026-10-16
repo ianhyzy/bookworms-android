@@ -497,12 +497,15 @@ class DefaultLibraryRepository(
         val snapshots = rows.mapNotNull { it.snapshot?.let { encoded -> json.decodeFromString<SourceSnapshot>(encoded) } }
         val active = snapshots.filter { snapshot -> configs.any { it.source == snapshot.source && it.enabled && it.accountId == snapshot.accountId } }
         val sample = configs.isEmpty()
-        val books = if (sample) SampleLibrary.books else LibraryRules.merge(active)
+        val merged = if (sample) SampleLibrary.books else LibraryRules.merge(active)
         val owner = configs.firstOrNull { it.source == Source.HARDCOVER && it.enabled }?.accountId
         val social = if (sample) SampleLibrary.social else (saved ?: dao.social()?.let { json.decodeFromString<SocialSnapshot>(it.payload) })?.takeIf { it.ownerId == owner }
         val settings = preferences.preferences.value.let { if (sample) it.copy(readerId = SampleLibrary.reader.id) else it }
         val series = if (sample) listOf(SampleLibrary.series) else active.filter { it.source == Source.HARDCOVER }.flatMap { it.series.orEmpty() }
         val bySeries = series.associateBy { it.id }
+        // Snapshots saved before the library query named series take the name from the saved series.
+        fun savedName(book: Book) = if (book.seriesName == null) book.seriesId?.let(bySeries::get)?.name else null
+        val books = if (merged.none { savedName(it) != null }) merged else merged.map { book -> savedName(book)?.let { book.copy(seriesName = it) } ?: book }
         // Equal values keep the published instances, so Compose keys compare by identity instead of
         // walking whole libraries on the main thread.
         mutable.update { it.copy(preferences = settings, configurations = configs, snapshots = snapshots,
@@ -538,6 +541,8 @@ class DefaultLibraryRepository(
                 if (Destination.YEAR_IN_REVIEW in views) {
                     val years = YearInReview.all(snapshot.books)
                     addAll((years.firstOrNull { it.year == reviewYear } ?: years.firstOrNull())?.shelf.orEmpty())
+                    // Ambient mode shows the most recent year, whichever year the view shows.
+                    if (Destination.YEAR_IN_REVIEW in snapshot.preferences.ambientDestinations) addAll(years.firstOrNull()?.shelf.orEmpty())
                 }
                 if (Destination.SHARED in views) addAll(LibraryRules.shared(social?.ownBooks.orEmpty(), social?.readerBooks?.get(reader).orEmpty(), snapshot.preferences.comparisonCount, snapshot.preferences.sharedSort).map { it.book })
                 addAll(picks.map { it.book })

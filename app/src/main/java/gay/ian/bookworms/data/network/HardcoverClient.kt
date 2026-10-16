@@ -309,6 +309,7 @@ class HardcoverClient(
                 isReading = reading, startedDate = current?.string("started_at"),
                 progress = progress(current, row.obj("edition")?.int("pages") ?: source.int("pages"), row.obj("edition")?.int("audio_seconds")),
                 seriesId = series?.obj("series")?.long("id"), seriesPosition = series?.double("position")?.takeIf { it.isFinite() && it >= 0 },
+                seriesName = series?.obj("series")?.string("name")?.collapseWhitespace()?.takeIf { it.isNotEmpty() },
             )
         }
 
@@ -403,7 +404,7 @@ class HardcoverClient(
               user_books(where: {user_id: {_eq: ${ '$' }user}}, order_by: {id: asc}, limit: 100, offset: ${ '$' }offset) {
                 id last_read_date rating status_id
                 book { id title description pages release_year cached_contributors cached_tags rating ratings_count ratings_distribution image { url width height }
-                  book_series { featured position series { id } }
+                  book_series { featured position series { id name } }
                   editions(where: {image_id: {_is_null: false}, _or: [{language_id: {_is_null: true}}, {language: {code2: {_eq: ${ '$' }language}}}]},
                     order_by: {users_count: desc}, limit: 5) { image { url width height } } }
                 edition { id pages audio_seconds image { url width height } reading_format { format } language { code2 } }

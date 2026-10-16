@@ -83,7 +83,7 @@ internal data class DisplayCollections(
     val mine: List<RatedBook> = emptyList(),
     val theirs: List<RatedBook> = emptyList(),
     val shared: List<SharedRead> = emptyList(),
-    /** Year in Review statistics for every year with a finished book, most recent first. */
+    /** Year in Review statistics for every year with a finished book, most recent first; empty while neither the drawer nor ambient mode uses the view. */
     val years: List<YearInReview> = emptyList(),
     /** Friends' Picks in ranked order; empty while neither the drawer nor ambient mode uses the view. */
     val picks: List<FriendPick> = emptyList(),
@@ -101,11 +101,12 @@ internal data class DisplayCollections(
         preferences.ambientDestinations.any { target ->
             when (target) {
                 Destination.SHELF -> shelf.isNotEmpty()
+                Destination.YEAR_IN_REVIEW -> years.isNotEmpty()
                 Destination.FOLLOWING -> !social?.activities.isNullOrEmpty()
                 Destination.COMPARISON -> mine.isNotEmpty() || theirs.isNotEmpty()
                 Destination.SHARED -> shared.isNotEmpty()
                 Destination.FRIENDS_PICKS -> picks.isNotEmpty()
-                Destination.YEAR_IN_REVIEW, Destination.AMBIENT, Destination.SETTINGS -> false
+                Destination.AMBIENT, Destination.SETTINGS -> false
             }
         }
 }
@@ -268,7 +269,8 @@ fun BookwormsApp(repository: LibraryRepository, artwork: ArtworkRepository, hard
     }
     MaterialTheme(colorScheme = colors, typography = typography) {
       CompositionLocalProvider(LocalContentColor provides colors.onBackground, LocalMotionEnabled provides accessibility.animations,
-          LocalAccessibilityPreferences provides accessibility, LocalShelfColor provides shelfColor(dark, state.preferences.woodBackground)) {
+          LocalAccessibilityPreferences provides accessibility, LocalShelfColor provides shelfColor(dark, state.preferences.woodBackground),
+          LocalBookTextGround provides bookTextGround(dark, state.preferences.woodBackground)) {
         Box(Modifier.fillMaxSize().onPreviewKeyEvent { event ->
             if (suppressedKey == event.key) {
                 if (event.type == KeyEventType.KeyUp) suppressedKey = null
@@ -466,7 +468,7 @@ internal fun LibraryState.displayCollections(preparedFor: Any?, today: LocalDate
         LibraryRules.comparison(theirs, preferences),
         LibraryRules.shared(social?.ownBooks.orEmpty(), theirs, preferences.comparisonCount, preferences.sharedSort),
         // Year in Review uses every enabled source's books, ignoring the shelf's collection and count.
-        years = if (Destination.YEAR_IN_REVIEW in preferences.enabledViews) YearInReview.all(books) else emptyList(),
+        years = if (Destination.YEAR_IN_REVIEW in preferences.activeViews) YearInReview.all(books) else emptyList(),
         picks = if (Destination.FRIENDS_PICKS in preferences.activeViews) social?.let { LibraryRules.friendPicks(it) }.orEmpty() else emptyList(),
         // From every enabled source's books, like Year in Review, not the shelf's selection.
         onThisDay = if (Destination.SHELF in preferences.ambientDestinations) finishedOnThisDay(books, today).take(ON_THIS_DAY_LIMIT) else emptyList(),
@@ -475,6 +477,17 @@ internal fun LibraryState.displayCollections(preparedFor: Any?, today: LocalDate
         preferences = preferences,
         preparedFor = preparedFor,
     )
+}
+
+/**
+ * The ground [BookText] fits House of Leaves' blue to on the browsing views: in the dark appearance
+ * the lightest one, the surface variant; in the light one the darkest, the oak wall's lower end or,
+ * without wood, the surface variant.
+ */
+private fun bookTextGround(dark: Boolean, wood: Boolean) = when {
+    dark -> HouseOfLeaves.DARK_GROUND
+    wood -> Color(0xFFC4AB8A)
+    else -> Color(0xFFE0D6C8)
 }
 
 internal fun Destination.title(): String = when (this) {

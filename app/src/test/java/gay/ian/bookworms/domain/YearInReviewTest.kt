@@ -36,9 +36,16 @@ class YearInReviewTest {
     @Test fun `large years keep the highest rated books on the shelf in reading order`() {
         val books = (1..(BOOK_LIMIT + 5)).map { book(it.toLong(), "2026-01-%02d".format(it % 28 + 1), rating = if (it <= 5) 1.0 else 5.0) }
         val review = YearInReview.all(books).single()
-        assertEquals(BOOK_LIMIT, review.shelf.size)
-        assertTrue(review.shelf.none { it.personalRating == 1.0 })
-        assertEquals(review.shelf.sortedBy { it.finishedDate }, review.shelf.sortedWith(compareBy<Book> { it.finishedDate }.thenBy { it.id }))
+        val shelf = review.shelf
+        assertEquals(BOOK_LIMIT, shelf.size)
+        assertTrue(shelf.none { it.personalRating == 1.0 })
+        assertEquals(shelf.sortedBy { it.finishedDate }, shelf.sortedWith(compareBy<Book> { it.finishedDate }.thenBy { it.id }))
+    }
+
+    @Test fun `every book of a series stands alone on the shelf`() {
+        val carl = (1..8).map { book(it.toLong(), "2026-01-%02d".format(it)).copy(seriesId = 7, seriesName = "Dungeon Crawler Carl", seriesPosition = it.toDouble()) }
+        val review = YearInReview.all(carl + book(9, "2026-02-01")).single()
+        assertEquals((1L..9L).toList(), review.shelf.map { it.id })
     }
 
     @Test fun `records pick the longest, shortest, and highest rated with the latest finish winning ties`() {
