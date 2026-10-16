@@ -39,7 +39,7 @@ Future beta builds arrive as ordinary Play Store updates.
 
 ## Step 4: Connect your library
 
-Open Bookworms on your TV. On first launch, it asks you to sign in to Hardcover. To add a CWA library, open **Settings**.
+Open Bookworms on your TV. On first launch, choose **Connect Hardcover** to show your library, or **Explore sample library** to look around first; you can connect later from **Settings** in the side menu. To add a CWA library, open **Settings**.
 
 Bookworms has read-only access to your libraries. It never changes your shelves, ratings, or reviews. It stores credentials only on your TV, and it includes no analytics or advertising.
 
