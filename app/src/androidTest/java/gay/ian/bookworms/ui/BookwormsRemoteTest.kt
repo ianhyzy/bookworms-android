@@ -721,6 +721,25 @@ class BookwormsRemoteTest {
         compose.waitUntil(5_000) { repository.state.value.preferences.progressStyle == ProgressStyle.HORIZONTAL }
     }
 
+    @Test fun choosingAllBooksKeepsFocusWhenTheEmptyOwnedChipDisappears() {
+        repository.state.value = repository.state.value.let { state ->
+            state.copy(books = state.books.map { it.copy(isOwned = false) }, preferences = state.preferences.copy(collection = gay.ian.bookworms.domain.Collection.OWNED))
+        }
+        launch()
+        openSettingsSection("Shelf")
+        val chips = listOf("Default", "Owned", "All books")
+        reachFocusWithDpad(chips.map { hasText(it) }.reduce { any, next -> any or next } and isFocused())
+        val focused = chips.single { runCatching { compose.onNode(hasText(it) and isFocused()).assertExists() }.isSuccess }
+        repeat(chips.lastIndex - chips.indexOf(focused)) { press { pressDPadRight() } }
+        compose.onNode(hasText("All books") and isFocused()).assertExists()
+        press { pressDPadCenter() }
+        compose.waitUntil(5_000) { repository.state.value.preferences.collection == gay.ian.bookworms.domain.Collection.ALL }
+        compose.waitForIdle()
+        // Owned can only be empty now, so it leaves the row; the chosen chip keeps focus.
+        compose.onNodeWithText("Owned").assertDoesNotExist()
+        compose.onNode(hasText("All books") and isFocused()).assertExists()
+    }
+
     @Test fun sourcesDisconnectHardcoverAfterConfirmationKeepsFocusOnTheAccountButton() {
         repository.state.value = repository.state.value.copy(sample = false, configurations = listOf(SourceConfiguration(Source.HARDCOVER, "7", username = "fictional-reader")))
         launch()

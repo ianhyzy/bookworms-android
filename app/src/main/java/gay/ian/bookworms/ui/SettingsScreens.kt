@@ -242,7 +242,8 @@ internal fun <T> ChoiceRow(title: String?, choices: List<T>, selected: T, label:
     title?.let { Text(it, style = MaterialTheme.typography.titleSmall) }
     FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         choices.forEach { choice ->
-            FilterChip(selected = choice == selected, onClick = { choose(choice) }) { Text(label(choice)) }
+            // Keyed so a chip keeps its focus when choosing it removes an earlier chip, such as Owned.
+            key(choice) { FilterChip(selected = choice == selected, onClick = { choose(choice) }) { Text(label(choice)) } }
         }
     }
 }
