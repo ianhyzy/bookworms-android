@@ -110,7 +110,10 @@ internal fun SettingsScreen(state: LibraryState, model: BookwormsViewModel, busy
                     }
                     SettingsSection.SHELF -> Columns({
                         SettingLabel("Collection", "Choose which books appear. Default and All books lead with up to ${LibraryRules.READING_LIMIT} current reads; Default then shows read books.")
-                        ChoiceRow(null, gay.ian.bookworms.domain.Collection.entries, prefs.collection, { it.label() }) { choice -> model.preferences { it.copy(collection = choice) } }
+                        // Only CWA marks books owned, so Owned is offered only when it would show something or is already chosen.
+                        val owned = remember(state.books) { state.books.any { it.isOwned } }
+                        val collections = gay.ian.bookworms.domain.Collection.entries.filter { it != gay.ian.bookworms.domain.Collection.OWNED || owned || prefs.collection == it }
+                        ChoiceRow(null, collections, prefs.collection, { it.label() }) { choice -> model.preferences { it.copy(collection = choice) } }
                         SettingLabel("Order", "Unknown dates, ratings, and lengths stay last in either order.")
                         ChoiceRow(null, Sort.entries, prefs.sort, { it.label() }) { choice -> model.preferences { it.copy(sort = choice) } }
                         ToggleRow("Reverse order", prefs.reversed) { model.preferences { it.copy(reversed = !it.reversed) } }

@@ -68,6 +68,8 @@ class HardcoverClient(
         val owner = verify(token)
         val books = linkedMapOf<Long, Book>()
         pages(LIBRARY, owner.id, token, maximumPages = 100, language = language) { row ->
+            // Status 6 is Hardcover's Ignored shelf: books the reader chose never to see.
+            if (row.int("status_id") == 6) return@pages
             val book = libraryBook(row, language, own = true)
             val previous = books[book.id]
             if (previous == null || (book.finishedDate ?: "") > (previous.finishedDate ?: "")) books[book.id] = book

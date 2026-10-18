@@ -188,6 +188,14 @@ class HardcoverClientTest {
         assertEquals("https://images.test/base.jpg", book.alternateCoverUrl)
         assertEquals(4.5, book.personalRating)
     }
+    @Test fun `library leaves out books on the Ignored shelf`() = runBlocking {
+        owner()
+        enqueue("""{"user_books":[
+          {"id":1,"status_id":1,"book":{"id":42,"title":"Want to Read"}},
+          {"id":2,"status_id":6,"last_read_date":"2025-01-01","book":{"id":44,"title":"Ignored"}}
+        ]}""")
+        assertEquals(listOf(42L), client.library(token).map { it.id })
+    }
     @Test fun `library reads audio length, current reads, and featured series from one fixed document`() = runBlocking {
         owner()
         enqueue("""{"user_books":[
