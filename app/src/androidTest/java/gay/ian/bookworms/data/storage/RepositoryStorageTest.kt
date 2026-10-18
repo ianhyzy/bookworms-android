@@ -173,6 +173,37 @@ class RepositoryStorageTest {
         repository.connectHardcover("same fixture")
         assertFalse(repository.state.value.configurations.single().requiresVerification)
         assertEquals("same fixture", credentials.values[Source.HARDCOVER])
+        // The new login starts a new count, so one failed read doesn't ask again.
+        credentials.readFailure = java.io.IOException("Fictional vault failure")
+        time += DefaultLibraryRepository.FRESHNESS
+        repository.refresh()
+        assertFalse(repository.state.value.configurations.single().requiresVerification)
+    }
+    @Test fun socialSyncAsksToReconnectWhenTheVaultStaysUnreadable() = runBlocking {
+        repository.connectHardcover("fixture")
+        repository.updatePreferences(shelfOnly.copy(enabledViews = setOf(Destination.SHELF, Destination.FOLLOWING)))
+        assertNotNull(repository.state.value.social)
+        credentials.readFailure = java.io.IOException("Fictional vault failure")
+        time += DefaultLibraryRepository.FRESHNESS
+        // The library and social syncs of one refresh count as one failed read.
+        repository.refresh()
+        assertFalse(repository.state.value.configurations.single().requiresVerification)
+        // A social-only refresh, such as after a view change, is the next sync.
+        repository.refresh(socialOnly = true)
+        assertTrue(repository.state.value.configurations.single().requiresVerification)
+        assertNull(repository.state.value.social)
+        assertEquals("fixture", credentials.values[Source.HARDCOVER])
+    }
+    @Test fun socialSyncAsksToReconnectWhenHardcoverEndedTheLogin() = runBlocking {
+        val renewing = createRepository()
+        connectRenewableLogin(renewing)
+        val saved = credentials.values.getValue(Source.HARDCOVER)
+        // Turning on a view syncs only social data, with the library still fresh.
+        renewing.updatePreferences(shelfOnly.copy(enabledViews = setOf(Destination.SHELF, Destination.FOLLOWING)))
+        assertTrue(renewing.state.value.configurations.single().requiresVerification)
+        assertEquals(listOf("fixture-access-1"), source.libraryTokens)
+        assertEquals(0, source.socialCalls)
+        assertEquals(saved, credentials.values[Source.HARDCOVER])
     }
     @Test fun loginNeedingVerificationReconnectsOnlyItsOwnAccount() = runBlocking {
         repository.connectHardcover("fixture")
