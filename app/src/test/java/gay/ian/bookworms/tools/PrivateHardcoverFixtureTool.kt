@@ -123,8 +123,10 @@ object PrivateHardcoverFixtureTool {
         // Following and the feed leave out blocked readers; a block list that cannot load fails them, never unfiltered.
         val following = loadOrEmpty<Reader>("following", warnings) { client.following(token, owner.id) }
         val activities = loadOrEmpty<Activity>("activities", warnings) { client.activities(token, owner.id) }
-        val ownBooks = loadOrEmpty<RatedBook>("ownBooks", warnings) { client.ratedBooks(token, owner.id) }
+        val rated = loadOrEmpty<RatedBook>("ownBooks", warnings) { client.ratedBooks(token, owner.id) }
         val ignored = loadOrEmpty<Long>("ignoredBooks", warnings) { client.ignoredBooks(token, owner.id).toList() }
+        // As in the app, the own library counts as synced only with its Ignored shelf, so Friends' Picks stays empty without it.
+        val ownBooks = if (ignored.succeeded) rated else LoadResult(emptyList(), false)
         val selectedValue = System.getenv("BOOKWORMS_HARDCOVER_READER_ID")
         val selectedId = if (selectedValue != null) {
             selectedValue.toLongOrNull()?.takeIf { id -> id > 0 && following.values.any { it.id == id } }
