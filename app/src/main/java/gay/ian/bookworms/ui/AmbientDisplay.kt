@@ -176,10 +176,12 @@ internal fun AmbientDisplay(state: LibraryState, data: DisplayCollections, artwo
             }
             Text("Press a direction, Select, or Back to return", color = Color(0xFF817A6E), style = MaterialTheme.typography.labelMedium)
         }
-        // Drifts with the content for the same burn-in protection.
+        // The white code is the brightest patch on screen, so it alternates between the top and bottom
+        // of its strip each minute, with the content change, and drifts with the content.
         profile?.let { url ->
             ScanToOpen(url, "@$owner on Hardcover", "QR code that opens $owner's Hardcover profile",
-                Modifier.align(Alignment.BottomEnd).padding(end = 48.dp, bottom = 32.dp).offset { IntOffset(step.first.dp.roundToPx(), step.second.dp.roundToPx()) },
+                Modifier.align(if (minute % 2 == 0) Alignment.BottomEnd else Alignment.TopEnd).padding(end = 48.dp, top = 32.dp, bottom = 32.dp)
+                    .offset { IntOffset(step.first.dp.roundToPx(), step.second.dp.roundToPx()) },
                 size = PROFILE_CODE_SIZE, captionColor = Color(0xFFBBAF9B))
         }
       }
