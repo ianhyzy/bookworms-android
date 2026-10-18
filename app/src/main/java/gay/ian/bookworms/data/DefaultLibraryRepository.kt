@@ -44,6 +44,8 @@ class DefaultLibraryRepository(
     private var generation = 0L
     private var lastManual = 0L
     private val socialFailures = mutableMapOf<String, SocialFailure>()
+    /** Sources whose saved login the last sync couldn't read from the vault. Used only by [performRefresh], which runs one at a time. */
+    private val unreadableVaults = mutableSetOf<Source>()
 
     override suspend fun initialize() = initialize(prepareArtwork = true)
 
@@ -93,9 +95,10 @@ class DefaultLibraryRepository(
                 if (!manual && old != null && now() - old.syncedAt in 0 until FRESHNESS) continue
                 if (!manual && row.failedAt != 0L && now() - row.failedAt in 0 until FAILURE_BACKOFF) continue
                 try {
-                    val secret = (if (config.source == Source.HARDCOVER) session.token() else credentials.read(config.source)) ?: throw SourceFailure(
+                    val secret = secret(config.source) ?: throw SourceFailure(
                         SourceFailure.Kind.AUTHENTICATION, "Reconnect this source to refresh its library.",
                     )
+                    unreadableVaults -= config.source
                     val (books, series) = when (config.source) {
                         Source.HARDCOVER -> {
                             val reader = hardcover.verify(secret)
@@ -114,7 +117,10 @@ class DefaultLibraryRepository(
                 catch (failure: Exception) {
                     mutations.withLock {
                         if (generation != expected) return
-                        val invalidAccount = failure is AccountMismatch || (failure as? SourceFailure)?.kind == SourceFailure.Kind.AUTHENTICATION
+                        // A vault that may be briefly unavailable, such as after boot, gets one more sync; one that
+                        // stays unreadable asks to reconnect, and the new login replaces it. The secret stays saved.
+                        val unreadable = failure is UnreadableVault && !unreadableVaults.add(config.source)
+                        val invalidAccount = failure is AccountMismatch || (failure as? SourceFailure)?.kind == SourceFailure.Kind.AUTHENTICATION || unreadable
                         dao.putSource(row.copy(failedAt = now(), configuration = if (invalidAccount)
                             json.encodeToString(config.copy(requiresVerification = true)) else row.configuration))
                         if (invalidAccount) {
@@ -129,6 +135,13 @@ class DefaultLibraryRepository(
             prepareArtwork()
         } finally { mutable.update { it.copy(isRefreshing = false) } }
     }
+
+    /** The saved secret, with a Hardcover login renewed when due; a vault that fails to read throws [UnreadableVault]. */
+    private suspend fun secret(source: Source): String? =
+        try { if (source == Source.HARDCOVER) session.token() else credentials.read(source) }
+        catch (failure: SourceFailure) { throw failure }
+        catch (cancelled: CancellationException) { throw cancelled }
+        catch (failure: Exception) { throw UnreadableVault(failure) }
 
     private suspend fun refreshSocial(expected: Long, manual: Boolean) {
         val current = mutable.value
@@ -171,7 +184,7 @@ class DefaultLibraryRepository(
         }
         if (socialViews.isEmpty()) return retainReaders(emptyMap())
         // A login Hardcover ended is reported here; the next library sync asks to reconnect.
-        val token = try { session.token() } catch (cancelled: CancellationException) { throw cancelled }
+        val token = try { secret(Source.HARDCOVER) } catch (cancelled: CancellationException) { throw cancelled }
             catch (failure: Exception) { mutable.update { it.copy(message = safeMessage(failure, Source.HARDCOVER)) }; return } ?: return
         suspend fun load(
             dataset: String,
@@ -369,7 +382,8 @@ class DefaultLibraryRepository(
         mutateAccounts {
             if (generation != expected) throw CancellationException("A newer connection superseded this one")
             val oldRow = dao.sources().firstOrNull { it.source == config.source.name }
-            val oldSecret = credentials.read(config.source)
+            // A vault that can't be read must not keep the new login from replacing it.
+            val oldSecret = try { credentials.read(config.source) } catch (_: Exception) { null }
             artwork.invalidate(config.source)
             // A process death between vault and Room commits must never pair a new password
             // with the previous server. The old snapshot stays readable but cannot make requests.
@@ -384,7 +398,8 @@ class DefaultLibraryRepository(
                     if (config.source == Source.HARDCOVER) dao.clearSocial()
                 }
             } catch (failure: Exception) {
-                // Restore the vault before removing the durable verification guard.
+                // Restore the vault before removing the durable verification guard. A secret that couldn't
+                // be read is removed rather than restored.
                 if (oldSecret == null) credentials.remove(config.source) else credentials.write(config.source, oldSecret)
                 if (oldRow == null) dao.deleteSource(config.source.name) else dao.putSource(oldRow)
                 publish()
@@ -597,6 +612,7 @@ class DefaultLibraryRepository(
     private fun safeMessage(failure: Exception, source: Source): String {
         val name = if (source == Source.HARDCOVER) "Hardcover" else "CWA"
         if (failure is AccountMismatch) return "This source belongs to a different account. Disconnect it before connecting another account."
+        if (failure is UnreadableVault) return "Bookworms couldn't read the saved $name login on this TV. Previously saved books remain available."
         return when ((failure as? SourceFailure)?.kind) {
             SourceFailure.Kind.AUTHENTICATION -> "Reconnect $name to refresh. Previously saved books remain available."
             SourceFailure.Kind.PERMISSION -> "$name denied access to this data. Previously saved books remain available."
@@ -609,6 +625,8 @@ class DefaultLibraryRepository(
     }
     private data class SocialFailure(val at: Long, val message: String, val views: Set<Destination>, val blocksRefresh: Boolean)
     private class AccountMismatch : Exception()
+    /** The vault failed to read a source's saved login for a reason other than its absence. */
+    private class UnreadableVault(cause: Exception) : Exception(cause)
     companion object {
         const val FRESHNESS = 24 * 60 * 60 * 1000L
         const val FAILURE_BACKOFF = 5 * 60 * 1000L

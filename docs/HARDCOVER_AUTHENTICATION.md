@@ -30,7 +30,7 @@ Hardcover documents device-link access tokens as lasting one week and refresh to
 
 Personal access tokens, and links saved before Bookworms kept refresh tokens, have no refresh token. Reconnect once Hardcover rejects them.
 
-A saved login that the TV can't read for a reason that may pass, such as Android Keystore being briefly unavailable, stays saved; that sync fails and a later one tries again. Only a login whose encryption key is gone or no longer matches is deleted, and Sources then asks to reconnect.
+A saved login that the TV can't read for a reason that may pass, such as Android Keystore being briefly unavailable, stays saved; that sync fails and says the TV couldn't read the saved login. If the next sync before the app closes can't read it either, Sources asks to reconnect, and the new login replaces the unreadable one. Only a login whose encryption key is gone or no longer matches is deleted, and Sources then asks to reconnect.
 
 If Hardcover rejects the saved login during a sync and can't renew it, or Bookworms cannot confirm that the login belongs to the saved account, Sources says the login needs verification and offers **Reconnect Hardcover**, which opens the same card with a reminder to sign in again with the same Hardcover account. **Disconnect Hardcover** stays available beside it. The saved login stays until a new link replaces it or you disconnect. **Sync now** is unavailable until you sign in again, unless another enabled source can sync.
 

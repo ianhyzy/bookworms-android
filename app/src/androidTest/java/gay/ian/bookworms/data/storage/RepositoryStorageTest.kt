@@ -117,6 +117,23 @@ class RepositoryStorageTest {
         assertNull(credentials.read(Source.HARDCOVER))
         assertTrue(Source.HARDCOVER in artwork.invalidated)
     }
+    @Test fun vaultThatStaysUnreadableAsksToReconnectAndTheNewLoginReplacesIt() = runBlocking {
+        repository.connectHardcover("fixture")
+        credentials.readFailure = java.io.IOException("Fictional vault failure")
+        time += DefaultLibraryRepository.FRESHNESS
+        repository.refresh()
+        // One failure may pass, such as right after boot, so the source keeps syncing and its login stays saved.
+        assertFalse(repository.state.value.configurations.single().requiresVerification)
+        assertTrue(repository.state.value.message!!.contains("couldn't read the saved Hardcover login"))
+        time += DefaultLibraryRepository.FAILURE_BACKOFF
+        repository.refresh()
+        assertTrue(repository.state.value.configurations.single().requiresVerification)
+        assertEquals("fixture", credentials.values[Source.HARDCOVER])
+        // Reconnecting reads the old login for rollback; an unreadable one doesn't stop the new login.
+        repository.connectHardcover("same fixture")
+        assertFalse(repository.state.value.configurations.single().requiresVerification)
+        assertEquals("same fixture", credentials.values[Source.HARDCOVER])
+    }
     @Test fun loginNeedingVerificationReconnectsOnlyItsOwnAccount() = runBlocking {
         repository.connectHardcover("fixture")
         // The saved login now belongs to another reader, so sync marks the source for verification.
@@ -416,10 +433,12 @@ class RepositoryStorageTest {
         assertEquals(books.first().description, restarted.state.value.books.first { it.id == 1L }.description)
     }
     private class FakeCredentials : CredentialRepository {
-        private val values = mutableMapOf<Source, String>()
+        val values = mutableMapOf<Source, String>()
         var afterWrite: suspend () -> Unit = {}
-        override suspend fun read(source: Source) = values[source]
-        override suspend fun write(source: Source, secret: String) { values[source] = secret; afterWrite() }
+        /** Thrown by every read until a write replaces the secret, like a vault whose key no longer opens it. */
+        var readFailure: Exception? = null
+        override suspend fun read(source: Source) = readFailure?.let { throw it } ?: values[source]
+        override suspend fun write(source: Source, secret: String) { values[source] = secret; readFailure = null; afterWrite() }
         override suspend fun remove(source: Source) { values.remove(source) }
     }
     private class FakeArtwork : ArtworkRepository {
