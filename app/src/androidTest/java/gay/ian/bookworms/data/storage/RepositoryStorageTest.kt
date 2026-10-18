@@ -356,6 +356,28 @@ class RepositoryStorageTest {
         repository.refresh()
         assertTrue(repository.state.value.socialErrors.isEmpty())
     }
+    @Test fun failedIgnoredShelfFailsTheOwnLibraryInsteadOfReadingAsEmpty() = runBlocking {
+        repository.connectHardcover("fixture")
+        source.ignoredFailure = SourceFailure(SourceFailure.Kind.NETWORK, "private fixture detail")
+        repository.updatePreferences(shelfOnly.copy(enabledViews = setOf(Destination.SHELF, Destination.FRIENDS_PICKS)))
+        // Reader 8 rated book 1 highly, but without the Ignored shelf no pick can show.
+        assertEquals(0L, repository.state.value.social!!.ownBooksSyncedAt)
+        assertTrue(LibraryRules.friendPicks(repository.state.value.social!!).isEmpty())
+        assertEquals(setOf(Destination.FRIENDS_PICKS), repository.state.value.socialErrors.keys)
+        source.ignoredFailure = null
+        source.ignored = setOf(1)
+        time += DefaultLibraryRepository.FRESHNESS
+        repository.refresh()
+        val synced = repository.state.value.social!!
+        assertEquals(setOf(1L), synced.ignoredBooks)
+        // A later failure keeps the previous library and Ignored shelf together.
+        source.ignoredFailure = SourceFailure(SourceFailure.Kind.NETWORK, "private fixture detail")
+        time += DefaultLibraryRepository.FRESHNESS
+        repository.refresh()
+        assertEquals(synced.ownBooksSyncedAt, repository.state.value.social!!.ownBooksSyncedAt)
+        assertEquals(setOf(1L), repository.state.value.social!!.ignoredBooks)
+        assertTrue(LibraryRules.friendPicks(repository.state.value.social!!).isEmpty())
+    }
     @Test fun failedSeriesRequestKeepsTheSameAccountsSeriesQuietly() = runBlocking {
         source.books = listOf(Book(1, "Fictional series book", isRead = true, seriesId = 5, seriesPosition = 1.0))
         source.series = listOf(SeriesInfo(5, "Fictional cycle", listOf(SeriesInfo.SeriesBook(1, "Fictional series book", 1.0), SeriesInfo.SeriesBook(2, "Fictional sequel", 2.0))))
@@ -539,5 +561,8 @@ class RepositoryStorageTest {
             ratedFailures[readerId]?.let { throw it }
             return rated
         }
+        var ignored = emptySet<Long>()
+        var ignoredFailure: Exception? = null
+        override suspend fun ignoredBooks(token: String, ownerId: Long): Set<Long> { ignoredFailure?.let { throw it }; return ignored }
     }
 }

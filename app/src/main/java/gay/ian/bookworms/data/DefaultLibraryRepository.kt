@@ -267,10 +267,9 @@ class DefaultLibraryRepository(
             denied = { it.copy(ownBooks = emptyList(), ignoredBooks = emptySet(), ownBooksSyncedAt = 0) },
         ) {
             val books = hardcover.ratedBooks(token, config.accountId.toLong())
-            // Like series, the Ignored shelf only refines Friends' Picks, so a failure keeps the last one.
-            val ignored = try { hardcover.ignoredBooks(token, config.accountId.toLong()) }
-                catch (cancelled: CancellationException) { throw cancelled }
-                catch (_: Exception) { social.ignoredBooks }
+            // Friends' Picks trusts the Ignored shelf once ownBooksSyncedAt is set, so a failure fails this
+            // dataset and keeps the previous pair rather than saving a library without it.
+            val ignored = hardcover.ignoredBooks(token, config.accountId.toLong())
             persist(social.copy(ownBooks = books, ignoredBooks = ignored, ownBooksSyncedAt = now(), syncedAt = now()))
         }) return
         // Comparison views open on the first followed reader until the user chooses one.
