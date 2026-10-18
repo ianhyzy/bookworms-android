@@ -239,6 +239,8 @@ data class SocialSnapshot(
     val following: List<Reader> = emptyList(),
     val activities: List<Activity> = emptyList(),
     val ownBooks: List<RatedBook> = emptyList(),
+    /** Books on the reader's Ignored shelf, synced with [ownBooks]; empty in snapshots saved before it was. */
+    val ignoredBooks: Set<Long> = emptySet(),
     val readerBooks: Map<Long, List<RatedBook>> = emptyMap(),
     val syncedAt: Long = 0,
     val followingSyncedAt: Long = 0,

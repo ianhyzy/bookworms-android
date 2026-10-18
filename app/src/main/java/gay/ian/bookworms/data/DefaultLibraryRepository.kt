@@ -264,10 +264,14 @@ class DefaultLibraryRepository(
         }) return
         if ((comparisonViews + pickViews).isNotEmpty() && !load(
             "own", social.ownBooksSyncedAt, comparisonViews + pickViews,
-            denied = { it.copy(ownBooks = emptyList(), ownBooksSyncedAt = 0) },
+            denied = { it.copy(ownBooks = emptyList(), ignoredBooks = emptySet(), ownBooksSyncedAt = 0) },
         ) {
             val books = hardcover.ratedBooks(token, config.accountId.toLong())
-            persist(social.copy(ownBooks = books, ownBooksSyncedAt = now(), syncedAt = now()))
+            // Like series, the Ignored shelf only refines Friends' Picks, so a failure keeps the last one.
+            val ignored = try { hardcover.ignoredBooks(token, config.accountId.toLong()) }
+                catch (cancelled: CancellationException) { throw cancelled }
+                catch (_: Exception) { social.ignoredBooks }
+            persist(social.copy(ownBooks = books, ignoredBooks = ignored, ownBooksSyncedAt = now(), syncedAt = now()))
         }) return
         // Comparison views open on the first followed reader until the user chooses one.
         val reader = mutations.withLock {

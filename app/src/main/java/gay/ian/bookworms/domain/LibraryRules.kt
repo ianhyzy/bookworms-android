@@ -97,14 +97,14 @@ object LibraryRules {
 
     /**
      * Books followed readers rated at least [PICK_MINIMUM_RATING] in their synced libraries or the
-     * feed, which replaces the same reader's library rating. Books the reader finished or marked read
-     * are left out; their other shelves, such as Want to Read, stay. Ranked by fans, then average
-     * rating, title, and ID. Empty until the reader's own library has synced, because read books
-     * could not otherwise be left out.
+     * feed, which replaces the same reader's library rating. Books the reader finished, marked read,
+     * or put on the Ignored shelf are left out; their other shelves, such as Want to Read, stay.
+     * Ranked by fans, then average rating, title, and ID. Empty until the reader's own library has
+     * synced, because read books could not otherwise be left out.
      */
     fun friendPicks(social: SocialSnapshot, limit: Int = BOOK_LIMIT): List<FriendPick> {
         if (social.ownBooksSyncedAt == 0L) return emptyList()
-        val read = social.ownBooks.filter { it.readAt != null || it.book.isRead }.map { it.book.id }.toSet()
+        val read = social.ownBooks.filter { it.readAt != null || it.book.isRead }.map { it.book.id }.toSet() + social.ignoredBooks
         val following = social.following.associateBy { it.id }
         val ratings = linkedMapOf<Long, MutableMap<Long, Double>>()
         val books = hashMapOf<Long, Book>()
@@ -152,7 +152,8 @@ object LibraryRules {
     }
 
     /**
-     * Followed readers whose synced libraries hold `book`, highest rated first, then by name. The TV
+     * Followed readers whose synced libraries show they finished or marked read `book`, highest rated
+     * first, then by name; a rating alone, such as on a book they didn't finish, doesn't count. The TV
      * keeps the selected comparison reader's library and, for Friends' Picks, up to
      * [PICK_READER_LIMIT] more, and a library kept only for Friends' Picks holds just that reader's
      * books rated [PICK_MINIMUM_RATING] or higher, without reviews. Readers outside those
@@ -163,7 +164,7 @@ object LibraryRules {
         val following = social.following.associateBy { it.id }
         return social.readerBooks.mapNotNull { (id, library) ->
             val reader = following[id] ?: return@mapNotNull null
-            library.firstOrNull { it.book.id == book.id }?.let { FriendRead(reader, it) }
+            library.firstOrNull { it.book.id == book.id && (it.readAt != null || it.book.isRead) }?.let { FriendRead(reader, it) }
         }.sortedWith(compareByDescending<FriendRead> { it.read.rating ?: -1.0 }
             .thenBy { it.reader.name.lowercase(Locale.ROOT) }.thenBy { it.reader.id })
     }

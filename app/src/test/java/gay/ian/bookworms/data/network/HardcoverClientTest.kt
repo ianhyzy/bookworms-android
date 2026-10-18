@@ -215,6 +215,15 @@ class HardcoverClientTest {
         server.takeRequest()
         assertTrue(body()["query"]!!.jsonPrimitive.content.contains("finished_reads: user_book_reads(where: {finished_at: {_is_null: false}}"))
     }
+    @Test fun `rated libraries leave out the Ignored shelf, whose book IDs load on their own`() = runBlocking {
+        enqueue("""{"user_books":[{"id":1,"rating":4,"status_id":3,"book":{"id":42,"title":"Rated"}},{"id":2,"rating":5,"status_id":6,"book":{"id":44,"title":"Ignored"}}]}""")
+        assertEquals(listOf(42L), client.ratedBooks(token, 7).map { it.book.id })
+        enqueue("""{"user_books":[{"id":2,"book_id":44},{"id":3,"book_id":45}]}""")
+        assertEquals(setOf(44L, 45L), client.ignoredBooks(token, 7))
+        server.takeRequest()
+        val query = body()["query"]!!.jsonPrimitive.content
+        assertTrue(query.contains("SocialIgnored") && query.contains("status_id: {_eq: 6}"))
+    }
     @Test fun `other readers' libraries keep only the latest finish`() = runBlocking {
         enqueue("""{"user_books":[{"id":1,"rating":4,"book":{"id":42,"title":"Theirs"},"user_book_reads":[{"finished_at":"2026-08-01"}]}]}""")
         val book = client.ratedBooks(token, 7).single().book

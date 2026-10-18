@@ -124,6 +124,7 @@ object PrivateHardcoverFixtureTool {
         val following = loadOrEmpty<Reader>("following", warnings) { client.following(token, owner.id) }
         val activities = loadOrEmpty<Activity>("activities", warnings) { client.activities(token, owner.id) }
         val ownBooks = loadOrEmpty<RatedBook>("ownBooks", warnings) { client.ratedBooks(token, owner.id) }
+        val ignored = loadOrEmpty<Long>("ignoredBooks", warnings) { client.ignoredBooks(token, owner.id).toList() }
         val selectedValue = System.getenv("BOOKWORMS_HARDCOVER_READER_ID")
         val selectedId = if (selectedValue != null) {
             selectedValue.toLongOrNull()?.takeIf { id -> id > 0 && following.values.any { it.id == id } }
@@ -140,7 +141,7 @@ object PrivateHardcoverFixtureTool {
         }.toMap()
         val social = SocialSnapshot(
             ownerId = owner.id.toString(), following = following.values, activities = activities.values,
-            ownBooks = ownBooks.values, readerBooks = readerBooks,
+            ownBooks = ownBooks.values, ignoredBooks = ignored.values.toSet(), readerBooks = readerBooks,
             syncedAt = preparedAt,
             followingSyncedAt = if (following.succeeded) preparedAt else 0,
             activitiesSyncedAt = if (activities.succeeded) preparedAt else 0,

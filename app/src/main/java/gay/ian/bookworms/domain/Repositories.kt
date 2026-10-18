@@ -78,6 +78,8 @@ interface HardcoverGateway {
     /** The newest feed event per book from followed readers, newest first; events without a book are left out. */
     suspend fun activities(token: String, ownerId: Long): List<Activity>
     suspend fun ratedBooks(token: String, readerId: Long): List<RatedBook>
+    /** IDs of the books on `ownerId`'s Ignored shelf, which Friends' Picks never recommends. */
+    suspend fun ignoredBooks(token: String, ownerId: Long): Set<Long> = emptySet()
     /** Community reviews of `bookId`, leaving out readers `ownerId` blocked; a block-list failure fails the request. */
     suspend fun reviews(token: String, bookId: Long, ownerId: Long): List<CommunityReview> = emptyList()
     /** The series with these IDs and their main books, fetched in batches during a library sync. */

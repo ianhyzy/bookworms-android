@@ -147,6 +147,8 @@ class HardcoverClient(
         requireIdentity(readerId)
         val books = linkedMapOf<Long, RatedBook>()
         pages(SOCIAL_LIBRARY, readerId, token, language = language) { row ->
+            // A book on the Ignored shelf isn't a read to compare or recommend.
+            if (row.int("status_id") == 6) return@pages
             val book = libraryBook(row, language)
             val review = cleanReview(row.string("review"))?.let { Review(it, row.boolean("review_has_spoilers") ?: true) }
             val value = RatedBook(book, book.personalRating, review, book.finishedDate, row.int("likes_count")?.coerceAtLeast(0))
@@ -154,6 +156,13 @@ class HardcoverClient(
             if (previous == null || (value.readAt ?: "") >= (previous.readAt ?: "")) books[book.id] = value
         }
         return books.values.sortedBy { it.book.id }
+    }
+
+    override suspend fun ignoredBooks(token: String, ownerId: Long): Set<Long> {
+        requireIdentity(ownerId)
+        val ids = hashSetOf<Long>()
+        pages(IGNORED, ownerId, token) { row -> row.long("book_id")?.let(ids::add) }
+        return ids
     }
 
     /** Requests are paced by the shared budget like library pages; any failed batch fails the whole call. */
@@ -484,6 +493,14 @@ class HardcoverClient(
                 book { id title description pages release_year cached_contributors cached_tags rating ratings_count ratings_distribution image { url width height }
                   editions(where: {image_id: {_is_null: false}, _or: [{language_id: {_is_null: true}}, {language: {code2: {_eq: ${ '$' }language}}}]},
                     order_by: {users_count: desc}, limit: 5) { image { url width height } } }
+              }
+            }
+        """.trimIndent()
+        /** Selects the row's own `id`, the order column, so pagination can detect a shelf that changes while loading. */
+        private val IGNORED = """
+            query SocialIgnored(${ '$' }user: Int!, ${ '$' }offset: Int!) {
+              user_books(where: {user_id: {_eq: ${ '$' }user}, status_id: {_eq: 6}}, order_by: {id: asc}, limit: 100, offset: ${ '$' }offset) {
+                id book_id
               }
             }
         """.trimIndent()

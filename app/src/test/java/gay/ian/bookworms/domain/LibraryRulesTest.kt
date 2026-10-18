@@ -288,13 +288,23 @@ class LibraryRulesTest {
         assertTrue(alreadyDone.welcomeCompleted)
     }
 
+    @Test fun `friends' picks leave out books on the reader's Ignored shelf`() {
+        val reader = Reader(1, "ada", "Ada")
+        val social = SocialSnapshot("9", following = listOf(reader), ownBooksSyncedAt = 1, ignoredBooks = setOf(42),
+            readerBooks = mapOf(1L to listOf(RatedBook(Book(42, "Ignored"), 5.0), RatedBook(Book(43, "Pick"), 5.0))))
+        assertEquals(listOf(43L), LibraryRules.friendPicks(social).map { it.book.id })
+    }
+
     @Test fun `friends who read a book come from synced libraries, highest rated first`() {
         val book = Book(42, "Shared")
         val (ada, bo, cy) = listOf(Reader(1, "ada", "Ada"), Reader(2, "bo", "Bo"), Reader(3, "cy", "Cy"))
-        val social = SocialSnapshot("9", following = listOf(ada, bo, cy), readerBooks = mapOf(
+        val dee = Reader(5, "dee", "Dee")
+        val social = SocialSnapshot("9", following = listOf(ada, bo, cy, dee), readerBooks = mapOf(
             1L to listOf(RatedBook(book, 3.0, readAt = "2026-01-01")),
-            2L to listOf(RatedBook(book, 5.0)),
+            2L to listOf(RatedBook(book.copy(isRead = true), 5.0)),
             3L to listOf(RatedBook(Book(43, "Other"), 5.0)),
+            // A rating without a read, such as on a book Dee didn't finish, isn't a read.
+            5L to listOf(RatedBook(book, 4.5)),
             // A reader no longer followed, such as one blocked since the last sync, never appears.
             4L to listOf(RatedBook(book, 4.0)),
         ))
