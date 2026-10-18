@@ -240,6 +240,11 @@ class BookwormsRemoteTest {
             "3.5 stars, 10 ratings", "4 stars, 25 ratings", "4.5 stars, 35 ratings", "5 stars, 25 ratings",
         ).forEach { bucket -> ratings.assert(hasContentDescription(bucket, substring = true)) }
         compose.onNodeWithText("Rating distribution:", substring = true).assertDoesNotExist()
+        // The followed reader who read the book sits between the ratings and the description.
+        compose.onNodeWithText("Friends who read this").assertIsDisplayed()
+        UiDevice.getInstance(InstrumentationRegistry.getInstrumentation()).pressDPadDown()
+        compose.waitForIdle()
+        compose.onNodeWithTag("friend-42").assertIsDisplayed().assertIsFocused()
         UiDevice.getInstance(InstrumentationRegistry.getInstrumentation()).pressDPadDown()
         compose.waitForIdle()
         compose.onNodeWithTag("description-preview").assertIsDisplayed().assertIsFocused()

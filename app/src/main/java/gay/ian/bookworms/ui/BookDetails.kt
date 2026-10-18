@@ -77,7 +77,8 @@ private sealed interface ReviewsState {
 /**
  * The selected book's details: a large cover under Back; the title; the author and series buttons
  * above a facts line, beside a QR code for the book's Hardcover page; one row with the finish
- * date, genres, and ratings; the description; and community reviews. The author and genres call `onShowShelf` to filter My Shelf, or are text when
+ * date, genres, and ratings; followed readers who read the book; the description; and community
+ * reviews. The author and genres call `onShowShelf` to filter My Shelf, or are text when
  * it is `null`. Selecting the ratings fetches up to 50 Hardcover reviews on request, and the series
  * pop-up shows prepared covers only; nothing is fetched while browsing. `onOpenBook` opens a series
  * book from your library in place of this one.
@@ -101,6 +102,7 @@ internal fun BookDetails(
     var reviews by remember(book.key(), state.configurations) { mutableStateOf<ReviewsState>(ReviewsState.Idle) }
     // A social copy finds its series through this library's Hardcover copy.
     val series = remember(book, state.series, state.books) { state.seriesOf(book)?.takeIf { it.books.size > 1 } }
+    val friends = remember(book.id, book.sources, state.social) { LibraryRules.friendsWhoRead(state.social, book) }
     var showsSeries by remember(book.key()) { mutableStateOf(false) }
     val seriesFocus = remember { FocusRequester() }
     val scope = rememberCoroutineScope()
@@ -172,6 +174,10 @@ internal fun BookDetails(
                     }
                 }
                 item { DetailOverview(book, state, onShowShelf, if (offersReviews) openReviews else null) }
+                if (friends.isNotEmpty()) {
+                    item { Text("Friends who read this", style = MaterialTheme.typography.titleLarge, modifier = Modifier.semantics { heading() }) }
+                    items(friends, key = { "friend-${it.reader.id}" }) { friend -> FriendCard(friend, book, state.revealsSpoilers(book), state, artwork) }
+                }
                 when (val current = reviews) {
                     ReviewsState.Idle -> Unit
                     ReviewsState.Loading -> item { Text("Loading reviews…", style = MaterialTheme.typography.bodyLarge) }
@@ -230,6 +236,33 @@ private fun ReviewCard(review: CommunityReview, book: Book, revealed: Boolean, s
             BylineRow(Byline(review.reader.name, review.reader, review.rating, review.likes), state, artwork)
         }
     }
+}
+
+/**
+ * A followed reader's rating, finish date, and up to three lines of their review, from their synced
+ * library. Every card takes focus so the list scrolls with the remote; one with a review opens it
+ * in full, which is the spoiler confirmation, as on community review cards.
+ */
+@Composable
+private fun FriendCard(friend: FriendRead, book: Book, revealed: Boolean, state: LibraryState, artwork: ArtworkRepository) {
+    var reading by remember { mutableStateOf(false) }
+    var focused by remember { mutableStateOf(false) }
+    val review = friend.read.review?.takeIf { it.text.isNotBlank() }
+    val byline = Byline(friend.reader.name, friend.reader, friend.read.rating, friend.read.likes)
+    Column(
+        Modifier.fillMaxWidth().testTag("friend-${friend.reader.id}")
+            .border(2.dp, if (focused) MaterialTheme.colorScheme.primary else Color.Transparent, RoundedCornerShape(12.dp))
+            .background(MaterialTheme.colorScheme.surface, RoundedCornerShape(12.dp))
+            .onFocusChanged { focused = it.isFocused }
+            .then(if (review != null) Modifier.clickable(onClickLabel = "Read review") { reading = true } else Modifier.semantics(mergeDescendants = true) {}.focusable())
+            .padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        BylineRow(byline, state, artwork)
+        friend.read.readAt?.let { Text("Finished ${state.preferences.dateStyle.format(it)}", style = MaterialTheme.typography.bodySmall, color = LocalContentColor.current.copy(alpha = .72f)) }
+        review?.let { BookText(if (it.spoiler && !revealed) "Contains spoilers. Select to read." else it.text, book, style = MaterialTheme.typography.bodyMedium, maxLines = 3, overflow = TextOverflow.Ellipsis) }
+    }
+    if (reading && review != null) LongTextDialog(review.text, dismiss = { reading = false }, book = book) { BylineRow(byline, state, artwork) }
 }
 
 /** "#3" or "#2.5", a book's place in its series. */

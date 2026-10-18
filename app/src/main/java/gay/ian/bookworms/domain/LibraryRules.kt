@@ -151,6 +151,23 @@ object LibraryRules {
             .thenBy { it.book.title.lowercase(Locale.ROOT) }.thenBy { it.book.id }).take(limit.coerceAtLeast(0))
     }
 
+    /**
+     * Followed readers whose synced libraries hold `book`, highest rated first, then by name. The TV
+     * keeps the selected comparison reader's library and, for Friends' Picks, up to
+     * [PICK_READER_LIMIT] more, and a library kept only for Friends' Picks holds just that reader's
+     * books rated [PICK_MINIMUM_RATING] or higher, without reviews. Readers outside those
+     * libraries, and blocked readers, never appear.
+     */
+    fun friendsWhoRead(social: SocialSnapshot?, book: Book): List<FriendRead> {
+        if (social == null || Source.HARDCOVER !in book.sources) return emptyList()
+        val following = social.following.associateBy { it.id }
+        return social.readerBooks.mapNotNull { (id, library) ->
+            val reader = following[id] ?: return@mapNotNull null
+            library.firstOrNull { it.book.id == book.id }?.let { FriendRead(reader, it) }
+        }.sortedWith(compareByDescending<FriendRead> { it.read.rating ?: -1.0 }
+            .thenBy { it.reader.name.lowercase(Locale.ROOT) }.thenBy { it.reader.id })
+    }
+
     /** Up to `limit` followed readers to sync for Friends' Picks: most feed activity first, then following order. */
     fun pickReaders(social: SocialSnapshot, limit: Int = PICK_READER_LIMIT): List<Long> {
         val activity = social.activities.groupingBy { it.reader.id }.eachCount()

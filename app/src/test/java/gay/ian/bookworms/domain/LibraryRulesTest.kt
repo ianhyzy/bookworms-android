@@ -287,4 +287,19 @@ class LibraryRulesTest {
         val alreadyDone = Preferences(welcomeCompleted = true).migrated()
         assertTrue(alreadyDone.welcomeCompleted)
     }
+
+    @Test fun `friends who read a book come from synced libraries, highest rated first`() {
+        val book = Book(42, "Shared")
+        val (ada, bo, cy) = listOf(Reader(1, "ada", "Ada"), Reader(2, "bo", "Bo"), Reader(3, "cy", "Cy"))
+        val social = SocialSnapshot("9", following = listOf(ada, bo, cy), readerBooks = mapOf(
+            1L to listOf(RatedBook(book, 3.0, readAt = "2026-01-01")),
+            2L to listOf(RatedBook(book, 5.0)),
+            3L to listOf(RatedBook(Book(43, "Other"), 5.0)),
+            // A reader no longer followed, such as one blocked since the last sync, never appears.
+            4L to listOf(RatedBook(book, 4.0)),
+        ))
+        assertEquals(listOf("Bo", "Ada"), LibraryRules.friendsWhoRead(social, book).map { it.reader.name })
+        assertTrue("CWA IDs aren't Hardcover's", LibraryRules.friendsWhoRead(social, book.copy(sources = setOf(Source.CWA))).isEmpty())
+        assertTrue(LibraryRules.friendsWhoRead(null, book).isEmpty())
+    }
 }

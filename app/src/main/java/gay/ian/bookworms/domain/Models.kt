@@ -249,6 +249,8 @@ data class SocialSnapshot(
     val pickOnlyReaders: Set<Long> = emptySet(),
 )
 data class SharedRead(val book: Book, val mine: RatedBook, val theirs: RatedBook)
+/** A followed reader's entry for one book in their synced library, for book details; never saved. */
+data class FriendRead(val reader: Reader, val read: RatedBook)
 /** A book followed readers rated highly that the reader hasn't read; derived from a social snapshot, never saved. */
 data class FriendPick(val book: Book, /** Followed readers who rated it highly, highest rating first. */ val fans: List<Reader>, val averageRating: Double)
 /** A My Shelf filter chosen from book details. It lasts for the app session and is never saved. */
