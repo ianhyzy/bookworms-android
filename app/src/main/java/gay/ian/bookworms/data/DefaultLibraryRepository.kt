@@ -403,7 +403,7 @@ class DefaultLibraryRepository(
             if (generation != expected) throw CancellationException("A newer connection superseded this one")
             val oldRow = dao.sources().firstOrNull { it.source == config.source.name }
             // A vault that can't be read must not keep the new login from replacing it.
-            val oldSecret = try { credentials.read(config.source) } catch (_: Exception) { null }
+            val oldSecret = try { credentials.read(config.source) } catch (cancelled: CancellationException) { throw cancelled } catch (_: Exception) { null }
             artwork.invalidate(config.source)
             // A process death between vault and Room commits must never pair a new password
             // with the previous server. The old snapshot stays readable but cannot make requests.

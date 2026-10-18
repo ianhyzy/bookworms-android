@@ -268,6 +268,14 @@ class RepositoryStorageTest {
         assertEquals("7", repository.state.value.configurations.single().accountId)
         assertEquals("fixture", credentials.read(Source.HARDCOVER))
     }
+    @Test fun cancellationWhileReadingTheOldLoginStopsTheReplacement() = runBlocking {
+        repository.connectHardcover("fixture")
+        credentials.readFailure = CancellationException("Fictional cancellation")
+        try { repository.connectHardcover("same fixture"); fail("Expected cancellation") }
+        catch (_: CancellationException) { }
+        assertEquals("fixture", credentials.values[Source.HARDCOVER])
+        assertFalse(repository.state.value.configurations.single().requiresVerification)
+    }
     @Test fun unfollowedReaderIsRemovedFromSelectionAndSocialSnapshots() = runBlocking {
         repository.connectHardcover("fixture")
         val selection = shelfOnly.copy(enabledViews = setOf(Destination.SHELF, Destination.COMPARISON), readerId = 8)
