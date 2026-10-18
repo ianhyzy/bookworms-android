@@ -46,9 +46,9 @@ class HardcoverLinkClient(
         val user = body?.string("user_code")
         if (device.isNullOrBlank() || user.isNullOrBlank() || user.length > 32) throw invalid()
         val interval = body["interval"]?.jsonPrimitive?.intOrNull ?: 5
-        // Only a page on Hardcover's own site becomes a QR code.
+        // Only a page on Hardcover's own site becomes a QR code, and only one short enough to scan from the couch.
         val page = body.string("verification_uri_complete")?.toHttpUrlOrNull()
-            ?.takeIf { it.isHttps && it.host == "hardcover.app" && it.username.isEmpty() && it.password.isEmpty() }?.toString()
+            ?.takeIf { it.isHttps && it.host == "hardcover.app" && it.username.isEmpty() && it.password.isEmpty() }?.toString()?.takeIf { it.length <= 256 }
         return LinkCode(device, user, interval.coerceIn(1, 60), page)
     }
 

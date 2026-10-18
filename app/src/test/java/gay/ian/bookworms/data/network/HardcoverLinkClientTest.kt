@@ -58,9 +58,9 @@ class HardcoverLinkClientTest {
         respond(200, """{"device_code":"fixture-device","user_code":"ABCD-1234","verification_uri_complete":"https://hardcover.app/link?code=ABCD-1234"}""")
         respond(200, """{"device_code":"fixture-device","user_code":"ABCD-1234","verification_uri_complete":"https://hardcover.example/link?code=ABCD-1234"}""")
         respond(200, """{"device_code":"fixture-device","user_code":"ABCD-1234","verification_uri_complete":"http://hardcover.app/link"}""")
+        respond(200, """{"device_code":"fixture-device","user_code":"ABCD-1234","verification_uri_complete":"https://hardcover.app/link?code=${"A".repeat(300)}"}""")
         assertEquals("https://hardcover.app/link?code=ABCD-1234", client.requestCode().pageUrl)
-        assertNull(client.requestCode().pageUrl)
-        assertNull(client.requestCode().pageUrl)
+        repeat(3) { assertNull(client.requestCode().pageUrl) }
     }
 
     @Test fun `approval keeps the refresh token and when the access token expires`() = runBlocking {
