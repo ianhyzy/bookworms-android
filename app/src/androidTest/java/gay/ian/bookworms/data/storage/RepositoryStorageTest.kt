@@ -5,6 +5,7 @@ import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import gay.ian.bookworms.data.DefaultLibraryRepository
+import gay.ian.bookworms.data.HardcoverSession
 import gay.ian.bookworms.domain.*
 import kotlinx.coroutines.*
 import kotlinx.serialization.encodeToString
@@ -38,9 +39,11 @@ class RepositoryStorageTest {
         repository.initialize()
     }
     @After fun close() { database.close() }
-    private fun createRepository() = DefaultLibraryRepository(database, preferences, credentials, source,
-        object : CwaGateway { override suspend fun library(server: String, username: String, password: String): List<Book> { cwaCalls++; return emptyList() } },
-        artwork, now = { time })
+    /** `exchange` spends a refresh token; by default every renewal fails as an ended login. */
+    private fun createRepository(exchange: suspend (String) -> HardcoverLogin = { throw SourceFailure(SourceFailure.Kind.AUTHENTICATION, "Fixture login ended") }) =
+        DefaultLibraryRepository(database, preferences, credentials, source,
+            object : CwaGateway { override suspend fun library(server: String, username: String, password: String): List<Book> { cwaCalls++; return emptyList() } },
+            artwork, now = { time }, session = HardcoverSession(credentials, exchange, now = { time }))
 
     @Test fun communityReviewsCannotReturnAfterDisconnect() = runBlocking {
         repository.connectHardcover("fixture")
@@ -117,6 +120,43 @@ class RepositoryStorageTest {
         assertNull(credentials.read(Source.HARDCOVER))
         assertTrue(Source.HARDCOVER in artwork.invalidated)
     }
+    /** Connects a renewable login whose access token expires in a week, then moves the clock until it is due for renewal. */
+    private suspend fun connectRenewableLogin(repository: DefaultLibraryRepository) {
+        repository.initialize()
+        repository.connectHardcover(HardcoverLogin("fixture-access-1", "fixture-refresh-1", time + 7 * DAY))
+        time += 6 * DAY
+    }
+
+    @Test fun syncRenewsADueLoginSavesItAndUsesTheNewToken() = runBlocking {
+        val spent = mutableListOf<String>()
+        val renewing = createRepository { refresh -> spent += refresh; HardcoverLogin("fixture-access-2", "fixture-refresh-2", time + 7 * DAY) }
+        connectRenewableLogin(renewing)
+        renewing.refresh()
+        assertEquals(listOf("fixture-refresh-1"), spent)
+        assertEquals(listOf("fixture-access-1", "fixture-access-2"), source.libraryTokens)
+        assertEquals(HardcoverLogin("fixture-access-2", "fixture-refresh-2", time + 7 * DAY), HardcoverLogin.decode(credentials.values.getValue(Source.HARDCOVER)))
+        assertFalse(renewing.state.value.configurations.single().requiresVerification)
+    }
+
+    @Test fun anEndedLoginAsksToReconnectAndStaysSaved() = runBlocking {
+        val renewing = createRepository()
+        connectRenewableLogin(renewing)
+        val saved = credentials.values.getValue(Source.HARDCOVER)
+        renewing.refresh()
+        assertTrue(renewing.state.value.configurations.single().requiresVerification)
+        assertEquals(listOf("fixture-access-1"), source.libraryTokens)
+        assertEquals(saved, credentials.values[Source.HARDCOVER])
+    }
+
+    @Test fun aRenewalThatFailsOnTheNetworkKeepsSyncingWithTheCurrentToken() = runBlocking {
+        val renewing = createRepository { throw SourceFailure(SourceFailure.Kind.NETWORK, "Fixture network failure") }
+        connectRenewableLogin(renewing)
+        renewing.refresh()
+        assertEquals(listOf("fixture-access-1", "fixture-access-1"), source.libraryTokens)
+        assertFalse(renewing.state.value.configurations.single().requiresVerification)
+        assertNull(renewing.state.value.message)
+    }
+
     @Test fun vaultThatStaysUnreadableAsksToReconnectAndTheNewLoginReplacesIt() = runBlocking {
         repository.connectHardcover("fixture")
         credentials.readFailure = java.io.IOException("Fictional vault failure")
@@ -432,6 +472,7 @@ class RepositoryStorageTest {
         assertEquals(1, source.libraryCalls)
         assertEquals(books.first().description, restarted.state.value.books.first { it.id == 1L }.description)
     }
+    private companion object { const val DAY = 24 * 60 * 60 * 1000L }
     private class FakeCredentials : CredentialRepository {
         val values = mutableMapOf<Source, String>()
         var afterWrite: suspend () -> Unit = {}
@@ -471,8 +512,11 @@ class RepositoryStorageTest {
         var beforeLibrary: suspend () -> Unit = {}
         var beforeRated: suspend (Long) -> Unit = {}
         override suspend fun verify(token: String) = reader
+        /** The token each library request used. */
+        val libraryTokens = mutableListOf<String>()
         override suspend fun library(token: String): List<Book> {
             libraryCalls++
+            libraryTokens += token
             beforeLibrary()
             failure?.let { throw it }
             return books
