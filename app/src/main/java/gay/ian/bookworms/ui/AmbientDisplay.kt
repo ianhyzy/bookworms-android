@@ -63,12 +63,11 @@ private fun AmbientPage(state: LibraryState, model: BookwormsViewModel, canStart
             }
             ChoiceRow("Switch views every", listOf(5, 10, 15), prefs.viewMinutes, { "$it minutes" }) { choice -> model.preferences { it.copy(viewMinutes = choice) } }
             ChoiceRow("Stop after", listOf(30, 60, 120, 0), prefs.sessionMinutes, { if (it == 0) "Until stopped" else if (it < 60) "$it minutes" else "${it / 60} hour${if (it > 60) "s" else ""}" }) { choice -> model.preferences { it.copy(sessionMinutes = choice) } }
-            ToggleRow("Show my Hardcover profile QR code", prefs.showsProfileCode) { model.preferences { it.copy(showsProfileCode = !it.showsProfileCode) } }
-            Text(when {
+            ToggleRow("Show my Hardcover profile QR code", prefs.showsProfileCode, note = when {
                 hardcoverProfileUrl(state.social?.owner?.username) != null -> "Guests can scan it to find you on Hardcover. It appears in ambient mode and the screensaver."
                 state.sample -> "Connect Hardcover to show your profile."
                 else -> "Appears after Bookworms loads your Hardcover profile, which needs Feed, Compare Shelves, Book Club, or Friends' Picks turned on."
-            }, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }) { model.preferences { it.copy(showsProfileCode = !it.showsProfileCode) } }
         }
     }
 }

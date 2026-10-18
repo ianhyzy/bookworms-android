@@ -227,10 +227,12 @@ private fun CountButton(icon: ImageVector, label: String, atLimit: Boolean, onCl
 }
 
 @Composable
-internal fun ToggleRow(label: String, checked: Boolean, enabled: Boolean = true, toggle: () -> Unit) {
+internal fun ToggleRow(label: String, checked: Boolean, enabled: Boolean = true, note: String? = null, toggle: () -> Unit) {
     ListItem(
         selected = false, onClick = toggle, enabled = enabled,
         headlineContent = { Text(label) },
+        // Part of the focusable row, so TalkBack, which on TV reads only what has focus, reads it too.
+        supportingContent = note?.let { { Text(it) } },
         trailingContent = { Switch(checked = checked, onCheckedChange = null, enabled = enabled) },
         scale = ListItemDefaults.scale(focusedScale = 1f),
         modifier = Modifier.semantics { role = Role.Switch; toggleableState = ToggleableState(checked) },
