@@ -77,8 +77,8 @@ private sealed interface ReviewsState {
 /**
  * The selected book's details: a large cover under Back; the title; the author and series buttons
  * above a facts line, beside a QR code for the book's Hardcover page; one row with the finish
- * date, genres, and ratings; followed readers who read the book; the description; and community
- * reviews. The author and genres call `onShowShelf` to filter My Shelf, or are text when
+ * date, genres, and ratings; community reviews once requested; followed readers who read the book;
+ * and the description. The author and genres call `onShowShelf` to filter My Shelf, or are text when
  * it is `null`. Selecting the ratings fetches up to 50 Hardcover reviews on request, and the series
  * pop-up shows prepared covers only; nothing is fetched while browsing. `onOpenBook` opens a series
  * book from your library in place of this one.
@@ -174,10 +174,7 @@ internal fun BookDetails(
                     }
                 }
                 item { DetailOverview(book, state, onShowShelf, if (offersReviews) openReviews else null) }
-                if (friends.isNotEmpty()) {
-                    item { Text("Friends who read this", style = MaterialTheme.typography.titleLarge, modifier = Modifier.semantics { heading() }) }
-                    items(friends, key = { "friend-${it.reader.id}" }) { friend -> FriendCard(friend, book, state.revealsSpoilers(book), state, artwork) }
-                }
+                // Reviews load right below the ratings that request them, above any friends' cards.
                 when (val current = reviews) {
                     ReviewsState.Idle -> Unit
                     ReviewsState.Loading -> item { Text("Loading reviews…", style = MaterialTheme.typography.bodyLarge) }
@@ -187,6 +184,10 @@ internal fun BookDetails(
                         if (current.reviews.isEmpty()) item { FocusableParagraph("No written reviews on Hardcover yet.") }
                         items(current.reviews, key = { it.id }) { review -> ReviewCard(review, book, state.revealsSpoilers(book), state, artwork) }
                     }
+                }
+                if (friends.isNotEmpty()) {
+                    item { Text("Friends who read this", style = MaterialTheme.typography.titleLarge, modifier = Modifier.semantics { heading() }) }
+                    items(friends, key = { "friend-${it.reader.id}" }) { friend -> FriendCard(friend, book, state.revealsSpoilers(book), state, artwork) }
                 }
                 item { Text("About this book", style = MaterialTheme.typography.titleLarge, modifier = Modifier.semantics { heading() }) }
                 item { FocusableParagraph(description, Modifier.testTag("description-preview"), maxLines = 6, onOverflow = { truncated = it }, book = book) }

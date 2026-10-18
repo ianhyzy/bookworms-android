@@ -240,8 +240,11 @@ class BookwormsRemoteTest {
             "3.5 stars, 10 ratings", "4 stars, 25 ratings", "4.5 stars, 35 ratings", "5 stars, 25 ratings",
         ).forEach { bucket -> ratings.assert(hasContentDescription(bucket, substring = true)) }
         compose.onNodeWithText("Rating distribution:", substring = true).assertDoesNotExist()
-        // The followed reader who read the book sits between the ratings and the description.
+        // The followed reader who read the book sits between the ratings and the description. At this
+        // text size the heading can start below the screen, so the list scrolls to it without moving focus.
+        compose.onNodeWithTag("book-details-list").performScrollToNode(hasText("Friends who read this"))
         compose.onNodeWithText("Friends who read this").assertIsDisplayed()
+        ratings.assertIsFocused()
         UiDevice.getInstance(InstrumentationRegistry.getInstrumentation()).pressDPadDown()
         compose.waitForIdle()
         compose.onNodeWithTag("friend-42").assertIsDisplayed().assertIsFocused()
@@ -388,6 +391,8 @@ class BookwormsRemoteTest {
         compose.onNodeWithText("Sam Ellery").assertDoesNotExist()
         compose.onNodeWithTag("rating-summary").remoteSelect()
         compose.waitUntil(5_000) { compose.onAllNodesWithText("Sam Ellery").fetchSemanticsNodes().isNotEmpty() }
+        // Reviews load right below the ratings, above the followed reader's card, so they show without scrolling.
+        compose.onNode(hasText("Reviews") and isHeading()).assertIsDisplayed()
         compose.onNodeWithTag("book-details-list").performScrollToNode(hasText("Jo Park"))
         compose.onNodeWithText("Contains spoilers. Select to read.").assertIsDisplayed()
         compose.onNodeWithText("The archive belonged to the narrator all along.").assertDoesNotExist()
