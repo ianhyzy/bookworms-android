@@ -98,7 +98,7 @@ class BookwormsViewModel(private val repository: LibraryRepository, private val 
                         is LinkPoll.Approved -> {
                             mutableLink.value = HardcoverLinkState(null, "Approved. Loading your Hardcover library…", connecting = true)
                             mutableBusy.value = true
-                            try { repository.connectHardcover(outcome.token) } finally { mutableBusy.value = false }
+                            try { repository.connectHardcover(outcome.login) } finally { mutableBusy.value = false }
                             mutableLink.value = null
                             complete()
                             return@launch

@@ -304,6 +304,21 @@ class HardcoverClientTest {
         expectFailure(SourceFailure.Kind.PERMISSION) { client.verify(token) }
         assertFalse(records.toString().contains(token))
     }
+    @Test fun `a rejected token is renewed once and later requests use the renewal`() = runBlocking {
+        val rejected = mutableListOf<String>()
+        val renewing = HardcoverClient(endpoint = server.url("/graphql").toString(), pacingMillis = 0, renew = { rejected += it; "fixture-renewed" })
+        server.enqueue(MockResponse().setResponseCode(401))
+        owner()
+        owner()
+        assertEquals(9007199254740991L, renewing.verify(token).id)
+        assertEquals(9007199254740991L, renewing.verify(token).id)
+        assertEquals(listOf(token), rejected)
+        assertEquals(listOf("Bearer $token", "Bearer fixture-renewed", "Bearer fixture-renewed"), List(3) { server.takeRequest().getHeader("Authorization") })
+        server.enqueue(MockResponse().setResponseCode(401))
+        expectFailure(SourceFailure.Kind.AUTHENTICATION) { renewing.verify(token) }
+        assertEquals("A renewal that returns the rejected token ends the request", listOf(token, "fixture-renewed"), rejected)
+        assertEquals(4, server.requestCount)
+    }
     @Test fun `retry after blocks subsequent network calls`() = runBlocking {
         server.enqueue(MockResponse().setResponseCode(429).setHeader("Retry-After", "120"))
         expectFailure(SourceFailure.Kind.RATE_LIMIT) { client.verify(token) }

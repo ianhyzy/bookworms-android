@@ -1,5 +1,6 @@
 package gay.ian.bookworms.data.network
 
+import gay.ian.bookworms.domain.HardcoverLogin
 import gay.ian.bookworms.domain.LinkPoll
 import gay.ian.bookworms.domain.SourceFailure
 import kotlinx.coroutines.runBlocking
@@ -13,7 +14,7 @@ import org.junit.Test
 class HardcoverLinkClientTest {
     private lateinit var server: MockWebServer
     private lateinit var client: HardcoverLinkClient
-    @Before fun setup() { server = MockWebServer(); server.start(); client = HardcoverLinkClient(base = server.url("/").toString()) }
+    @Before fun setup() { server = MockWebServer(); server.start(); client = HardcoverLinkClient(base = server.url("/").toString(), now = { 1_000L }) }
     @After fun cleanup() { server.shutdown() }
     private fun respond(code: Int, body: String) { server.enqueue(MockResponse().setResponseCode(code).setBody(body)) }
 
@@ -40,7 +41,7 @@ class HardcoverLinkClientTest {
         assertEquals(LinkPoll.SlowDown, client.poll("fixture-device"))
         assertEquals(LinkPoll.Expired, client.poll("fixture-device"))
         assertEquals(LinkPoll.Denied, client.poll("fixture-device"))
-        assertEquals("fixture-oauth-token", (client.poll("fixture-device") as LinkPoll.Approved).token)
+        assertEquals("fixture-oauth-token", (client.poll("fixture-device") as LinkPoll.Approved).login.accessToken)
         assertTrue(server.takeRequest().body.readUtf8().contains("grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Adevice_code"))
     }
 
@@ -49,6 +50,29 @@ class HardcoverLinkClientTest {
         respond(200, """{"access_token":"bad token"}""")
         for (expected in listOf(SourceFailure.Kind.NETWORK, SourceFailure.Kind.INVALID_INPUT)) {
             try { client.poll("fixture-device"); fail("Expected $expected") } catch (error: SourceFailure) { assertEquals(expected, error.kind) }
+        }
+    }
+
+    @Test fun `approval keeps the refresh token and when the access token expires`() = runBlocking {
+        respond(200, """{"access_token":"fixture-access","refresh_token":"fixture-refresh","expires_in":604800,"token_type":"Bearer"}""")
+        val login = (client.poll("fixture-device") as LinkPoll.Approved).login
+        assertEquals(HardcoverLogin("fixture-access", "fixture-refresh", 1_000L + 604_800_000L), login)
+    }
+
+    @Test fun `refresh spends the refresh token and keeps it only when Hardcover sends no replacement`() = runBlocking {
+        respond(200, """{"access_token":"fixture-access-2","refresh_token":"fixture-refresh-2","expires_in":604800}""")
+        respond(200, """{"access_token":"fixture-access-3"}""")
+        assertEquals(HardcoverLogin("fixture-access-2", "fixture-refresh-2", 1_000L + 604_800_000L), client.refresh("fixture-refresh-1"))
+        val body = server.takeRequest().body.readUtf8()
+        assertTrue(body.contains("grant_type=refresh_token") && body.contains("refresh_token=fixture-refresh-1") && body.contains("client_id=${HardcoverLinkClient.CLIENT_ID}"))
+        assertEquals(HardcoverLogin("fixture-access-3", "fixture-refresh-2"), client.refresh("fixture-refresh-2"))
+    }
+
+    @Test fun `an ended refresh token asks to reconnect while other failures keep the login`() = runBlocking {
+        respond(400, """{"error":"invalid_grant"}""")
+        respond(503, "{}")
+        for (expected in listOf(SourceFailure.Kind.AUTHENTICATION, SourceFailure.Kind.NETWORK)) {
+            try { client.refresh("fixture-refresh"); fail("Expected $expected") } catch (error: SourceFailure) { assertEquals(expected, error.kind) }
         }
     }
 }

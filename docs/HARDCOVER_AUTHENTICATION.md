@@ -8,7 +8,7 @@ Select **Connect Hardcover** in the popup, or open **Settings → Sources → Ha
 2. Enter the code shown on the TV and select **Authorize**.
 3. Bookworms connects automatically after you approve.
 
-The TV requests the code from `https://hardcover.app/oauth2/device` and polls `https://hardcover.app/oauth2/token` at the interval Hardcover returns, slowing down when asked. An expired code is replaced automatically. **Get a new code** restarts the flow. In Settings, Back closes the card and stops polling. Back from sign-in in the welcome flow returns to the two welcome choices. The device code and the approved token stay in memory until the account is verified; only the verified token is saved, encrypted with an Android Keystore-backed key.
+The TV requests the code from `https://hardcover.app/oauth2/device` and polls `https://hardcover.app/oauth2/token` at the interval Hardcover returns, slowing down when asked. An expired code is replaced automatically. **Get a new code** restarts the flow. In Settings, Back closes the card and stops polling. Back from sign-in in the welcome flow returns to the two welcome choices. The device code and the approved login stay in memory until the account is verified; only the verified login (its access token, refresh token, and the access token's expiry) is saved, encrypted with an Android Keystore-backed key.
 
 The welcome popup then shows **Preparing your library** while the app loads covers and arranges the shelf. It closes when that preparation finishes. Transitions fade between stages and respect animations settings. Back from the initial choices closes the popup without completing setup, so it appears again on the next launch. Back during preparation completes setup and closes the popup. Choosing the sample library or completing setup persists the welcome completion flag. Saved accounts and snapshots also prevent the popup from appearing, including accounts whose source is disabled.
 
@@ -24,7 +24,15 @@ The last two scopes enable Feed, Compare Shelves, Book Club, and Friends' Picks.
 
 While a login works, **Settings → Sources** shows **Disconnect Hardcover** instead of opening the card. After confirmation, it removes the account's credentials, local snapshot, and protected artwork from the TV, and the button becomes **Connect Hardcover**.
 
-If Hardcover rejects the saved login during a sync, or Bookworms cannot confirm that the login belongs to the saved account, Sources says the login needs verification and offers **Reconnect Hardcover**, which opens the same card with a reminder to sign in again with the same Hardcover account. **Disconnect Hardcover** stays available beside it. The saved login stays until a new link replaces it or you disconnect. **Sync now** is unavailable until you sign in again, unless another enabled source can sync.
+## Stay signed in
+
+Hardcover documents device-link access tokens as lasting one week and refresh tokens as lasting six months and rotating on every use. During a sync, or when you load community reviews, Bookworms renews the access token with the saved refresh token when less than two days remain, and again whenever Hardcover rejects the access token. It saves the new access and refresh tokens before using them. One object in the app spends refresh tokens, one renewal at a time, and a renewal finishes even if the sync that started it is canceled, because sending a spent refresh token again ends the whole login. A renewal that finishes after **Disconnect Hardcover** or a new connection discards its result. If a renewal fails on the network, the current access token stays in use and the next sync tries again.
+
+Personal access tokens, and links saved before Bookworms kept refresh tokens, have no refresh token. Reconnect once Hardcover rejects them.
+
+A saved login that the TV can't read for a reason that may pass, such as Android Keystore being briefly unavailable, stays saved; that sync fails and a later one tries again. Only a login whose encryption key is gone or no longer matches is deleted, and Sources then asks to reconnect.
+
+If Hardcover rejects the saved login during a sync and can't renew it, or Bookworms cannot confirm that the login belongs to the saved account, Sources says the login needs verification and offers **Reconnect Hardcover**, which opens the same card with a reminder to sign in again with the same Hardcover account. **Disconnect Hardcover** stays available beside it. The saved login stays until a new link replaces it or you disconnect. **Sync now** is unavailable until you sign in again, unless another enabled source can sync.
 
 ## Use an access token instead
 
@@ -42,7 +50,7 @@ Neither QR code contains a credential or device-specific code; each opens a publ
 
 The on-screen TV keyboard remains available for manual entry. **Setup instructions** returns to the QR code and scope list. Canceling or closing the dialog discards the entered token. Bookworms trims surrounding whitespace, accepts an optional `Bearer ` prefix, and rejects tokens containing spaces or control characters. It verifies the account before saving credentials encrypted with an Android Keystore-backed key. Credentials stay out of logs, OS backup, and device transfer.
 
-See Google’s [Android instructions](https://support.google.com/googletv/answer/11136134?hl=en) and [iPhone instructions](https://support.google.com/googletv/answer/11136134?co=GENIE.Platform%3DiOS&hl=en). Real phone-keyboard paste and couch-distance QR scanning require physical-device verification; emulator tests exercise the sign-in card with a fictional device-link service, the token instructions, native field, and remote navigation only. JVM tests cover the device-link requests and every polling state against a local mock server; approving a real code needs a manual check with a Hardcover account.
+See Google’s [Android instructions](https://support.google.com/googletv/answer/11136134?hl=en) and [iPhone instructions](https://support.google.com/googletv/answer/11136134?co=GENIE.Platform%3DiOS&hl=en). Real phone-keyboard paste and couch-distance QR scanning require physical-device verification; emulator tests exercise the sign-in card with a fictional device-link service, the token instructions, native field, and remote navigation only. JVM tests cover the device-link requests, every polling state, and token renewal against a local mock server, and the renewal rules against a fake vault; approving a real code and renewing a real login need a manual check with a Hardcover account.
 
 ## QR resources
 

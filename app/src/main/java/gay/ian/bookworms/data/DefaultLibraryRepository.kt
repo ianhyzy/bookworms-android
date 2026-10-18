@@ -25,6 +25,8 @@ class DefaultLibraryRepository(
     private val cwa: CwaGateway,
     private val artwork: ArtworkRepository,
     private val now: () -> Long = System::currentTimeMillis,
+    /** Supplies Hardcover access tokens; the default never renews, which suits tests that save plain tokens. */
+    private val session: HardcoverSession = HardcoverSession(credentials, { throw SourceFailure(SourceFailure.Kind.AUTHENTICATION, "Reconnect Hardcover.") }, now),
 ) : LibraryRepository {
     private val mutable = MutableStateFlow(LibraryState())
     override val state = mutable.asStateFlow()
@@ -91,7 +93,7 @@ class DefaultLibraryRepository(
                 if (!manual && old != null && now() - old.syncedAt in 0 until FRESHNESS) continue
                 if (!manual && row.failedAt != 0L && now() - row.failedAt in 0 until FAILURE_BACKOFF) continue
                 try {
-                    val secret = credentials.read(config.source) ?: throw SourceFailure(
+                    val secret = (if (config.source == Source.HARDCOVER) session.token() else credentials.read(config.source)) ?: throw SourceFailure(
                         SourceFailure.Kind.AUTHENTICATION, "Reconnect this source to refresh its library.",
                     )
                     val (books, series) = when (config.source) {
@@ -168,7 +170,9 @@ class DefaultLibraryRepository(
             }
         }
         if (socialViews.isEmpty()) return retainReaders(emptyMap())
-        val token = credentials.read(Source.HARDCOVER) ?: return
+        // A login Hardcover ended is reported here; the next library sync asks to reconnect.
+        val token = try { session.token() } catch (cancelled: CancellationException) { throw cancelled }
+            catch (failure: Exception) { mutable.update { it.copy(message = safeMessage(failure, Source.HARDCOVER)) }; return } ?: return
         suspend fun load(
             dataset: String,
             syncedAt: Long,
@@ -283,9 +287,11 @@ class DefaultLibraryRepository(
         }
     }
 
-    override suspend fun connectHardcover(token: String) = withContext(Dispatchers.IO) {
+    override suspend fun connectHardcover(token: String) = connectHardcover(HardcoverLogin(token))
+
+    override suspend fun connectHardcover(login: HardcoverLogin) = withContext(Dispatchers.IO) {
         initialize()
-        val trimmed = token.trim().removePrefix("Bearer ").trim()
+        val trimmed = login.accessToken.trim().removePrefix("Bearer ").trim()
         require(trimmed.isNotBlank() && trimmed.length <= 8192) { "Enter a valid Hardcover access token." }
         val expected = beginAccountChange()
         mutable.update { it.copy(isRefreshing = true, message = null) }
@@ -294,7 +300,7 @@ class DefaultLibraryRepository(
             ensureSameAccount(Source.HARDCOVER, reader.id.toString())
             val books = hardcover.library(trimmed)
             val previous = mutable.value.snapshots.firstOrNull { it.source == Source.HARDCOVER && it.accountId == reader.id.toString() }
-            install(expected, SourceConfiguration(Source.HARDCOVER, reader.id.toString(), username = reader.username), books, trimmed, series(trimmed, books, previous))
+            install(expected, SourceConfiguration(Source.HARDCOVER, reader.id.toString(), username = reader.username), books, login.copy(accessToken = trimmed).encoded(), series(trimmed, books, previous))
             refreshSocial(expected, true)
             prepareArtwork()
         } catch (cancelled: CancellationException) { throw cancelled }
@@ -443,7 +449,7 @@ class DefaultLibraryRepository(
         if (state.sample) return@withContext SampleLibrary.reviews
         if (Source.HARDCOVER !in book.sources) return@withContext emptyList()
         val config = state.configurations.firstOrNull { it.source == Source.HARDCOVER && it.enabled && !it.requiresVerification }
-        val token = config?.let { credentials.read(Source.HARDCOVER) }
+        val token = config?.let { session.token() }
         if (config == null || token == null) throw SourceFailure(SourceFailure.Kind.AUTHENTICATION, "Connect Hardcover in Settings → Sources to read community reviews.")
         try {
             // The verified account's block list filters the reviews.

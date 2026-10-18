@@ -40,6 +40,11 @@ class HardcoverClient(
     private val retryDelaysMillis: List<Long> = listOf(2_000, 4_000),
     /** The TV's language as an ISO 639-1 code; other editions' covers are considered only in it. */
     private val language: String = Locale.getDefault().toLanguageTag().substringBefore('-').lowercase().ifBlank { "en" },
+    /**
+     * Called when Hardcover rejects a token with HTTP 401; returns a renewed token to retry the
+     * request with once, or `null` to fail with [SourceFailure.Kind.AUTHENTICATION].
+     */
+    private val renew: suspend (rejected: String) -> String? = { null },
 ) : HardcoverGateway {
     private val http = client.newBuilder().followRedirects(false).followSslRedirects(false)
         .callTimeout(30, TimeUnit.SECONDS).build()
@@ -50,6 +55,8 @@ class HardcoverClient(
     private val mutex = Mutex()
     private var retryAt = 0L
     private var nextRequestAt = 0L
+    /** The last token [renew] replaced and its replacement, so later requests of the same sync skip the rejected token. */
+    @Volatile private var renewal: Pair<String, String>? = null
 
     override suspend fun verify(token: String): Reader {
         val profiles = request(ACCOUNT, buildJsonObject {}, token).requiredArray("me")
@@ -200,13 +207,20 @@ class HardcoverClient(
      */
     private suspend fun request(query: String, variables: JsonObject, token: String): JsonObject {
         var attempt = 0
+        var current = renewal?.takeIf { it.first == token }?.second ?: token
+        var renewed = false
         while (true) {
-            try { return requestOnce(query, variables, token) }
+            try { return requestOnce(query, variables, current) }
             catch (retry: Transient) {
                 if (attempt >= retryDelaysMillis.size) throw retry.failure
                 val wait = retry.waitMillis ?: (retryDelaysMillis[attempt] + if (retryDelaysMillis[attempt] > 0) Random.nextLong(1_000) else 0)
                 attempt++
                 delay(wait)
+            } catch (rejected: SourceFailure) {
+                if (rejected.kind != SourceFailure.Kind.AUTHENTICATION || renewed) throw rejected
+                renewed = true
+                current = renew(current)?.takeIf { it != current } ?: throw rejected
+                renewal = token to current
             }
         }
     }

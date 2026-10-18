@@ -6,6 +6,7 @@ import coil3.ImageLoader
 import coil3.SingletonImageLoader
 import gay.ian.bookworms.data.DefaultArtworkRepository
 import gay.ian.bookworms.data.DefaultLibraryRepository
+import gay.ian.bookworms.data.HardcoverSession
 import gay.ian.bookworms.data.network.CwaClient
 import gay.ian.bookworms.data.network.HardcoverClient
 import gay.ian.bookworms.data.network.HardcoverLinkClient
@@ -31,13 +32,16 @@ class AppContainer(application: Application) {
         .build()
     val artwork = DefaultArtworkRepository(application, credentials, client)
     val hardcoverLink = HardcoverLinkClient(client)
+    /** The process's only spender of Hardcover refresh tokens; the app and its screensaver share it. */
+    private val session = HardcoverSession(credentials, hardcoverLink::refresh)
     private var requestSink: ((RequestRecord) -> Unit)? = null
     val repository = DefaultLibraryRepository(
         database = BookwormsDatabase.create(application),
         preferences = DataStorePreferencesRepository(application),
         credentials = credentials,
-        hardcover = HardcoverClient(client, { requestSink?.invoke(it) }),
+        hardcover = HardcoverClient(client, { requestSink?.invoke(it) }, renew = session::renew),
         cwa = CwaClient(client, { requestSink?.invoke(it) }),
         artwork = artwork,
+        session = session,
     ).also { repository -> requestSink = repository::recordRequest }
 }
