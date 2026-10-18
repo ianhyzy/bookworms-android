@@ -78,11 +78,16 @@ class HardcoverLinkClientTest {
         assertEquals(HardcoverLogin("fixture-access-3", "fixture-refresh-2"), client.refresh("fixture-refresh-2"))
     }
 
-    @Test fun `an ended refresh token asks to reconnect while other failures keep the login`() = runBlocking {
-        respond(400, """{"error":"invalid_grant"}""")
-        respond(503, "{}")
-        for (expected in listOf(SourceFailure.Kind.AUTHENTICATION, SourceFailure.Kind.NETWORK)) {
-            try { client.refresh("fixture-refresh"); fail("Expected $expected") } catch (error: SourceFailure) { assertEquals(expected, error.kind) }
+    @Test fun `a refused refresh asks to reconnect while failures that may pass keep the login`() = runBlocking {
+        val replies = listOf(
+            400 to """{"error":"invalid_grant"}""", 401 to """{"error":"invalid_client"}""",
+            400 to """{"error":"unsupported_grant_type"}""",
+            400 to "<html>Bad request</html>", 503 to "{}", 429 to """{"error":"slow_down"}""",
+        )
+        replies.forEach { (code, body) -> respond(code, body) }
+        val expected = List(3) { SourceFailure.Kind.AUTHENTICATION } + List(3) { SourceFailure.Kind.NETWORK }
+        for ((index, kind) in expected.withIndex()) {
+            try { client.refresh("fixture-refresh"); fail("Expected $kind for ${replies[index]}") } catch (error: SourceFailure) { assertEquals("${replies[index]}", kind, error.kind) }
         }
     }
 }

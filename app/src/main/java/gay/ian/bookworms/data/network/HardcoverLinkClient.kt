@@ -70,15 +70,19 @@ class HardcoverLinkClient(
     /**
      * Exchanges `refreshToken` for a new login. Hardcover rotates refresh tokens on every use and
      * revokes the whole login when a spent one is sent again, so the caller must save the result
-     * and never send `refreshToken` again. Fails with [SourceFailure.Kind.AUTHENTICATION] when
-     * Hardcover no longer accepts the refresh token and with [SourceFailure.Kind.NETWORK] otherwise.
+     * and never send `refreshToken` again. Fails with [SourceFailure.Kind.AUTHENTICATION] for an
+     * HTTP 400 or 401 reply with an OAuth `error`: Hardcover answers `invalid_grant` once the token
+     * expired, was revoked, or was spent, and a refusal such as `invalid_client` or
+     * `unsupported_grant_type` can't renew the login either, so the reader reconnects. Other
+     * replies, such as rate limits, server errors, and bodies that aren't OAuth errors, and
+     * unreachable networks fail with [SourceFailure.Kind.NETWORK] and keep the login for the next sync.
      */
     suspend fun refresh(refreshToken: String): HardcoverLogin {
         val form = FormBody.Builder().add("grant_type", "refresh_token")
             .add("refresh_token", refreshToken).add("client_id", CLIENT_ID).build()
         val (status, body) = post("oauth2/token", form)
         if (status == 200) return login(body, refreshToken)
-        if (body?.string("error") == "invalid_grant") throw SourceFailure(SourceFailure.Kind.AUTHENTICATION, "Hardcover ended this login. Reconnect Hardcover in Settings → Sources.")
+        if ((status == 400 || status == 401) && body?.string("error") != null) throw SourceFailure(SourceFailure.Kind.AUTHENTICATION, "Hardcover ended this login. Reconnect Hardcover in Settings → Sources.")
         throw SourceFailure(SourceFailure.Kind.NETWORK, "Hardcover could not renew the login (HTTP $status). Saved books remain available.")
     }
 
