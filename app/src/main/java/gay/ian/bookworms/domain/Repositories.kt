@@ -86,8 +86,12 @@ interface HardcoverGateway {
 interface CwaGateway {
     suspend fun library(server: String, username: String, password: String): List<Book>
 }
-/** A Hardcover device authorization. The device code is a polling secret and never leaves memory. */
-class LinkCode(val deviceCode: String, val userCode: String, val intervalSeconds: Int) {
+/**
+ * A Hardcover device authorization. The device code is a polling secret and never leaves memory.
+ * `pageUrl` is Hardcover's link page with the user code filled in, when Hardcover provides one on
+ * its own site; the sign-in card shows it as a QR code.
+ */
+class LinkCode(val deviceCode: String, val userCode: String, val intervalSeconds: Int, val pageUrl: String? = null) {
     override fun toString() = "LinkCode(userCode=$userCode)"
 }
 

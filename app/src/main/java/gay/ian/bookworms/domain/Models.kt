@@ -133,6 +133,8 @@ data class Preferences(
     val spoilersForRead: Boolean = false,
     val woodBackground: Boolean = true,
     val font: FontStyle = FontStyle.SERIF,
+    /** Whether ambient mode and the screensaver show a QR code for the reader's Hardcover profile; off until the reader turns it on. */
+    val showsProfileCode: Boolean = false,
 ) {
     fun validated() = copy(
         count = count.coerceIn(1, BOOK_LIMIT), comparisonCount = comparisonCount.coerceIn(1, BOOK_LIMIT),

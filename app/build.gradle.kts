@@ -70,6 +70,8 @@ dependencies {
     implementation(libs.okhttp)
     implementation(libs.coroutines)
     implementation(libs.serialization)
+    // QR codes for Hardcover links: an encoder only, with no camera or Android dependencies.
+    implementation(libs.zxing.core)
     implementation(libs.profileinstaller)
     debugImplementation(libs.compose.tooling)
     debugImplementation(libs.compose.test.manifest)

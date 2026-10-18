@@ -87,7 +87,7 @@ internal fun HardcoverConnectionContent(
 
 /**
  * The sign-in card: instructions, the link code, and status on the left, a large QR code on the
- * right. It has no Cancel button; Back closes it. Both buttons stay mounted, so a new code never
+ * right that opens Hardcover's link page, with the code filled in when Hardcover provides that page. It has no Cancel button; Back closes it. Both buttons stay mounted, so a new code never
  * removes the focused control. Once Hardcover approves, the card shows the connection progress.
  */
 @Composable
@@ -205,11 +205,13 @@ private fun HardcoverLinkContent(
                     .padding(12.dp)
                     .testTag("hardcover-token-qr")
             ) {
-                Image(
-                    painterResource(R.drawable.hardcover_link_qr),
-                    contentDescription = stringResource(R.string.hardcover_link_qr_description),
-                    modifier = Modifier.size(200.dp),
-                )
+                // A prefilled page saves typing the code; the bundled code opens the plain link page.
+                link?.pageUrl?.let { QrCode(it, stringResource(R.string.hardcover_link_code_qr_description), Modifier.size(200.dp)) }
+                    ?: Image(
+                        painterResource(R.drawable.hardcover_link_qr),
+                        contentDescription = stringResource(R.string.hardcover_link_qr_description),
+                        modifier = Modifier.size(200.dp),
+                    )
             }
         }
         LaunchedEffect(Unit) { initialFocus.requestFocus() }

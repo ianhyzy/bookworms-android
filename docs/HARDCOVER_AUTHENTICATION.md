@@ -2,10 +2,10 @@
 
 On a fresh launch without a saved account or library snapshot, a welcome popup offers **Connect Hardcover** and **Explore sample library**. **Connect Hardcover** receives focus by default. Down moves to the sample choice; Up returns to Hardcover. The popup appears after startup checks saved state. Choosing the sample library completes the welcome flow without contacting Hardcover.
 
-Select **Connect Hardcover** in the popup, or open **Settings → Sources → Hardcover → Connect Hardcover**, to use the sign-in card. The card uses Hardcover's device link (the OAuth 2.0 device authorization grant, RFC 8628). It shows the instructions and the link code on the left and a QR code that opens hardcover.app/link on the right:
+Select **Connect Hardcover** in the popup, or open **Settings → Sources → Hardcover → Connect Hardcover**, to use the sign-in card. The card uses Hardcover's device link (the OAuth 2.0 device authorization grant, RFC 8628). It shows the instructions and the link code on the left and a QR code on the right. When Hardcover's code response includes `verification_uri_complete` on `https://hardcover.app`, the QR code opens that page with the code filled in; otherwise it opens hardcover.app/link:
 
 1. Scan the QR code with your phone, or go to **hardcover.app/link** on your phone or computer.
-2. Enter the code shown on the TV and select **Authorize**.
+2. Enter the code shown on the TV, if the page hasn't filled it in, and select **Authorize**.
 3. Bookworms connects automatically after you approve.
 
 The TV requests the code from `https://hardcover.app/oauth2/device` and polls `https://hardcover.app/oauth2/token` at the interval Hardcover returns, slowing down when asked. An expired code is replaced automatically. **Get a new code** restarts the flow. In Settings, Back closes the card and stops polling. Back from sign-in in the welcome flow returns to the two welcome choices. The device code and the approved login stay in memory until the account is verified; only the verified login (its access token, refresh token, and the access token's expiry) is saved, encrypted with an Android Keystore-backed key.

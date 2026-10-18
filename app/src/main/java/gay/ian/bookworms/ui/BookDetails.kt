@@ -75,8 +75,8 @@ private sealed interface ReviewsState {
 
 /**
  * The selected book's details: a large cover under Back; the title; the author and series buttons
- * above a facts line; one row with the finish date, genres, and ratings; the description; and
- * community reviews. The author and genres call `onShowShelf` to filter My Shelf, or are text when
+ * above a facts line, beside a QR code for the book's Hardcover page; one row with the finish
+ * date, genres, and ratings; the description; and community reviews. The author and genres call `onShowShelf` to filter My Shelf, or are text when
  * it is `null`. Selecting the ratings fetches up to 50 Hardcover reviews on request, and the series
  * pop-up shows prepared covers only; nothing is fetched while browsing. `onOpenBook` opens a series
  * book from your library in place of this one.
@@ -146,23 +146,28 @@ internal fun BookDetails(
                 contentPadding = PaddingValues(top = 4.dp, bottom = 24.dp),
             ) {
                 item {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        BookText(book.title, book, style = MaterialTheme.typography.headlineMedium, modifier = Modifier.semantics { heading() })
-                        // The series button wraps below the author when the row is too narrow. Right moves
-                        // only from the author to the series, never down to the ratings.
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            if (onShowShelf != null) DetailChip(book.author, "Show your books by this author",
-                                Modifier.testTag("detail-author").focusProperties { right = if (series != null) seriesFocus else FocusRequester.Cancel },
-                                Icons.Default.Person, MaterialTheme.typography.titleMedium) { onShowShelf(ShelfFilter.Author(book.author)) }
-                            else Text(book.author, style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onBackground.copy(alpha = .72f))
-                            series?.let { info ->
-                                val position = book.seriesPosition ?: info.books.firstOrNull { it.id == book.id }?.position
-                                DetailChip(listOfNotNull(position?.let(::positionLabel), info.name).joinToString(" · "), "Show every book in the series",
-                                    Modifier.testTag("detail-series").focusRequester(seriesFocus).focusProperties { right = FocusRequester.Cancel },
-                                    Icons.AutoMirrored.Filled.LibraryBooks) { showsSeries = true }
+                    // A guest can scan the code to open the book on Hardcover; it never takes focus.
+                    Row(horizontalArrangement = Arrangement.spacedBy(24.dp)) {
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            BookText(book.title, book, style = MaterialTheme.typography.headlineMedium, modifier = Modifier.semantics { heading() })
+                            // The series button wraps below the author when the row is too narrow. Right moves
+                            // only from the author to the series, never down to the ratings.
+                            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                if (onShowShelf != null) DetailChip(book.author, "Show your books by this author",
+                                    Modifier.testTag("detail-author").focusProperties { right = if (series != null) seriesFocus else FocusRequester.Cancel },
+                                    Icons.Default.Person, MaterialTheme.typography.titleMedium) { onShowShelf(ShelfFilter.Author(book.author)) }
+                                else Text(book.author, style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onBackground.copy(alpha = .72f))
+                                series?.let { info ->
+                                    val position = book.seriesPosition ?: info.books.firstOrNull { it.id == book.id }?.position
+                                    DetailChip(listOfNotNull(position?.let(::positionLabel), info.name).joinToString(" · "), "Show every book in the series",
+                                        Modifier.testTag("detail-series").focusRequester(seriesFocus).focusProperties { right = FocusRequester.Cancel },
+                                        Icons.AutoMirrored.Filled.LibraryBooks) { showsSeries = true }
+                                }
                             }
+                            FactsLine(book)
                         }
-                        FactsLine(book)
+                        if (hasHardcoverPage(book, state.sample)) ScanToOpen(hardcoverBookUrl(book), "Open on Hardcover", "QR code that opens this book on Hardcover",
+                            Modifier.testTag("detail-hardcover-qr"), captionColor = MaterialTheme.colorScheme.onBackground.copy(alpha = .72f))
                     }
                 }
                 item { DetailOverview(book, state, onShowShelf, if (offersReviews) openReviews else null) }

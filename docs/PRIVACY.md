@@ -8,6 +8,8 @@ Bookworms has no analytics, advertising, cloud synchronization, or remote crash-
 | Configured CWA server | An OPDS username/password authenticates catalog and cover requests. Settings does not offer CWA while `OFFERS_CWA` is false. |
 | Image hosts supplied by Hardcover metadata | Public HTTPS requests retrieve cover images and reader profile photos. |
 
+QR codes on screen hold only public Hardcover URLs: a book's page, the sign-in page with the code shown beside it, and, only when turned on, the reader's profile, which shows the username to anyone in the room. Scanning one is the viewer's own request to Hardcover.
+
 Each recipient has its own privacy practices. Network recipients can observe connection metadata such as IP addresses. HTTPS is required; CWA credentials never follow a redirect to another origin.
 
 Credentials, including a linked login's refresh token, are encrypted on-device using Android Keystore. They are excluded from OS cloud backup and device transfer. Source snapshots contain personal reading metadata. Social snapshots contain followed-reader information, reviews, and the rated library of the selected comparison reader and, while Friends' Picks is on, the books up to 10 more followed readers rated 4 or higher, each refreshed at most daily unless the user selects **Sync now**; they remain in the local app database. The local request history contains service, status, duration, and timestamp, without tokens, URLs, bodies, or library content.

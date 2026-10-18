@@ -23,6 +23,7 @@ class HardcoverLinkClientTest {
         val code = client.requestCode()
         assertEquals("ABCD-1234", code.userCode)
         assertEquals(7, code.intervalSeconds)
+        assertNull(code.pageUrl)
         assertFalse(code.toString().contains("fixture-device"))
         val request = server.takeRequest()
         assertEquals("/oauth2/device", request.path)
@@ -51,6 +52,15 @@ class HardcoverLinkClientTest {
         for (expected in listOf(SourceFailure.Kind.NETWORK, SourceFailure.Kind.INVALID_INPUT)) {
             try { client.poll("fixture-device"); fail("Expected $expected") } catch (error: SourceFailure) { assertEquals(expected, error.kind) }
         }
+    }
+
+    @Test fun `only a prefilled page on Hardcover's own site becomes the sign-in QR code`() = runBlocking {
+        respond(200, """{"device_code":"fixture-device","user_code":"ABCD-1234","verification_uri_complete":"https://hardcover.app/link?code=ABCD-1234"}""")
+        respond(200, """{"device_code":"fixture-device","user_code":"ABCD-1234","verification_uri_complete":"https://hardcover.example/link?code=ABCD-1234"}""")
+        respond(200, """{"device_code":"fixture-device","user_code":"ABCD-1234","verification_uri_complete":"http://hardcover.app/link"}""")
+        assertEquals("https://hardcover.app/link?code=ABCD-1234", client.requestCode().pageUrl)
+        assertNull(client.requestCode().pageUrl)
+        assertNull(client.requestCode().pageUrl)
     }
 
     @Test fun `approval keeps the refresh token and when the access token expires`() = runBlocking {
