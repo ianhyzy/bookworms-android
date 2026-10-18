@@ -41,8 +41,9 @@ class HardcoverClient(
     /** The TV's language as an ISO 639-1 code; other editions' covers are considered only in it. */
     private val language: String = Locale.getDefault().toLanguageTag().substringBefore('-').lowercase().ifBlank { "en" },
     /**
-     * Called when Hardcover rejects a token with HTTP 401; returns a renewed token to retry the
-     * request with once, or `null` to fail with [SourceFailure.Kind.AUTHENTICATION].
+     * Called when Hardcover rejects a token: HTTP 401, a GraphQL `invalid-jwt` or `invalid-headers`
+     * error, which Hasura sends with HTTP 200, or no account for the token. Returns a renewed token
+     * to retry the request with once, or `null` to fail with [SourceFailure.Kind.AUTHENTICATION].
      */
     private val renew: suspend (rejected: String) -> String? = { null },
 ) : HardcoverGateway {
@@ -59,8 +60,9 @@ class HardcoverClient(
     @Volatile private var renewal: Pair<String, String>? = null
 
     override suspend fun verify(token: String): Reader {
-        val profiles = request(ACCOUNT, buildJsonObject {}, token).requiredArray("me")
-        if (profiles.size != 1) throw failure(SourceFailure.Kind.AUTHENTICATION, "Hardcover could not verify this account.")
+        // Hasura can treat a token it no longer accepts as an anonymous request with no account.
+        val profiles = request(ACCOUNT, buildJsonObject {}, token) { if (it.requiredArray("me").isEmpty()) throw unverified() }.requiredArray("me")
+        if (profiles.size != 1) throw unverified()
         return reader(profiles.single().requiredObject())
     }
 
@@ -205,14 +207,15 @@ class HardcoverClient(
      * Sends a query, retrying failures that may pass. Server errors, timeouts, and dropped
      * connections retry after about 2 and then 4 seconds, with up to a second of jitter so
      * concurrent requests don't retry in lockstep. A rate limit retries once its Retry-After passes
-     * if that is at most 30 seconds away; a longer limit ends the request.
+     * if that is at most 30 seconds away; a longer limit ends the request. A rejected token, from
+     * Hardcover or from `check`, is renewed once through [renew].
      */
-    private suspend fun request(query: String, variables: JsonObject, token: String): JsonObject {
+    private suspend fun request(query: String, variables: JsonObject, token: String, check: (JsonObject) -> Unit = {}): JsonObject {
         var attempt = 0
         var current = renewal?.takeIf { it.first == token }?.second ?: token
         var renewed = false
         while (true) {
-            try { return requestOnce(query, variables, current) }
+            try { return requestOnce(query, variables, current).also(check) }
             catch (retry: Transient) {
                 if (attempt >= retryDelaysMillis.size) throw retry.failure
                 val wait = retry.waitMillis ?: (retryDelaysMillis[attempt] + if (retryDelaysMillis[attempt] > 0) Random.nextLong(1_000) else 0)
@@ -259,6 +262,8 @@ class HardcoverClient(
                         catch (_: Exception) { throw invalid() }
                     val errors = envelope.array("errors")
                     if (!errors.isNullOrEmpty()) {
+                        if (errors.any { (it as? JsonObject)?.obj("extensions")?.string("code") in REJECTED_TOKEN_CODES })
+                            throw failure(SourceFailure.Kind.AUTHENTICATION, "Hardcover rejected this login. Reconnect Hardcover in Settings → Sources.")
                         val permission = errors.any { error -> error.requiredObject().string("message").orEmpty().let { it.contains("permission", true) || it.contains("scope", true) || it.contains("not found in type", true) } }
                         throw failure(if (permission) SourceFailure.Kind.PERMISSION else SourceFailure.Kind.INVALID_DATA,
                             if (permission) "Hardcover denied a read operation. Check the token permissions." else "Hardcover did not return a complete result. Saved books are unchanged.")
@@ -281,6 +286,9 @@ class HardcoverClient(
                 throw failure(SourceFailure.Kind.INVALID_INPUT, "Enter a valid Hardcover access token.")
             return token
         }
+        /** Hasura's GraphQL error codes for a token it doesn't accept. */
+        private val REJECTED_TOKEN_CODES = setOf("invalid-jwt", "invalid-headers")
+        private fun unverified() = failure(SourceFailure.Kind.AUTHENTICATION, "Hardcover could not verify this account.")
         private fun requireIdentity(id: Long) { if (id <= 0) throw invalid() }
         private fun reader(row: JsonObject): Reader = Reader(row.requiredLong("id"), row.string("username") ?: "Reader", row.string("name")?.takeIf { it.isNotBlank() } ?: row.string("username") ?: "Reader", safeImage(row.obj("image")))
         private fun book(row: JsonObject): Book {

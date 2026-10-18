@@ -353,6 +353,24 @@ class HardcoverClientTest {
         assertEquals("A renewal that returns the rejected token ends the request", listOf(token, "fixture-renewed"), rejected)
         assertEquals(4, server.requestCount)
     }
+    @Test fun `Hasura token errors and a token without an account are renewed like a 401`() = runBlocking {
+        val rejected = mutableListOf<String>()
+        val renewing = HardcoverClient(endpoint = server.url("/graphql").toString(), pacingMillis = 0, renew = { rejected += it; "fixture-renewed-$it" })
+        server.enqueue(MockResponse().setBody("""{"errors":[{"message":"Could not verify JWT: JWTExpired","extensions":{"code":"invalid-jwt","path":"$"}}]}"""))
+        owner()
+        assertEquals(9007199254740991L, renewing.verify("fixture-a").id)
+        enqueue("""{"me":[]}""")
+        owner()
+        assertEquals(9007199254740991L, renewing.verify("fixture-b").id)
+        assertEquals(listOf("fixture-a", "fixture-b"), rejected)
+        assertEquals(listOf("fixture-a", "fixture-renewed-fixture-a", "fixture-b", "fixture-renewed-fixture-b"),
+            List(4) { server.takeRequest().getHeader("Authorization")!!.removePrefix("Bearer ") })
+        // Without a renewal both end the request as a rejected login.
+        server.enqueue(MockResponse().setBody("""{"errors":[{"message":"Missing Authorization header","extensions":{"code":"invalid-headers"}}]}"""))
+        enqueue("""{"me":[]}""")
+        expectFailure(SourceFailure.Kind.AUTHENTICATION) { client.verify(token) }
+        expectFailure(SourceFailure.Kind.AUTHENTICATION) { client.verify(token) }
+    }
     @Test fun `retry after blocks subsequent network calls`() = runBlocking {
         server.enqueue(MockResponse().setResponseCode(429).setHeader("Retry-After", "120"))
         expectFailure(SourceFailure.Kind.RATE_LIMIT) { client.verify(token) }
