@@ -22,7 +22,7 @@ data class YearInReview(
     val booksWithPages: Int,
     val averageRating: Double?,
     val ratedBooks: Int,
-    /** Finishes in each month, January first. */
+    /** Books finished in each month, January first; a book reread this year counts in the month of its latest finish. */
     val monthlyCounts: List<Int>,
     /** The month (1–12) with the most finished books; the earliest wins a tie. */
     val busiestMonth: Int?,
@@ -48,15 +48,15 @@ data class YearInReview(
 
         /** One review for each year with a finished book, most recent year first. */
         fun all(books: List<Book>): List<YearInReview> = books
-            .flatMap { book -> book.finishes.mapNotNull { date -> yearMonth(date)?.let { (year, month) -> Triple(year, month, book.copy(finishedDate = date)) } } }
-            .groupBy { it.first }
+            .flatMap { book -> book.finishes.mapNotNull { date -> yearMonth(date)?.let { (year, _) -> year to book.copy(finishedDate = date) } } }
+            .groupBy({ it.first }, { it.second })
             .toSortedMap(compareByDescending { it })
-            .map { (year, entries) -> of(year, entries.map { it.second to it.third }) }
+            .map { (year, finishes) -> of(year, finishes) }
 
-        /** `entries` holds a month and a book copy for each finish; a book finished twice appears twice. */
-        private fun of(year: Int, entries: List<Pair<Int, Book>>): YearInReview {
+        /** `finishes` holds a book copy for each finish this year; a book finished twice appears twice. */
+        private fun of(year: Int, finishes: List<Book>): YearInReview {
             // Each book once, with its latest finish this year; `finishes` lists newest first.
-            val books = entries.map { it.second }.distinctBy { it.id to it.sources }.sortedWith(compareBy<Book> { it.finishedDate.orEmpty() }.thenBy { it.id })
+            val books = finishes.distinctBy { it.id to it.sources }.sortedWith(compareBy<Book> { it.finishedDate.orEmpty() }.thenBy { it.id })
             val favorites = books.sortedWith(compareByDescending<Book> { it.personalRating ?: -1.0 }
                 .thenByDescending { it.finishedDate.orEmpty() }.thenByDescending { it.id })
             val shelf = if (books.size <= BOOK_LIMIT) books else {
@@ -69,10 +69,11 @@ data class YearInReview(
             val maximumPages = paged.maxOrNull()
             val minimumPages = paged.minOrNull()
             val ratings = books.mapNotNull { it.personalRating }.filter { it in 0.0..5.0 }
-            val months = IntArray(12).also { counts -> entries.forEach { counts[it.first - 1]++ } }.toList()
+            // Each book once, as on tvOS, so the chart and busiest month count books, not rereads.
+            val months = IntArray(12).also { counts -> books.forEach { book -> book.finishedYearMonth()?.let { counts[it.second - 1]++ } } }.toList()
             val most = months.max()
             return YearInReview(
-                year = year, books = books, reads = entries.size, shelf = shelf,
+                year = year, books = books, reads = finishes.size, shelf = shelf,
                 pages = paged.sum(), booksWithPages = paged.size,
                 averageRating = ratings.takeIf { it.isNotEmpty() }?.average(), ratedBooks = ratings.size,
                 monthlyCounts = months, busiestMonth = if (most > 0) months.indexOf(most) + 1 else null,
