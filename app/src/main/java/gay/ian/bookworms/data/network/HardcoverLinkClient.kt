@@ -107,7 +107,11 @@ class HardcoverLinkClient(
         }
     }
 
-    private fun JsonObject.string(key: String) = this[key]?.jsonPrimitive?.contentOrNull
+    /** The field's text, `null` when it is missing or JSON null; a non-text field is a malformed reply. */
+    private fun JsonObject.string(key: String): String? {
+        val value = this[key] ?: return null
+        return (value as? JsonPrimitive ?: throw invalid()).contentOrNull
+    }
     private fun invalid() = SourceFailure(SourceFailure.Kind.INVALID_DATA, "Hardcover returned an unexpected link response. Request a new code.")
 
     companion object {

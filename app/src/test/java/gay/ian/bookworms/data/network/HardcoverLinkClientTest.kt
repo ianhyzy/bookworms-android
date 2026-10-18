@@ -78,6 +78,14 @@ class HardcoverLinkClientTest {
         assertEquals(HardcoverLogin("fixture-access-3", "fixture-refresh-2"), client.refresh("fixture-refresh-2"))
     }
 
+    @Test fun `a token reply whose fields are not text is invalid data`() = runBlocking {
+        respond(200, """{"access_token":{"value":"fixture-access"},"refresh_token":"fixture-refresh"}""")
+        respond(200, """{"access_token":"fixture-access","refresh_token":["fixture-refresh"]}""")
+        repeat(2) {
+            try { client.refresh("fixture-refresh-1"); fail("Expected invalid data") } catch (error: SourceFailure) { assertEquals(SourceFailure.Kind.INVALID_DATA, error.kind) }
+        }
+    }
+
     @Test fun `a refused refresh asks to reconnect while failures that may pass keep the login`() = runBlocking {
         val replies = listOf(
             400 to """{"error":"invalid_grant"}""", 401 to """{"error":"invalid_client"}""",
