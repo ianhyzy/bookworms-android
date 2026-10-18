@@ -205,6 +205,8 @@ object SampleLibrary {
     ) }.map { book -> when (book.id) {
         // Books 1 and 8 start "The Island Cycle"; book 8 is a current audiobook listen with progress.
         1L -> book.copy(seriesId = 1, seriesPosition = 1.0, publicationYear = 2023)
+        // A reread: it also appears in 2025's Year in Review, and details count both reads.
+        3L -> book.copy(finishedDates = listOfNotNull(book.finishedDate, "2025-02-11"))
         8L -> book.copy(seriesId = 1, seriesPosition = 2.0, publicationYear = 2025, format = "Audiobook", audioSeconds = 44_550,
             isRead = false, finishedDate = null, personalRating = null, isReading = true, startedDate = "2026-09-20", progress = 0.42)
         else -> book

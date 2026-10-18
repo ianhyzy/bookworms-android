@@ -46,7 +46,14 @@ data class Book(
     val coverUrl: String? = null,
     /** Another candidate cover, tried when `coverUrl` cannot be prepared. */
     val alternateCoverUrl: String? = null,
+    /** The most recent finish, a `yyyy-MM-dd` date or a timestamp that starts with one. */
     val finishedDate: String? = null,
+    /**
+     * Every finished read's date, newest first, in [finishedDate]'s format; its first element is
+     * [finishedDate]. `null` when only [finishedDate] is known, as in snapshots saved before rereads
+     * were fetched and in other readers' libraries.
+     */
+    val finishedDates: List<String>? = null,
     val personalRating: Double? = null,
     val communityRating: Double? = null,
     val ratingsCount: Int? = null,
@@ -90,6 +97,12 @@ data class Book(
     /** Listening time in whole minutes for an audiobook when Hardcover records it, otherwise the page count. */
     val lengthLabel: String? get() = audioSeconds?.takeIf { formatLabel == "Audiobook" && it > 0 }?.let { "${(it + 30) / 60} minutes" }
         ?: pageCount?.takeIf { it > 0 }?.let { "$it pages" }
+
+    /** Every finish date, newest first: [finishedDates], or [finishedDate] alone when that is all that's known. */
+    val finishes: List<String> get() = finishedDates ?: listOfNotNull(finishedDate)
+
+    /** How many times the reader finished the book. */
+    val readCount: Int get() = finishes.size
 
     /** The gap between the reader's and the community's rating, or `null` unless both are above zero. */
     val ratingGap: Double? get() = personalRating?.takeIf { it > 0 }?.let { mine -> communityRating?.takeIf { it > 0 }?.let { abs(mine - it) } }

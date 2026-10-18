@@ -305,7 +305,9 @@ class HardcoverClient(
             val source = row.requiredObject("book")
             val read = row.array("user_book_reads")?.firstOrNull()?.requiredObject()
             val edition = read?.obj("edition") ?: row.obj("edition")
-            val finished = read?.string("finished_at") ?: row.string("last_read_date")
+            // Only the signed-in reader's library asks for every finished read.
+            val finishes = row.array("finished_reads")?.mapNotNull { (it as? JsonObject)?.string("finished_at") }?.sortedDescending()?.takeIf { it.isNotEmpty() }
+            val finished = finishes?.first() ?: read?.string("finished_at") ?: row.string("last_read_date")
             val covers = coverUrls(
                 edition?.obj("image"), source.obj("image"),
                 others = source.array("editions").orEmpty().mapNotNull { (it as? JsonObject)?.obj("image") },
@@ -318,7 +320,7 @@ class HardcoverClient(
             return book(source).copy(
                 coverUrl = covers.first, alternateCoverUrl = covers.second,
                 pageCount = edition?.int("pages")?.takeIf { it > 0 } ?: source.int("pages")?.takeIf { it > 0 },
-                format = edition?.obj("reading_format")?.string("format"), finishedDate = finished,
+                format = edition?.obj("reading_format")?.string("format"), finishedDate = finished, finishedDates = finishes,
                 personalRating = row.double("rating")?.takeIf { it in 0.0..5.0 },
                 isRead = row.int("status_id") == 3 || finished != null,
                 audioSeconds = edition?.int("audio_seconds")?.takeIf { it > 0 },
@@ -427,6 +429,7 @@ class HardcoverClient(
                 user_book_reads(where: {finished_at: {_is_null: false}}, order_by: [{finished_at: desc}, {id: desc}], limit: 1) {
                   finished_at edition { id pages audio_seconds image { url width height } reading_format { format } language { code2 } }
                 }
+                finished_reads: user_book_reads(where: {finished_at: {_is_null: false}}, order_by: [{finished_at: desc}, {id: desc}]) { finished_at }
                 current_read: user_book_reads(where: {finished_at: {_is_null: true}}, order_by: [{id: desc}], limit: 1) {
                   started_at progress progress_pages progress_seconds edition { pages audio_seconds }
                 }

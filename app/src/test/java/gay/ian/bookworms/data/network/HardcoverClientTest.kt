@@ -196,6 +196,32 @@ class HardcoverClientTest {
         ]}""")
         assertEquals(listOf(42L), client.library(token).map { it.id })
     }
+    @Test fun `library keeps every finished read newest first`() = runBlocking {
+        owner()
+        enqueue("""{"user_books":[
+          {"id":1,"status_id":3,"last_read_date":"2026-08-01","book":{"id":42,"title":"Reread"},
+           "user_book_reads":[{"finished_at":"2026-08-01"}],
+           "finished_reads":[{"finished_at":"2019-03-04"},{"finished_at":"2026-08-01"},{"finished_at":"2024-12-31T23:00:00Z"}]},
+          {"id":2,"status_id":3,"last_read_date":"2025-01-01","book":{"id":43,"title":"Undated reads"},"finished_reads":[]}
+        ]}""")
+        val books = client.library(token).associateBy { it.id }
+        assertEquals(setOf(42L, 43L), books.keys)
+        val reread = books.getValue(42)
+        assertEquals(listOf("2026-08-01", "2024-12-31T23:00:00Z", "2019-03-04"), reread.finishedDates)
+        assertEquals(reread.finishedDates!!.first(), reread.finishedDate)
+        assertEquals(3, reread.readCount)
+        assertNull("Without finished reads only the finish date is known", books.getValue(43).finishedDates)
+        assertEquals(1, books.getValue(43).readCount)
+        server.takeRequest()
+        assertTrue(body()["query"]!!.jsonPrimitive.content.contains("finished_reads: user_book_reads(where: {finished_at: {_is_null: false}}"))
+    }
+    @Test fun `other readers' libraries keep only the latest finish`() = runBlocking {
+        enqueue("""{"user_books":[{"id":1,"rating":4,"book":{"id":42,"title":"Theirs"},"user_book_reads":[{"finished_at":"2026-08-01"}]}]}""")
+        val book = client.ratedBooks(token, 7).single().book
+        assertEquals("2026-08-01", book.finishedDate)
+        assertNull(book.finishedDates)
+        assertFalse(body()["query"]!!.jsonPrimitive.content.contains("finished_reads"))
+    }
     @Test fun `library reads audio length, current reads, and featured series from one fixed document`() = runBlocking {
         owner()
         enqueue("""{"user_books":[

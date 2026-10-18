@@ -24,6 +24,7 @@ import androidx.compose.material.icons.filled.AutoStories
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.Replay
 import androidx.compose.material.icons.filled.Sell
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -251,8 +252,9 @@ private fun DetailChip(text: String, action: String, modifier: Modifier, icon: I
 }
 
 /**
- * Format, publication year, and length, such as "Length: 743 minutes" for an audiobook; missing
- * facts are left out. Each fact takes focus only for TalkBack, which on TV reads what has focus.
+ * Format, publication year, length, such as "Length: 743 minutes" for an audiobook, and how many
+ * times you finished the book when it's more than once; missing facts are left out. Each fact
+ * takes focus only for TalkBack, which on TV reads what has focus.
  */
 @Composable
 private fun FactsLine(book: Book) {
@@ -262,6 +264,7 @@ private fun FactsLine(book: Book) {
         book.formatLabel?.let { Triple(if (book.formatParts.size > 1) Icons.AutoMirrored.Filled.LibraryBooks else formatIcon(it), "Format", it) },
         book.publicationYear?.let { Triple(Icons.Default.CalendarMonth, "Published", it.toString()) },
         book.lengthLabel?.let { Triple(Icons.Default.AutoStories, "Length", it) },
+        book.readCount.takeIf { it > 1 }?.let { Triple(Icons.Default.Replay, "Read", "$it times") },
     )
     FlowRow(horizontalArrangement = Arrangement.spacedBy(13.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         facts.forEach { (icon, label, value) ->

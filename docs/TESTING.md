@@ -104,7 +104,7 @@ Reports identify the private dataset and retain snapshot identity and counts. Pr
 ## Required scenarios
 
 - Hardcover QR and read-scope instructions; D-pad navigation through phone pairing, token entry, and return to setup at normal and increased text sizes; canceled entry clears the token. Verify real Google TV phone-keyboard paste separately on hardware.
-- Hardcover PAT validation, fixed-query transport, complete pagination, reading-edition precedence, language-filtered cover candidates, square/small-cover fallbacks, reread deduplication, transient retries, rate limits, review likes, unknown spoiler flags, blocked readers left out of following and reviews with a failed block list failing the request, the newest feed event per book without bookless events, and sanitized errors.
+- Hardcover PAT validation, fixed-query transport, complete pagination, reading-edition precedence, language-filtered cover candidates, square/small-cover fallbacks, every finished read of the reader's own books (newest first) with one per book for other readers, Ignored books left out, token renewal after HTTP 401, transient retries, rate limits, review likes, unknown spoiler flags, blocked readers left out of following and reviews with a failed block list failing the request, the newest feed event per book without bookless events, and sanitized errors.
 - Community-review requests pending during account replacement or disconnect must not return the previous account’s results.
 - CWA HTTPS authentication, nested OPDS markup, stable 64-bit IDs, cycles, oversized responses, redirect/origin restrictions, and XML external-entity rejection.
 - Merging, all filters/sorts/reverse order, unknown metadata, and intersections performed before the presentation cap.

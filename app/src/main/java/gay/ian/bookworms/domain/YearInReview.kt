@@ -5,13 +5,16 @@ import java.util.Locale
 
 /**
  * Reading statistics for one calendar year, computed from the finish dates in the library
- * snapshot. The library keeps each book's most recent read, so a reread counts once, in the year
- * of its latest finish. Books without a finish date are left out.
+ * snapshot. A book belongs to every year in which it was finished; within a year its copy carries
+ * that year's latest finish as [Book.finishedDate], which orders and labels it. Books without a
+ * finish date are left out.
  */
 data class YearInReview(
     val year: Int,
-    /** Every book finished this year, earliest first. */
+    /** Every book finished this year, once each, earliest first. */
     val books: List<Book>,
+    /** Finishes this year, counting each reread; at least [books]' size. */
+    val reads: Int,
     /** The cover row: every book, or the [BOOK_LIMIT] highest rated when the year has more, earliest first. */
     val shelf: List<Book>,
     /** The page total across books with a recorded page count. */
@@ -19,7 +22,7 @@ data class YearInReview(
     val booksWithPages: Int,
     val averageRating: Double?,
     val ratedBooks: Int,
-    /** Books finished in each month, January first. */
+    /** Finishes in each month, January first. */
     val monthlyCounts: List<Int>,
     /** The month (1–12) with the most finished books; the earliest wins a tie. */
     val busiestMonth: Int?,
@@ -45,13 +48,15 @@ data class YearInReview(
 
         /** One review for each year with a finished book, most recent year first. */
         fun all(books: List<Book>): List<YearInReview> = books
-            .mapNotNull { book -> book.finishedYearMonth()?.let { (year, month) -> Triple(year, month, book) } }
+            .flatMap { book -> book.finishes.mapNotNull { date -> yearMonth(date)?.let { (year, month) -> Triple(year, month, book.copy(finishedDate = date)) } } }
             .groupBy { it.first }
             .toSortedMap(compareByDescending { it })
             .map { (year, entries) -> of(year, entries.map { it.second to it.third }) }
 
+        /** `entries` holds a month and a book copy for each finish; a book finished twice appears twice. */
         private fun of(year: Int, entries: List<Pair<Int, Book>>): YearInReview {
-            val books = entries.map { it.second }.sortedWith(compareBy<Book> { it.finishedDate.orEmpty() }.thenBy { it.id })
+            // Each book once, with its latest finish this year; `finishes` lists newest first.
+            val books = entries.map { it.second }.distinctBy { it.id to it.sources }.sortedWith(compareBy<Book> { it.finishedDate.orEmpty() }.thenBy { it.id })
             val favorites = books.sortedWith(compareByDescending<Book> { it.personalRating ?: -1.0 }
                 .thenByDescending { it.finishedDate.orEmpty() }.thenByDescending { it.id })
             val shelf = if (books.size <= BOOK_LIMIT) books else {
@@ -67,7 +72,7 @@ data class YearInReview(
             val months = IntArray(12).also { counts -> entries.forEach { counts[it.first - 1]++ } }.toList()
             val most = months.max()
             return YearInReview(
-                year = year, books = books, shelf = shelf,
+                year = year, books = books, reads = entries.size, shelf = shelf,
                 pages = paged.sum(), booksWithPages = paged.size,
                 averageRating = ratings.takeIf { it.isNotEmpty() }?.average(), ratedBooks = ratings.size,
                 monthlyCounts = months, busiestMonth = if (most > 0) months.indexOf(most) + 1 else null,
@@ -87,8 +92,10 @@ data class YearInReview(
 }
 
 /** The year and month (1–12) of the recorded finish date, or `null` when it is missing or malformed. */
-fun Book.finishedYearMonth(): Pair<Int, Int>? {
-    val parts = finishedDate?.take(10)?.split("-") ?: return null
+fun Book.finishedYearMonth(): Pair<Int, Int>? = finishedDate?.let(::yearMonth)
+
+private fun yearMonth(date: String): Pair<Int, Int>? {
+    val parts = date.take(10).split("-")
     val year = parts.getOrNull(0)?.toIntOrNull() ?: return null
     val month = parts.getOrNull(1)?.toIntOrNull() ?: return null
     return if (year > 0 && month in 1..12) year to month else null
@@ -97,11 +104,15 @@ fun Book.finishedYearMonth(): Pair<Int, Int>? {
 /** How many [finishedOnThisDay] books lead each ambient visit to My Shelf, one a minute. */
 const val ON_THIS_DAY_LIMIT = 5
 
-/** Books finished on `today`'s month and day in earlier years, most recent first. */
+/**
+ * Books finished on `today`'s month and day in earlier years, most recent first. A reread book
+ * appears once, as a copy whose [Book.finishedDate] is its latest finish on this day.
+ */
 fun finishedOnThisDay(books: List<Book>, today: LocalDate): List<Book> {
     val suffix = String.format(Locale.ROOT, "-%02d-%02d", today.monthValue, today.dayOfMonth)
-    return books.filter { book ->
-        book.finishedDate?.take(10)?.takeIf { it.endsWith(suffix) }?.take(4)?.toIntOrNull()?.let { it < today.year } == true
+    return books.mapNotNull { book ->
+        book.finishes.firstOrNull { date -> date.take(10).takeIf { it.endsWith(suffix) }?.take(4)?.toIntOrNull()?.let { it < today.year } == true }
+            ?.let { if (it == book.finishedDate) book else book.copy(finishedDate = it) }
     }.sortedWith(compareByDescending<Book> { it.finishedDate.orEmpty() }.thenByDescending { it.id })
 }
 

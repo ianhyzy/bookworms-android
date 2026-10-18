@@ -731,6 +731,7 @@ internal fun LibraryState.bookWithOwnReadingMetadata(book: Book): Book {
     return book.copy(
         personalRating = own?.personalRating ?: rated?.rating,
         finishedDate = own?.finishedDate ?: rated?.readAt,
+        finishedDates = own?.finishedDates,
         isRead = own?.isRead ?: (rated?.readAt != null),
         isOwned = own?.isOwned ?: false,
         isReading = own?.isReading ?: false, progress = own?.progress, startedDate = own?.startedDate,
