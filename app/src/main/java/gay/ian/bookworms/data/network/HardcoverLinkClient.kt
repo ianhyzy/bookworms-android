@@ -72,11 +72,11 @@ class HardcoverLinkClient(
      * Exchanges `refreshToken` for a new login. Hardcover rotates refresh tokens on every use and
      * revokes the whole login when a spent one is sent again, so the caller must save the result
      * and never send `refreshToken` again. Fails with [SourceFailure.Kind.AUTHENTICATION] for an
-     * HTTP 400 or 401 reply with an OAuth `error`: Hardcover answers `invalid_grant` once the token
-     * expired, was revoked, or was spent, and a refusal such as `invalid_client` or
-     * `unsupported_grant_type` can't renew the login either, so the reader reconnects. Other
-     * replies, such as other 4xx statuses, rate limits, server errors, and bodies that aren't OAuth
-     * errors, and unreachable networks fail with [SourceFailure.Kind.NETWORK], or
+     * HTTP 400 or 401 reply with the OAuth error `invalid_grant`, which RFC 6749 sends once the
+     * token expired, was revoked, or was spent, so the reader reconnects. Other replies, such as
+     * other 4xx statuses, rate limits, server errors, other OAuth errors such as `invalid_client`
+     * that say nothing about the token, bodies that aren't OAuth errors, and unreachable networks
+     * fail with [SourceFailure.Kind.NETWORK], or
      * [SourceFailure.Kind.INVALID_DATA] for an `error` that isn't text, and keep the login for the
      * next sync. The Apple TV, iPhone, and Mac apps apply the same rule.
      */
@@ -85,7 +85,7 @@ class HardcoverLinkClient(
             .add("refresh_token", refreshToken).add("client_id", CLIENT_ID).build()
         val (status, body) = post("oauth2/token", form)
         if (status == 200) return login(body, refreshToken)
-        if ((status == 400 || status == 401) && body?.string("error") != null) throw SourceFailure(SourceFailure.Kind.AUTHENTICATION, "Hardcover ended this login. Reconnect Hardcover in Settings → Sources.")
+        if ((status == 400 || status == 401) && body?.string("error") == "invalid_grant") throw SourceFailure(SourceFailure.Kind.AUTHENTICATION, "Hardcover ended this login. Reconnect Hardcover in Settings → Sources.")
         throw SourceFailure(SourceFailure.Kind.NETWORK, "Hardcover could not renew the login (HTTP $status). Saved books remain available.")
     }
 
