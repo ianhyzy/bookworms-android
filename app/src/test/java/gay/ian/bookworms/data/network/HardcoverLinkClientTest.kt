@@ -4,6 +4,11 @@ import gay.ian.bookworms.domain.HardcoverLogin
 import gay.ian.bookworms.domain.LinkPoll
 import gay.ian.bookworms.domain.SourceFailure
 import kotlinx.coroutines.runBlocking
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import org.junit.After
@@ -30,6 +35,18 @@ class HardcoverLinkClientTest {
         val body = request.body.readUtf8()
         assertTrue(body.contains("client_id=${HardcoverLinkClient.CLIENT_ID}"))
         assertTrue(body.contains("read%3Asocial"))
+    }
+
+    @Test fun `requests codes from Hardcover's API host by default`() = runBlocking {
+        var url: String? = null
+        // Answers in place of the network, so the test sends nothing to Hardcover.
+        val transport = OkHttpClient.Builder().addInterceptor { chain ->
+            url = chain.request().url.toString()
+            Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(503).message("Unavailable")
+                .body("{}".toResponseBody("application/json".toMediaType())).build()
+        }.build()
+        try { HardcoverLinkClient(client = transport).requestCode(); fail("Expected a failure") } catch (_: SourceFailure) {}
+        assertEquals("https://api.hardcover.app/oauth2/device", url)
     }
 
     @Test fun `maps every RFC 8628 polling state`() = runBlocking {
