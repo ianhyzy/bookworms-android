@@ -4,11 +4,7 @@ import gay.ian.bookworms.domain.HardcoverLogin
 import gay.ian.bookworms.domain.LinkPoll
 import gay.ian.bookworms.domain.SourceFailure
 import kotlinx.coroutines.runBlocking
-import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
-import okhttp3.Protocol
-import okhttp3.Response
-import okhttp3.ResponseBody.Companion.toResponseBody
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import org.junit.After
@@ -39,14 +35,18 @@ class HardcoverLinkClientTest {
 
     @Test fun `requests codes from Hardcover's API host by default`() = runBlocking {
         var url: String? = null
-        // Answers in place of the network, so the test sends nothing to Hardcover.
+        // Records the default URL, then sends the request to the mock server instead of Hardcover.
         val transport = OkHttpClient.Builder().addInterceptor { chain ->
             url = chain.request().url.toString()
-            Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(503).message("Unavailable")
-                .body("{}".toResponseBody("application/json".toMediaType())).build()
+            val local = chain.request().url.newBuilder().scheme("http").host(server.hostName).port(server.port).build()
+            chain.proceed(chain.request().newBuilder().url(local).build())
         }.build()
-        try { HardcoverLinkClient(client = transport).requestCode(); fail("Expected a failure") } catch (_: SourceFailure) {}
+        respond(503, "{}")
+        try { HardcoverLinkClient(client = transport).requestCode(); fail("Expected a failure") } catch (error: SourceFailure) { assertEquals(SourceFailure.Kind.NETWORK, error.kind) }
         assertEquals("https://api.hardcover.app/oauth2/device", url)
+        val request = server.takeRequest()
+        assertEquals("POST", request.method)
+        assertEquals("/oauth2/device", request.path)
     }
 
     @Test fun `maps every RFC 8628 polling state`() = runBlocking {
