@@ -110,7 +110,10 @@ internal fun SettingsScreen(state: LibraryState, model: BookwormsViewModel, busy
                     }
                     SettingsSection.SHELF -> Columns({
                         SettingLabel("Collection", "Choose which books appear. Default and All books lead with up to ${LibraryRules.READING_LIMIT} current reads; Default then shows read books.")
-                        ChoiceRow(null, gay.ian.bookworms.domain.Collection.entries, prefs.collection, { it.label() }) { choice -> model.preferences { it.copy(collection = choice) } }
+                        // Only CWA marks books owned, so Owned is offered only when it would show something or is already chosen.
+                        val owned = remember(state.books) { state.books.any { it.isOwned } }
+                        val collections = gay.ian.bookworms.domain.Collection.entries.filter { it != gay.ian.bookworms.domain.Collection.OWNED || owned || prefs.collection == it }
+                        ChoiceRow(null, collections, prefs.collection, { it.label() }) { choice -> model.preferences { it.copy(collection = choice) } }
                         SettingLabel("Order", "Unknown dates, ratings, and lengths stay last in either order.")
                         ChoiceRow(null, Sort.entries, prefs.sort, { it.label() }) { choice -> model.preferences { it.copy(sort = choice) } }
                         ToggleRow("Reverse order", prefs.reversed) { model.preferences { it.copy(reversed = !it.reversed) } }
@@ -224,10 +227,12 @@ private fun CountButton(icon: ImageVector, label: String, atLimit: Boolean, onCl
 }
 
 @Composable
-internal fun ToggleRow(label: String, checked: Boolean, enabled: Boolean = true, toggle: () -> Unit) {
+internal fun ToggleRow(label: String, checked: Boolean, enabled: Boolean = true, note: String? = null, toggle: () -> Unit) {
     ListItem(
         selected = false, onClick = toggle, enabled = enabled,
         headlineContent = { Text(label) },
+        // Part of the focusable row, so TalkBack, which on TV reads only what has focus, reads it too.
+        supportingContent = note?.let { { Text(it) } },
         trailingContent = { Switch(checked = checked, onCheckedChange = null, enabled = enabled) },
         scale = ListItemDefaults.scale(focusedScale = 1f),
         modifier = Modifier.semantics { role = Role.Switch; toggleableState = ToggleableState(checked) },
@@ -239,7 +244,8 @@ internal fun <T> ChoiceRow(title: String?, choices: List<T>, selected: T, label:
     title?.let { Text(it, style = MaterialTheme.typography.titleSmall) }
     FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         choices.forEach { choice ->
-            FilterChip(selected = choice == selected, onClick = { choose(choice) }) { Text(label(choice)) }
+            // Keyed so a chip keeps its focus when choosing it removes an earlier chip, such as Owned.
+            key(choice) { FilterChip(selected = choice == selected, onClick = { choose(choice) }) { Text(label(choice)) } }
         }
     }
 }

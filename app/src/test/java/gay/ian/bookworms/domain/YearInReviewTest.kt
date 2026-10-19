@@ -60,6 +60,29 @@ class YearInReviewTest {
         assertNull(single.favorite)
     }
 
+    @Test fun `a reread counts in every year it was finished, labeled with that year's finish`() {
+        val reread = book(1, "2026-03-01", pages = 300).copy(finishedDates = listOf("2026-03-01", "2026-01-10", "2023-07-04"))
+        val years = YearInReview.all(listOf(reread, book(2, "2026-02-01")))
+        assertEquals(listOf(2026, 2023), years.map { it.year })
+        val current = years.first()
+        assertEquals("A book appears once in a year", listOf(2L, 1L), current.books.map { it.id })
+        assertEquals("Its copy carries that year's latest finish", "2026-03-01", current.books.last().finishedDate)
+        assertEquals(3, current.reads)
+        assertEquals("Months count the book once, at its latest finish", listOf(0, 1, 1), current.monthlyCounts.take(3))
+        assertEquals(2, current.busiestMonth)
+        assertEquals("Page totals count the book once", 300, current.pages)
+        val earlier = years.last()
+        assertEquals("2023-07-04", earlier.books.single().finishedDate)
+        assertEquals(1, earlier.reads)
+        assertEquals(3, earlier.books.single().readCount)
+    }
+
+    @Test fun `on this day finds an earlier finish of a reread book`() {
+        val reread = book(1, "2026-05-01").copy(finishedDates = listOf("2026-05-01", "2022-10-04"))
+        val match = finishedOnThisDay(listOf(reread), java.time.LocalDate.of(2026, 10, 4)).single()
+        assertEquals("2022-10-04", match.finishedDate)
+    }
+
     @Test fun `on this day finds earlier years, most recent first`() {
         val books = listOf(book(1, "2021-10-04"), book(2, "2025-10-04T22:00:00Z"), book(3, "2026-10-04"), book(4, "2025-10-05"), book(5, null))
         assertEquals(listOf(2L, 1L), finishedOnThisDay(books, java.time.LocalDate.of(2026, 10, 4)).map { it.id })

@@ -24,6 +24,7 @@ import androidx.compose.material.icons.filled.AutoStories
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.Replay
 import androidx.compose.material.icons.filled.Sell
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -75,8 +76,9 @@ private sealed interface ReviewsState {
 
 /**
  * The selected book's details: a large cover under Back; the title; the author and series buttons
- * above a facts line; one row with the finish date, genres, and ratings; the description; and
- * community reviews. The author and genres call `onShowShelf` to filter My Shelf, or are text when
+ * above a facts line, beside a QR code for the book's Hardcover page; one row with the finish
+ * date, genres, and ratings; community reviews once requested; followed readers who read the book;
+ * and the description. The author and genres call `onShowShelf` to filter My Shelf, or are text when
  * it is `null`. Selecting the ratings fetches up to 50 Hardcover reviews on request, and the series
  * pop-up shows prepared covers only; nothing is fetched while browsing. `onOpenBook` opens a series
  * book from your library in place of this one.
@@ -100,6 +102,7 @@ internal fun BookDetails(
     var reviews by remember(book.key(), state.configurations) { mutableStateOf<ReviewsState>(ReviewsState.Idle) }
     // A social copy finds its series through this library's Hardcover copy.
     val series = remember(book, state.series, state.books) { state.seriesOf(book)?.takeIf { it.books.size > 1 } }
+    val friends = remember(book.id, book.sources, state.social) { LibraryRules.friendsWhoRead(state.social, book) }
     var showsSeries by remember(book.key()) { mutableStateOf(false) }
     val seriesFocus = remember { FocusRequester() }
     val scope = rememberCoroutineScope()
@@ -146,26 +149,32 @@ internal fun BookDetails(
                 contentPadding = PaddingValues(top = 4.dp, bottom = 24.dp),
             ) {
                 item {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        BookText(book.title, book, style = MaterialTheme.typography.headlineMedium, modifier = Modifier.semantics { heading() })
-                        // The series button wraps below the author when the row is too narrow. Right moves
-                        // only from the author to the series, never down to the ratings.
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            if (onShowShelf != null) DetailChip(book.author, "Show your books by this author",
-                                Modifier.testTag("detail-author").focusProperties { right = if (series != null) seriesFocus else FocusRequester.Cancel },
-                                Icons.Default.Person, MaterialTheme.typography.titleMedium) { onShowShelf(ShelfFilter.Author(book.author)) }
-                            else Text(book.author, style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onBackground.copy(alpha = .72f))
-                            series?.let { info ->
-                                val position = book.seriesPosition ?: info.books.firstOrNull { it.id == book.id }?.position
-                                DetailChip(listOfNotNull(position?.let(::positionLabel), info.name).joinToString(" · "), "Show every book in the series",
-                                    Modifier.testTag("detail-series").focusRequester(seriesFocus).focusProperties { right = FocusRequester.Cancel },
-                                    Icons.AutoMirrored.Filled.LibraryBooks) { showsSeries = true }
+                    // A guest can scan the code to open the book on Hardcover; it never takes focus.
+                    Row(horizontalArrangement = Arrangement.spacedBy(24.dp)) {
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            BookText(book.title, book, style = MaterialTheme.typography.headlineMedium, modifier = Modifier.semantics { heading() })
+                            // The series button wraps below the author when the row is too narrow. Right moves
+                            // only from the author to the series, never down to the ratings.
+                            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                if (onShowShelf != null) DetailChip(book.author, "Show your books by this author",
+                                    Modifier.testTag("detail-author").focusProperties { right = if (series != null) seriesFocus else FocusRequester.Cancel },
+                                    Icons.Default.Person, MaterialTheme.typography.titleMedium) { onShowShelf(ShelfFilter.Author(book.author)) }
+                                else Text(book.author, style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onBackground.copy(alpha = .72f))
+                                series?.let { info ->
+                                    val position = book.seriesPosition ?: info.books.firstOrNull { it.id == book.id }?.position
+                                    DetailChip(listOfNotNull(position?.let(::positionLabel), info.name).joinToString(" · "), "Show every book in the series",
+                                        Modifier.testTag("detail-series").focusRequester(seriesFocus).focusProperties { right = FocusRequester.Cancel },
+                                        Icons.AutoMirrored.Filled.LibraryBooks) { showsSeries = true }
+                                }
                             }
+                            FactsLine(book)
                         }
-                        FactsLine(book)
+                        if (hasHardcoverPage(book, state.sample)) ScanToOpen(hardcoverBookUrl(book), "Open on Hardcover", "QR code that opens this book on Hardcover",
+                            Modifier.testTag("detail-hardcover-qr"), captionColor = MaterialTheme.colorScheme.onBackground.copy(alpha = .72f))
                     }
                 }
                 item { DetailOverview(book, state, onShowShelf, if (offersReviews) openReviews else null) }
+                // Reviews load right below the ratings that request them, above any friends' cards.
                 when (val current = reviews) {
                     ReviewsState.Idle -> Unit
                     ReviewsState.Loading -> item { Text("Loading reviews…", style = MaterialTheme.typography.bodyLarge) }
@@ -175,6 +184,10 @@ internal fun BookDetails(
                         if (current.reviews.isEmpty()) item { FocusableParagraph("No written reviews on Hardcover yet.") }
                         items(current.reviews, key = { it.id }) { review -> ReviewCard(review, book, state.revealsSpoilers(book), state, artwork) }
                     }
+                }
+                if (friends.isNotEmpty()) {
+                    item { Text("Friends who read this", style = MaterialTheme.typography.titleLarge, modifier = Modifier.semantics { heading() }) }
+                    items(friends, key = { "friend-${it.reader.id}" }) { friend -> FriendCard(friend, book, state.revealsSpoilers(book), state, artwork) }
                 }
                 item { Text("About this book", style = MaterialTheme.typography.titleLarge, modifier = Modifier.semantics { heading() }) }
                 item { FocusableParagraph(description, Modifier.testTag("description-preview"), maxLines = 6, onOverflow = { truncated = it }, book = book) }
@@ -226,6 +239,33 @@ private fun ReviewCard(review: CommunityReview, book: Book, revealed: Boolean, s
     }
 }
 
+/**
+ * A followed reader's rating, finish date, and up to three lines of their review, from their synced
+ * library. Every card takes focus so the list scrolls with the remote; one with a review opens it
+ * in full, which is the spoiler confirmation, as on community review cards.
+ */
+@Composable
+private fun FriendCard(friend: FriendRead, book: Book, revealed: Boolean, state: LibraryState, artwork: ArtworkRepository) {
+    var reading by remember { mutableStateOf(false) }
+    var focused by remember { mutableStateOf(false) }
+    val review = friend.read.review?.takeIf { it.text.isNotBlank() }
+    val byline = Byline(friend.reader.name, friend.reader, friend.read.rating, friend.read.likes)
+    Column(
+        Modifier.fillMaxWidth().testTag("friend-${friend.reader.id}")
+            .border(2.dp, if (focused) MaterialTheme.colorScheme.primary else Color.Transparent, RoundedCornerShape(12.dp))
+            .background(MaterialTheme.colorScheme.surface, RoundedCornerShape(12.dp))
+            .onFocusChanged { focused = it.isFocused }
+            .then(if (review != null) Modifier.clickable(onClickLabel = "Read review") { reading = true } else Modifier.semantics(mergeDescendants = true) {}.focusable())
+            .padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        BylineRow(byline, state, artwork)
+        friend.read.readAt?.let { Text("Finished ${state.preferences.dateStyle.format(it)}", style = MaterialTheme.typography.bodySmall, color = LocalContentColor.current.copy(alpha = .72f)) }
+        review?.let { BookText(if (it.spoiler && !revealed) "Contains spoilers. Select to read." else it.text, book, style = MaterialTheme.typography.bodyMedium, maxLines = 3, overflow = TextOverflow.Ellipsis) }
+    }
+    if (reading && review != null) LongTextDialog(review.text, dismiss = { reading = false }, book = book) { BylineRow(byline, state, artwork) }
+}
+
 /** "#3" or "#2.5", a book's place in its series. */
 private fun positionLabel(position: Double) = "#${position.score()}"
 
@@ -246,8 +286,9 @@ private fun DetailChip(text: String, action: String, modifier: Modifier, icon: I
 }
 
 /**
- * Format, publication year, and length, such as "Length: 743 minutes" for an audiobook; missing
- * facts are left out. Each fact takes focus only for TalkBack, which on TV reads what has focus.
+ * Format, publication year, length, such as "Length: 743 minutes" for an audiobook, and how many
+ * times you finished the book when it's more than once; missing facts are left out. Each fact
+ * takes focus only for TalkBack, which on TV reads what has focus.
  */
 @Composable
 private fun FactsLine(book: Book) {
@@ -257,6 +298,7 @@ private fun FactsLine(book: Book) {
         book.formatLabel?.let { Triple(if (book.formatParts.size > 1) Icons.AutoMirrored.Filled.LibraryBooks else formatIcon(it), "Format", it) },
         book.publicationYear?.let { Triple(Icons.Default.CalendarMonth, "Published", it.toString()) },
         book.lengthLabel?.let { Triple(Icons.Default.AutoStories, "Length", it) },
+        book.readCount.takeIf { it > 1 }?.let { Triple(Icons.Default.Replay, "Read", "$it times") },
     )
     FlowRow(horizontalArrangement = Arrangement.spacedBy(13.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         facts.forEach { (icon, label, value) ->

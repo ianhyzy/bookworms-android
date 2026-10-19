@@ -46,7 +46,14 @@ data class Book(
     val coverUrl: String? = null,
     /** Another candidate cover, tried when `coverUrl` cannot be prepared. */
     val alternateCoverUrl: String? = null,
+    /** The most recent finish, a `yyyy-MM-dd` date or a timestamp that starts with one. */
     val finishedDate: String? = null,
+    /**
+     * Every finished read's date, newest first, in [finishedDate]'s format; its first element is
+     * [finishedDate]. `null` when only [finishedDate] is known, as in snapshots saved before rereads
+     * were fetched and in other readers' libraries.
+     */
+    val finishedDates: List<String>? = null,
     val personalRating: Double? = null,
     val communityRating: Double? = null,
     val ratingsCount: Int? = null,
@@ -91,6 +98,12 @@ data class Book(
     val lengthLabel: String? get() = audioSeconds?.takeIf { formatLabel == "Audiobook" && it > 0 }?.let { "${(it + 30) / 60} minutes" }
         ?: pageCount?.takeIf { it > 0 }?.let { "$it pages" }
 
+    /** Every finish date, newest first: [finishedDates], or [finishedDate] alone when that is all that's known. */
+    val finishes: List<String> get() = finishedDates ?: listOfNotNull(finishedDate)
+
+    /** How many times the reader finished the book. */
+    val readCount: Int get() = finishes.size
+
     /** The gap between the reader's and the community's rating, or `null` unless both are above zero. */
     val ratingGap: Double? get() = personalRating?.takeIf { it > 0 }?.let { mine -> communityRating?.takeIf { it > 0 }?.let { abs(mine - it) } }
 
@@ -133,6 +146,8 @@ data class Preferences(
     val spoilersForRead: Boolean = false,
     val woodBackground: Boolean = true,
     val font: FontStyle = FontStyle.SERIF,
+    /** Whether ambient mode and the screensaver show a QR code for the reader's Hardcover profile; off until the reader turns it on. */
+    val showsProfileCode: Boolean = false,
 ) {
     fun validated() = copy(
         count = count.coerceIn(1, BOOK_LIMIT), comparisonCount = comparisonCount.coerceIn(1, BOOK_LIMIT),
@@ -224,6 +239,8 @@ data class SocialSnapshot(
     val following: List<Reader> = emptyList(),
     val activities: List<Activity> = emptyList(),
     val ownBooks: List<RatedBook> = emptyList(),
+    /** Books on the reader's Ignored shelf, synced with [ownBooks]; empty in snapshots saved before it was. */
+    val ignoredBooks: Set<Long> = emptySet(),
     val readerBooks: Map<Long, List<RatedBook>> = emptyMap(),
     val syncedAt: Long = 0,
     val followingSyncedAt: Long = 0,
@@ -234,6 +251,8 @@ data class SocialSnapshot(
     val pickOnlyReaders: Set<Long> = emptySet(),
 )
 data class SharedRead(val book: Book, val mine: RatedBook, val theirs: RatedBook)
+/** A followed reader's entry for one book in their synced library, for book details; never saved. */
+data class FriendRead(val reader: Reader, val read: RatedBook)
 /** A book followed readers rated highly that the reader hasn't read; derived from a social snapshot, never saved. */
 data class FriendPick(val book: Book, /** Followed readers who rated it highly, highest rating first. */ val fans: List<Reader>, val averageRating: Double)
 /** A My Shelf filter chosen from book details. It lasts for the app session and is never saved. */

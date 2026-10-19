@@ -97,14 +97,14 @@ object LibraryRules {
 
     /**
      * Books followed readers rated at least [PICK_MINIMUM_RATING] in their synced libraries or the
-     * feed, which replaces the same reader's library rating. Books the reader finished or marked read
-     * are left out; their other shelves, such as Want to Read, stay. Ranked by fans, then average
-     * rating, title, and ID. Empty until the reader's own library has synced, because read books
-     * could not otherwise be left out.
+     * feed, which replaces the same reader's library rating. Books the reader finished, marked read,
+     * or put on the Ignored shelf are left out; their other shelves, such as Want to Read, stay.
+     * Ranked by fans, then average rating, title, and ID. Empty until the reader's own library has
+     * synced, because read books could not otherwise be left out.
      */
     fun friendPicks(social: SocialSnapshot, limit: Int = BOOK_LIMIT): List<FriendPick> {
         if (social.ownBooksSyncedAt == 0L) return emptyList()
-        val read = social.ownBooks.filter { it.readAt != null || it.book.isRead }.map { it.book.id }.toSet()
+        val read = social.ownBooks.filter { it.readAt != null || it.book.isRead }.map { it.book.id }.toSet() + social.ignoredBooks
         val following = social.following.associateBy { it.id }
         val ratings = linkedMapOf<Long, MutableMap<Long, Double>>()
         val books = hashMapOf<Long, Book>()
@@ -149,6 +149,24 @@ object LibraryRules {
             FriendPick(books.getValue(id), fans.map { following.getValue(it.key) }, byReader.values.average())
         }.sortedWith(compareByDescending<FriendPick> { it.fans.size }.thenByDescending { it.averageRating }
             .thenBy { it.book.title.lowercase(Locale.ROOT) }.thenBy { it.book.id }).take(limit.coerceAtLeast(0))
+    }
+
+    /**
+     * Followed readers whose synced libraries show they finished or marked read `book`, highest rated
+     * first, then by name; a rating alone, such as on a book they didn't finish, doesn't count. The TV
+     * keeps the selected comparison reader's library and, for Friends' Picks, up to
+     * [PICK_READER_LIMIT] more, and a library kept only for Friends' Picks holds just that reader's
+     * books rated [PICK_MINIMUM_RATING] or higher, without reviews. Readers outside those
+     * libraries, and blocked readers, never appear.
+     */
+    fun friendsWhoRead(social: SocialSnapshot?, book: Book): List<FriendRead> {
+        if (social == null || Source.HARDCOVER !in book.sources) return emptyList()
+        val following = social.following.associateBy { it.id }
+        return social.readerBooks.mapNotNull { (id, library) ->
+            val reader = following[id] ?: return@mapNotNull null
+            library.firstOrNull { it.book.id == book.id && (it.readAt != null || it.book.isRead) }?.let { FriendRead(reader, it) }
+        }.sortedWith(compareByDescending<FriendRead> { it.read.rating ?: -1.0 }
+            .thenBy { it.reader.name.lowercase(Locale.ROOT) }.thenBy { it.reader.id })
     }
 
     /** Up to `limit` followed readers to sync for Friends' Picks: most feed activity first, then following order. */
@@ -205,6 +223,8 @@ object SampleLibrary {
     ) }.map { book -> when (book.id) {
         // Books 1 and 8 start "The Island Cycle"; book 8 is a current audiobook listen with progress.
         1L -> book.copy(seriesId = 1, seriesPosition = 1.0, publicationYear = 2023)
+        // A reread: it also appears in 2025's Year in Review, and details count both reads.
+        3L -> book.copy(finishedDates = listOfNotNull(book.finishedDate, "2025-02-11"))
         8L -> book.copy(seriesId = 1, seriesPosition = 2.0, publicationYear = 2025, format = "Audiobook", audioSeconds = 44_550,
             isRead = false, finishedDate = null, personalRating = null, isReading = true, startedDate = "2026-09-20", progress = 0.42)
         else -> book

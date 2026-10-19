@@ -1,17 +1,20 @@
 package gay.ian.bookworms.data.network
 
 import gay.ian.bookworms.domain.HardcoverLinkGateway
+import gay.ian.bookworms.domain.HardcoverLogin
 import gay.ian.bookworms.domain.LinkCode
 import gay.ian.bookworms.domain.LinkPoll
 import gay.ian.bookworms.domain.SourceFailure
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.longOrNull
 import okhttp3.FormBody
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
@@ -20,12 +23,14 @@ import java.io.IOException
 import java.util.concurrent.TimeUnit
 
 /**
- * Requests and polls Hardcover device codes. Responses are never logged; the approved token is
- * returned to the caller, which verifies the account before storing it in the Keystore vault.
+ * Requests and polls Hardcover device codes and renews the logins they approve. Responses are
+ * never logged; the approved login is returned to the caller, which verifies the account before
+ * storing it in the Keystore vault.
  */
 class HardcoverLinkClient(
     client: OkHttpClient = OkHttpClient(),
     base: String = "https://hardcover.app",
+    private val now: () -> Long = System::currentTimeMillis,
 ) : HardcoverLinkGateway {
     private val http = client.newBuilder().followRedirects(false).followSslRedirects(false)
         .callTimeout(30, TimeUnit.SECONDS).build()
@@ -41,7 +46,10 @@ class HardcoverLinkClient(
         val user = body?.string("user_code")
         if (device.isNullOrBlank() || user.isNullOrBlank() || user.length > 32) throw invalid()
         val interval = body["interval"]?.jsonPrimitive?.intOrNull ?: 5
-        return LinkCode(device, user, interval.coerceIn(1, 60))
+        // Only a page on Hardcover's own site becomes a QR code, and only one short enough to scan from the couch.
+        val page = body.string("verification_uri_complete")?.toHttpUrlOrNull()
+            ?.takeIf { it.isHttps && it.host == "hardcover.app" && it.username.isEmpty() && it.password.isEmpty() }?.toString()?.takeIf { it.length <= 256 }
+        return LinkCode(device, user, interval.coerceIn(1, 60), page)
     }
 
     override suspend fun poll(deviceCode: String): LinkPoll {
@@ -49,10 +57,7 @@ class HardcoverLinkClient(
             .add("grant_type", "urn:ietf:params:oauth:grant-type:device_code")
             .add("device_code", deviceCode).add("client_id", CLIENT_ID).build()
         val (status, body) = post("oauth2/token", form)
-        if (status == 200) {
-            val token = body?.string("access_token")?.takeIf { it.isNotBlank() } ?: throw invalid()
-            return LinkPoll.Approved(HardcoverClient.normalizeToken(token))
-        }
+        if (status == 200) return LinkPoll.Approved(login(body, previousRefreshToken = null))
         return when (body?.string("error")) {
             "authorization_pending" -> LinkPoll.Pending
             "slow_down" -> LinkPoll.SlowDown
@@ -60,6 +65,33 @@ class HardcoverLinkClient(
             "access_denied" -> LinkPoll.Denied
             else -> throw SourceFailure(SourceFailure.Kind.NETWORK, "Hardcover could not complete linking (HTTP $status). Request a new code.")
         }
+    }
+
+    /**
+     * Exchanges `refreshToken` for a new login. Hardcover rotates refresh tokens on every use and
+     * revokes the whole login when a spent one is sent again, so the caller must save the result
+     * and never send `refreshToken` again. Fails with [SourceFailure.Kind.AUTHENTICATION] for an
+     * HTTP 400 or 401 reply with an OAuth `error`: Hardcover answers `invalid_grant` once the token
+     * expired, was revoked, or was spent, and a refusal such as `invalid_client` or
+     * `unsupported_grant_type` can't renew the login either, so the reader reconnects. Other
+     * replies, such as rate limits, server errors, and bodies that aren't OAuth errors, and
+     * unreachable networks fail with [SourceFailure.Kind.NETWORK] and keep the login for the next sync.
+     */
+    suspend fun refresh(refreshToken: String): HardcoverLogin {
+        val form = FormBody.Builder().add("grant_type", "refresh_token")
+            .add("refresh_token", refreshToken).add("client_id", CLIENT_ID).build()
+        val (status, body) = post("oauth2/token", form)
+        if (status == 200) return login(body, refreshToken)
+        if ((status == 400 || status == 401) && body?.string("error") != null) throw SourceFailure(SourceFailure.Kind.AUTHENTICATION, "Hardcover ended this login. Reconnect Hardcover in Settings → Sources.")
+        throw SourceFailure(SourceFailure.Kind.NETWORK, "Hardcover could not renew the login (HTTP $status). Saved books remain available.")
+    }
+
+    /** A token response as a login; a response without a new refresh token keeps `previousRefreshToken`, as RFC 6749 allows. */
+    private fun login(body: JsonObject?, previousRefreshToken: String?): HardcoverLogin {
+        val token = body?.string("access_token")?.takeIf { it.isNotBlank() } ?: throw invalid()
+        val refresh = body.string("refresh_token")?.takeIf { it.isNotBlank() }?.let(HardcoverClient::normalizeToken) ?: previousRefreshToken
+        val lifetime = (body["expires_in"] as? JsonPrimitive)?.longOrNull?.takeIf { it > 0 }
+        return HardcoverLogin(HardcoverClient.normalizeToken(token), refresh, lifetime?.let { now() + it.coerceAtMost(MAX_LIFETIME_SECONDS) * 1000 })
     }
 
     private suspend fun post(path: String, form: FormBody): Pair<Int, JsonObject?> = withContext(Dispatchers.IO) {
@@ -75,11 +107,20 @@ class HardcoverLinkClient(
         }
     }
 
-    private fun JsonObject.string(key: String) = this[key]?.jsonPrimitive?.contentOrNull
+    /** The field's text, `null` when it is missing or JSON null; any other non-string value is a malformed reply. */
+    private fun JsonObject.string(key: String): String? {
+        val value = this[key] ?: return null
+        if (value is JsonNull) return null
+        val primitive = value as? JsonPrimitive ?: throw invalid()
+        if (!primitive.isString) throw invalid()
+        return primitive.content
+    }
     private fun invalid() = SourceFailure(SourceFailure.Kind.INVALID_DATA, "Hardcover returned an unexpected link response. Request a new code.")
 
     companion object {
         const val CLIENT_ID = "ca996be3-0df1-4cbf-819a-e17644fbcf38"
         const val SCOPES = "read:me:content read:library read:catalog:data read:social read:users"
+        /** A year; a longer `expires_in` is treated as this, so an implausible value cannot postpone renewal indefinitely. */
+        private const val MAX_LIFETIME_SECONDS = 365L * 24 * 60 * 60
     }
 }

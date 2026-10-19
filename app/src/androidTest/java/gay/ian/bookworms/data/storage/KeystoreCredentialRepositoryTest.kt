@@ -28,4 +28,18 @@ class KeystoreCredentialRepositoryTest {
             assertEquals(fixture, vault.read(Source.HARDCOVER))
         } finally { vault.remove(Source.HARDCOVER) }
     }
+
+    @Test fun replaceSavesOnlyOverTheExpectedSecret() = runBlocking {
+        val vault = KeystoreCredentialRepository(ApplicationProvider.getApplicationContext())
+        try {
+            vault.write(Source.HARDCOVER, "fictional-login-1")
+            assertTrue(vault.replace(Source.HARDCOVER, "fictional-login-1", "fictional-login-2"))
+            assertEquals("fictional-login-2", vault.read(Source.HARDCOVER))
+            assertFalse(vault.replace(Source.HARDCOVER, "fictional-login-1", "fictional-login-3"))
+            assertEquals("fictional-login-2", vault.read(Source.HARDCOVER))
+            vault.remove(Source.HARDCOVER)
+            assertFalse("A removed login is never restored", vault.replace(Source.HARDCOVER, "fictional-login-2", "fictional-login-3"))
+            assertNull(vault.read(Source.HARDCOVER))
+        } finally { vault.remove(Source.HARDCOVER) }
+    }
 }

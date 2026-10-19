@@ -40,6 +40,12 @@ class HardcoverClient(
     private val retryDelaysMillis: List<Long> = listOf(2_000, 4_000),
     /** The TV's language as an ISO 639-1 code; other editions' covers are considered only in it. */
     private val language: String = Locale.getDefault().toLanguageTag().substringBefore('-').lowercase().ifBlank { "en" },
+    /**
+     * Called when Hardcover rejects a token: HTTP 401, a GraphQL `invalid-jwt` or `invalid-headers`
+     * error, which Hasura sends with HTTP 200, or no account for the token. Returns a renewed token
+     * to retry the request with once, or `null` to fail with [SourceFailure.Kind.AUTHENTICATION].
+     */
+    private val renew: suspend (rejected: String) -> String? = { null },
 ) : HardcoverGateway {
     private val http = client.newBuilder().followRedirects(false).followSslRedirects(false)
         .callTimeout(30, TimeUnit.SECONDS).build()
@@ -50,10 +56,13 @@ class HardcoverClient(
     private val mutex = Mutex()
     private var retryAt = 0L
     private var nextRequestAt = 0L
+    /** The last token [renew] replaced and its replacement, so later requests of the same sync skip the rejected token. */
+    @Volatile private var renewal: Pair<String, String>? = null
 
     override suspend fun verify(token: String): Reader {
-        val profiles = request(ACCOUNT, buildJsonObject {}, token).requiredArray("me")
-        if (profiles.size != 1) throw failure(SourceFailure.Kind.AUTHENTICATION, "Hardcover could not verify this account.")
+        // Hasura can treat a token it no longer accepts as an anonymous request with no account.
+        val profiles = request(ACCOUNT, buildJsonObject {}, token) { if (it.requiredArray("me").isEmpty()) throw unverified() }.requiredArray("me")
+        if (profiles.size != 1) throw unverified()
         return reader(profiles.single().requiredObject())
     }
 
@@ -61,6 +70,8 @@ class HardcoverClient(
         val owner = verify(token)
         val books = linkedMapOf<Long, Book>()
         pages(LIBRARY, owner.id, token, maximumPages = 100, language = language) { row ->
+            // Status 6 is Hardcover's Ignored shelf: books the reader chose never to see.
+            if (row.int("status_id") == 6) return@pages
             val book = libraryBook(row, language, own = true)
             val previous = books[book.id]
             if (previous == null || (book.finishedDate ?: "") > (previous.finishedDate ?: "")) books[book.id] = book
@@ -136,6 +147,8 @@ class HardcoverClient(
         requireIdentity(readerId)
         val books = linkedMapOf<Long, RatedBook>()
         pages(SOCIAL_LIBRARY, readerId, token, language = language) { row ->
+            // A book on the Ignored shelf isn't a read to compare or recommend.
+            if (row.int("status_id") == 6) return@pages
             val book = libraryBook(row, language)
             val review = cleanReview(row.string("review"))?.let { Review(it, row.boolean("review_has_spoilers") ?: true) }
             val value = RatedBook(book, book.personalRating, review, book.finishedDate, row.int("likes_count")?.coerceAtLeast(0))
@@ -143,6 +156,13 @@ class HardcoverClient(
             if (previous == null || (value.readAt ?: "") >= (previous.readAt ?: "")) books[book.id] = value
         }
         return books.values.sortedBy { it.book.id }
+    }
+
+    override suspend fun ignoredBooks(token: String, ownerId: Long): Set<Long> {
+        requireIdentity(ownerId)
+        val ids = hashSetOf<Long>()
+        pages(IGNORED, ownerId, token) { row -> row.long("book_id")?.let(ids::add) }
+        return ids
     }
 
     /** Requests are paced by the shared budget like library pages; any failed batch fails the whole call. */
@@ -196,17 +216,25 @@ class HardcoverClient(
      * Sends a query, retrying failures that may pass. Server errors, timeouts, and dropped
      * connections retry after about 2 and then 4 seconds, with up to a second of jitter so
      * concurrent requests don't retry in lockstep. A rate limit retries once its Retry-After passes
-     * if that is at most 30 seconds away; a longer limit ends the request.
+     * if that is at most 30 seconds away; a longer limit ends the request. A rejected token, from
+     * Hardcover or from `check`, is renewed once through [renew].
      */
-    private suspend fun request(query: String, variables: JsonObject, token: String): JsonObject {
+    private suspend fun request(query: String, variables: JsonObject, token: String, check: (JsonObject) -> Unit = {}): JsonObject {
         var attempt = 0
+        var current = renewal?.takeIf { it.first == token }?.second ?: token
+        var renewed = false
         while (true) {
-            try { return requestOnce(query, variables, token) }
+            try { return requestOnce(query, variables, current).also(check) }
             catch (retry: Transient) {
                 if (attempt >= retryDelaysMillis.size) throw retry.failure
                 val wait = retry.waitMillis ?: (retryDelaysMillis[attempt] + if (retryDelaysMillis[attempt] > 0) Random.nextLong(1_000) else 0)
                 attempt++
                 delay(wait)
+            } catch (rejected: SourceFailure) {
+                if (rejected.kind != SourceFailure.Kind.AUTHENTICATION || renewed) throw rejected
+                renewed = true
+                current = renew(current)?.takeIf { it != current } ?: throw rejected
+                renewal = token to current
             }
         }
     }
@@ -243,6 +271,8 @@ class HardcoverClient(
                         catch (_: Exception) { throw invalid() }
                     val errors = envelope.array("errors")
                     if (!errors.isNullOrEmpty()) {
+                        if (errors.any { (it as? JsonObject)?.obj("extensions")?.string("code") in REJECTED_TOKEN_CODES })
+                            throw failure(SourceFailure.Kind.AUTHENTICATION, "Hardcover rejected this login. Reconnect Hardcover in Settings → Sources.")
                         val permission = errors.any { error -> error.requiredObject().string("message").orEmpty().let { it.contains("permission", true) || it.contains("scope", true) || it.contains("not found in type", true) } }
                         throw failure(if (permission) SourceFailure.Kind.PERMISSION else SourceFailure.Kind.INVALID_DATA,
                             if (permission) "Hardcover denied a read operation. Check the token permissions." else "Hardcover did not return a complete result. Saved books are unchanged.")
@@ -265,6 +295,9 @@ class HardcoverClient(
                 throw failure(SourceFailure.Kind.INVALID_INPUT, "Enter a valid Hardcover access token.")
             return token
         }
+        /** Hasura's GraphQL error codes for a token it doesn't accept. */
+        private val REJECTED_TOKEN_CODES = setOf("invalid-jwt", "invalid-headers")
+        private fun unverified() = failure(SourceFailure.Kind.AUTHENTICATION, "Hardcover could not verify this account.")
         private fun requireIdentity(id: Long) { if (id <= 0) throw invalid() }
         private fun reader(row: JsonObject): Reader = Reader(row.requiredLong("id"), row.string("username") ?: "Reader", row.string("name")?.takeIf { it.isNotBlank() } ?: row.string("username") ?: "Reader", safeImage(row.obj("image")))
         private fun book(row: JsonObject): Book {
@@ -289,7 +322,9 @@ class HardcoverClient(
             val source = row.requiredObject("book")
             val read = row.array("user_book_reads")?.firstOrNull()?.requiredObject()
             val edition = read?.obj("edition") ?: row.obj("edition")
-            val finished = read?.string("finished_at") ?: row.string("last_read_date")
+            // Only the signed-in reader's library asks for every finished read.
+            val finishes = row.array("finished_reads")?.mapNotNull { (it as? JsonObject)?.string("finished_at") }?.sortedDescending()?.takeIf { it.isNotEmpty() }
+            val finished = finishes?.first() ?: read?.string("finished_at") ?: row.string("last_read_date")
             val covers = coverUrls(
                 edition?.obj("image"), source.obj("image"),
                 others = source.array("editions").orEmpty().mapNotNull { (it as? JsonObject)?.obj("image") },
@@ -302,7 +337,7 @@ class HardcoverClient(
             return book(source).copy(
                 coverUrl = covers.first, alternateCoverUrl = covers.second,
                 pageCount = edition?.int("pages")?.takeIf { it > 0 } ?: source.int("pages")?.takeIf { it > 0 },
-                format = edition?.obj("reading_format")?.string("format"), finishedDate = finished,
+                format = edition?.obj("reading_format")?.string("format"), finishedDate = finished, finishedDates = finishes,
                 personalRating = row.double("rating")?.takeIf { it in 0.0..5.0 },
                 isRead = row.int("status_id") == 3 || finished != null,
                 audioSeconds = edition?.int("audio_seconds")?.takeIf { it > 0 },
@@ -411,6 +446,7 @@ class HardcoverClient(
                 user_book_reads(where: {finished_at: {_is_null: false}}, order_by: [{finished_at: desc}, {id: desc}], limit: 1) {
                   finished_at edition { id pages audio_seconds image { url width height } reading_format { format } language { code2 } }
                 }
+                finished_reads: user_book_reads(where: {finished_at: {_is_null: false}}, order_by: [{finished_at: desc}, {id: desc}]) { finished_at }
                 current_read: user_book_reads(where: {finished_at: {_is_null: true}}, order_by: [{id: desc}], limit: 1) {
                   started_at progress progress_pages progress_seconds edition { pages audio_seconds }
                 }
@@ -457,6 +493,14 @@ class HardcoverClient(
                 book { id title description pages release_year cached_contributors cached_tags rating ratings_count ratings_distribution image { url width height }
                   editions(where: {image_id: {_is_null: false}, _or: [{language_id: {_is_null: true}}, {language: {code2: {_eq: ${ '$' }language}}}]},
                     order_by: {users_count: desc}, limit: 5) { image { url width height } } }
+              }
+            }
+        """.trimIndent()
+        /** Selects the row's own `id`, the order column, so pagination can detect a shelf that changes while loading. */
+        private val IGNORED = """
+            query SocialIgnored(${ '$' }user: Int!, ${ '$' }offset: Int!) {
+              user_books(where: {user_id: {_eq: ${ '$' }user}, status_id: {_eq: 6}}, order_by: {id: asc}, limit: 100, offset: ${ '$' }offset) {
+                id book_id
               }
             }
         """.trimIndent()

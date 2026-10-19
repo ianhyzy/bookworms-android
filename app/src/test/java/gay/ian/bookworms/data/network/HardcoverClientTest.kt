@@ -188,6 +188,49 @@ class HardcoverClientTest {
         assertEquals("https://images.test/base.jpg", book.alternateCoverUrl)
         assertEquals(4.5, book.personalRating)
     }
+    @Test fun `library leaves out books on the Ignored shelf`() = runBlocking {
+        owner()
+        enqueue("""{"user_books":[
+          {"id":1,"status_id":1,"book":{"id":42,"title":"Want to Read"}},
+          {"id":2,"status_id":6,"last_read_date":"2025-01-01","book":{"id":44,"title":"Ignored"}}
+        ]}""")
+        assertEquals(listOf(42L), client.library(token).map { it.id })
+    }
+    @Test fun `library keeps every finished read newest first`() = runBlocking {
+        owner()
+        enqueue("""{"user_books":[
+          {"id":1,"status_id":3,"last_read_date":"2026-08-01","book":{"id":42,"title":"Reread"},
+           "user_book_reads":[{"finished_at":"2026-08-01"}],
+           "finished_reads":[{"finished_at":"2019-03-04"},{"finished_at":"2026-08-01"},{"finished_at":"2024-12-31T23:00:00Z"}]},
+          {"id":2,"status_id":3,"last_read_date":"2025-01-01","book":{"id":43,"title":"Undated reads"},"finished_reads":[]}
+        ]}""")
+        val books = client.library(token).associateBy { it.id }
+        assertEquals(setOf(42L, 43L), books.keys)
+        val reread = books.getValue(42)
+        assertEquals(listOf("2026-08-01", "2024-12-31T23:00:00Z", "2019-03-04"), reread.finishedDates)
+        assertEquals(reread.finishedDates!!.first(), reread.finishedDate)
+        assertEquals(3, reread.readCount)
+        assertNull("Without finished reads only the finish date is known", books.getValue(43).finishedDates)
+        assertEquals(1, books.getValue(43).readCount)
+        server.takeRequest()
+        assertTrue(body()["query"]!!.jsonPrimitive.content.contains("finished_reads: user_book_reads(where: {finished_at: {_is_null: false}}"))
+    }
+    @Test fun `rated libraries leave out the Ignored shelf, whose book IDs load on their own`() = runBlocking {
+        enqueue("""{"user_books":[{"id":1,"rating":4,"status_id":3,"book":{"id":42,"title":"Rated"}},{"id":2,"rating":5,"status_id":6,"book":{"id":44,"title":"Ignored"}}]}""")
+        assertEquals(listOf(42L), client.ratedBooks(token, 7).map { it.book.id })
+        enqueue("""{"user_books":[{"id":2,"book_id":44},{"id":3,"book_id":45}]}""")
+        assertEquals(setOf(44L, 45L), client.ignoredBooks(token, 7))
+        server.takeRequest()
+        val query = body()["query"]!!.jsonPrimitive.content
+        assertTrue(query.contains("SocialIgnored") && query.contains("status_id: {_eq: 6}"))
+    }
+    @Test fun `other readers' libraries keep only the latest finish`() = runBlocking {
+        enqueue("""{"user_books":[{"id":1,"rating":4,"book":{"id":42,"title":"Theirs"},"user_book_reads":[{"finished_at":"2026-08-01"}]}]}""")
+        val book = client.ratedBooks(token, 7).single().book
+        assertEquals("2026-08-01", book.finishedDate)
+        assertNull(book.finishedDates)
+        assertFalse(body()["query"]!!.jsonPrimitive.content.contains("finished_reads"))
+    }
     @Test fun `library reads audio length, current reads, and featured series from one fixed document`() = runBlocking {
         owner()
         enqueue("""{"user_books":[
@@ -303,6 +346,39 @@ class HardcoverClientTest {
         server.enqueue(MockResponse().setBody("""{"errors":[{"message":"insufficient scope"}],"data":{"me":[]}}"""))
         expectFailure(SourceFailure.Kind.PERMISSION) { client.verify(token) }
         assertFalse(records.toString().contains(token))
+    }
+    @Test fun `a rejected token is renewed once and later requests use the renewal`() = runBlocking {
+        val rejected = mutableListOf<String>()
+        val renewing = HardcoverClient(endpoint = server.url("/graphql").toString(), pacingMillis = 0, renew = { rejected += it; "fixture-renewed" })
+        server.enqueue(MockResponse().setResponseCode(401))
+        owner()
+        owner()
+        assertEquals(9007199254740991L, renewing.verify(token).id)
+        assertEquals(9007199254740991L, renewing.verify(token).id)
+        assertEquals(listOf(token), rejected)
+        assertEquals(listOf("Bearer $token", "Bearer fixture-renewed", "Bearer fixture-renewed"), List(3) { server.takeRequest().getHeader("Authorization") })
+        server.enqueue(MockResponse().setResponseCode(401))
+        expectFailure(SourceFailure.Kind.AUTHENTICATION) { renewing.verify(token) }
+        assertEquals("A renewal that returns the rejected token ends the request", listOf(token, "fixture-renewed"), rejected)
+        assertEquals(4, server.requestCount)
+    }
+    @Test fun `Hasura token errors and a token without an account are renewed like a 401`() = runBlocking {
+        val rejected = mutableListOf<String>()
+        val renewing = HardcoverClient(endpoint = server.url("/graphql").toString(), pacingMillis = 0, renew = { rejected += it; "fixture-renewed-$it" })
+        server.enqueue(MockResponse().setBody("""{"errors":[{"message":"Could not verify JWT: JWTExpired","extensions":{"code":"invalid-jwt","path":"$"}}]}"""))
+        owner()
+        assertEquals(9007199254740991L, renewing.verify("fixture-a").id)
+        enqueue("""{"me":[]}""")
+        owner()
+        assertEquals(9007199254740991L, renewing.verify("fixture-b").id)
+        assertEquals(listOf("fixture-a", "fixture-b"), rejected)
+        assertEquals(listOf("fixture-a", "fixture-renewed-fixture-a", "fixture-b", "fixture-renewed-fixture-b"),
+            List(4) { server.takeRequest().getHeader("Authorization")!!.removePrefix("Bearer ") })
+        // Without a renewal both end the request as a rejected login.
+        server.enqueue(MockResponse().setBody("""{"errors":[{"message":"Missing Authorization header","extensions":{"code":"invalid-headers"}}]}"""))
+        enqueue("""{"me":[]}""")
+        expectFailure(SourceFailure.Kind.AUTHENTICATION) { client.verify(token) }
+        expectFailure(SourceFailure.Kind.AUTHENTICATION) { client.verify(token) }
     }
     @Test fun `retry after blocks subsequent network calls`() = runBlocking {
         server.enqueue(MockResponse().setResponseCode(429).setHeader("Retry-After", "120"))

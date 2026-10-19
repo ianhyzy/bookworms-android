@@ -240,6 +240,14 @@ class BookwormsRemoteTest {
             "3.5 stars, 10 ratings", "4 stars, 25 ratings", "4.5 stars, 35 ratings", "5 stars, 25 ratings",
         ).forEach { bucket -> ratings.assert(hasContentDescription(bucket, substring = true)) }
         compose.onNodeWithText("Rating distribution:", substring = true).assertDoesNotExist()
+        // The followed reader who read the book sits between the ratings and the description. At this
+        // text size the heading can start below the screen, so the list scrolls to it without moving focus.
+        compose.onNodeWithTag("book-details-list").performScrollToNode(hasText("Friends who read this"))
+        compose.onNodeWithText("Friends who read this").assertIsDisplayed()
+        ratings.assertIsFocused()
+        UiDevice.getInstance(InstrumentationRegistry.getInstrumentation()).pressDPadDown()
+        compose.waitForIdle()
+        compose.onNodeWithTag("friend-42").assertIsDisplayed().assertIsFocused()
         UiDevice.getInstance(InstrumentationRegistry.getInstrumentation()).pressDPadDown()
         compose.waitForIdle()
         compose.onNodeWithTag("description-preview").assertIsDisplayed().assertIsFocused()
@@ -383,6 +391,8 @@ class BookwormsRemoteTest {
         compose.onNodeWithText("Sam Ellery").assertDoesNotExist()
         compose.onNodeWithTag("rating-summary").remoteSelect()
         compose.waitUntil(5_000) { compose.onAllNodesWithText("Sam Ellery").fetchSemanticsNodes().isNotEmpty() }
+        // Reviews load right below the ratings, above the followed reader's card, so they show without scrolling.
+        compose.onNode(hasText("Reviews") and isHeading()).assertIsDisplayed()
         compose.onNodeWithTag("book-details-list").performScrollToNode(hasText("Jo Park"))
         compose.onNodeWithText("Contains spoilers. Select to read.").assertIsDisplayed()
         compose.onNodeWithText("The archive belonged to the narrator all along.").assertDoesNotExist()
@@ -714,6 +724,25 @@ class BookwormsRemoteTest {
         compose.onNode(hasText("Horizontal") and isFocused()).assertExists()
         press { pressDPadCenter() }
         compose.waitUntil(5_000) { repository.state.value.preferences.progressStyle == ProgressStyle.HORIZONTAL }
+    }
+
+    @Test fun choosingAllBooksKeepsFocusWhenTheEmptyOwnedChipDisappears() {
+        repository.state.value = repository.state.value.let { state ->
+            state.copy(books = state.books.map { it.copy(isOwned = false) }, preferences = state.preferences.copy(collection = gay.ian.bookworms.domain.Collection.OWNED))
+        }
+        launch()
+        openSettingsSection("Shelf")
+        val chips = listOf("Default", "Owned", "All books")
+        reachFocusWithDpad(chips.map { hasText(it) }.reduce { any, next -> any or next } and isFocused())
+        val focused = chips.single { runCatching { compose.onNode(hasText(it) and isFocused()).assertExists() }.isSuccess }
+        repeat(chips.lastIndex - chips.indexOf(focused)) { press { pressDPadRight() } }
+        compose.onNode(hasText("All books") and isFocused()).assertExists()
+        press { pressDPadCenter() }
+        compose.waitUntil(5_000) { repository.state.value.preferences.collection == gay.ian.bookworms.domain.Collection.ALL }
+        compose.waitForIdle()
+        // Owned can only be empty now, so it leaves the row; the chosen chip keeps focus.
+        compose.onNodeWithText("Owned").assertDoesNotExist()
+        compose.onNode(hasText("All books") and isFocused()).assertExists()
     }
 
     @Test fun sourcesDisconnectHardcoverAfterConfirmationKeepsFocusOnTheAccountButton() {

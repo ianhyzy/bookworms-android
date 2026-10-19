@@ -1,6 +1,9 @@
 package gay.ian.bookworms.domain
 
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
 
 interface LibraryRepository {
     val state: StateFlow<LibraryState>
@@ -10,6 +13,8 @@ interface LibraryRepository {
     /** Applies `transform` to the current preferences; implementations make the read and write atomic. */
     suspend fun updatePreferences(transform: (Preferences) -> Preferences) = updatePreferences(transform(state.value.preferences))
     suspend fun connectHardcover(token: String)
+    /** Connects a hardcover.app/link login, whose refresh token keeps the TV signed in. */
+    suspend fun connectHardcover(login: HardcoverLogin) = connectHardcover(login.accessToken)
     suspend fun connectCwa(server: String, username: String, password: String)
     suspend fun setSourceEnabled(source: Source, enabled: Boolean)
     suspend fun disconnect(source: Source)
@@ -25,9 +30,19 @@ interface LibraryRepository {
     suspend fun communityReviews(book: Book): List<CommunityReview> = emptyList()
 }
 interface CredentialRepository {
+    /**
+     * The saved secret, or `null` when none is saved. Throws when the vault is unreadable for a
+     * reason that may pass; the secret stays saved.
+     */
     suspend fun read(source: Source): String?
     suspend fun write(source: Source, secret: String)
     suspend fun remove(source: Source)
+    /**
+     * Saves `secret` only while the saved secret still equals `expected`, so a renewed login never
+     * replaces a newer connection or restores a removed one. Implementations make this atomic.
+     */
+    suspend fun replace(source: Source, expected: String, secret: String): Boolean =
+        if (read(source) == expected) { write(source, secret); true } else false
 }
 interface PreferencesRepository {
     val preferences: StateFlow<Preferences>
@@ -63,6 +78,8 @@ interface HardcoverGateway {
     /** The newest feed event per book from followed readers, newest first; events without a book are left out. */
     suspend fun activities(token: String, ownerId: Long): List<Activity>
     suspend fun ratedBooks(token: String, readerId: Long): List<RatedBook>
+    /** IDs of the books on `ownerId`'s Ignored shelf, which Friends' Picks never recommends. */
+    suspend fun ignoredBooks(token: String, ownerId: Long): Set<Long> = emptySet()
     /** Community reviews of `bookId`, leaving out readers `ownerId` blocked; a block-list failure fails the request. */
     suspend fun reviews(token: String, bookId: Long, ownerId: Long): List<CommunityReview> = emptyList()
     /** The series with these IDs and their main books, fetched in batches during a library sync. */
@@ -71,16 +88,43 @@ interface HardcoverGateway {
 interface CwaGateway {
     suspend fun library(server: String, username: String, password: String): List<Book>
 }
-/** A Hardcover device authorization. The device code is a polling secret and never leaves memory. */
-class LinkCode(val deviceCode: String, val userCode: String, val intervalSeconds: Int) {
+/**
+ * A Hardcover device authorization. The device code is a polling secret and never leaves memory.
+ * `pageUrl` is Hardcover's link page with the user code filled in, when Hardcover provides one on
+ * its own site; the sign-in card shows it as a QR code.
+ */
+class LinkCode(val deviceCode: String, val userCode: String, val intervalSeconds: Int, val pageUrl: String? = null) {
     override fun toString() = "LinkCode(userCode=$userCode)"
+}
+
+/**
+ * A saved Hardcover login. A hardcover.app/link login carries a refresh token and its access
+ * token's expiry in epoch milliseconds; personal access tokens, and links saved before Bookworms
+ * kept refresh tokens, carry neither and need reconnecting once Hardcover rejects them.
+ */
+@Serializable
+data class HardcoverLogin(val accessToken: String, val refreshToken: String? = null, val expiresAt: Long? = null) {
+    override fun toString() = "HardcoverLogin"
+
+    /** The vault form: JSON for a renewable login, otherwise the bare access token, as earlier versions saved it. */
+    fun encoded(): String = if (refreshToken == null && expiresAt == null) accessToken else json.encodeToString(this)
+
+    companion object {
+        private val json = Json { ignoreUnknownKeys = true }
+
+        /** Reads [encoded] output; a saved login that cannot be read must be reconnected. */
+        fun decode(saved: String): HardcoverLogin = if (!saved.startsWith("{")) HardcoverLogin(saved) else
+            runCatching { json.decodeFromString<HardcoverLogin>(saved) }.getOrElse {
+                throw SourceFailure(SourceFailure.Kind.AUTHENTICATION, "Reconnect Hardcover in Settings → Sources.")
+            }
+    }
 }
 sealed interface LinkPoll {
     data object Pending : LinkPoll
     data object SlowDown : LinkPoll
     data object Expired : LinkPoll
     data object Denied : LinkPoll
-    class Approved(val token: String) : LinkPoll { override fun toString() = "Approved" }
+    class Approved(val login: HardcoverLogin) : LinkPoll { override fun toString() = "Approved" }
 }
 /** Hardcover's OAuth device authorization grant (RFC 8628), used by hardcover.app/link. */
 interface HardcoverLinkGateway {

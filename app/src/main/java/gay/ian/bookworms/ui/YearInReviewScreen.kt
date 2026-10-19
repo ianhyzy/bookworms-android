@@ -77,7 +77,7 @@ internal fun YearInReview.totals(): List<Triple<String, String, String>> {
         else -> "Across $booksWithPages of ${books.size} books"
     }
     return listOf(
-        Triple("Books read", number.format(books.size), "Finished in $year"),
+        Triple("Books read", number.format(books.size), if (reads > books.size) "${number.format(reads)} reads, with rereads" else "Finished in $year"),
         Triple("Pages", if (pages > 0) number.format(pages) else "—", pagesDetail),
         Triple("Average rating", averageRating?.let { String.format(Locale.getDefault(), "%.1f", it) } ?: "—",
             if (ratedBooks > 0) "From ${bookCount(ratedBooks)} rated" else "No ratings recorded"),

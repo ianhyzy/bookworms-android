@@ -2,6 +2,7 @@ package gay.ian.bookworms.data.storage
 
 import android.content.Context
 import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyPermanentlyInvalidatedException
 import android.security.keystore.KeyProperties
 import android.util.AtomicFile
 import gay.ian.bookworms.domain.CredentialRepository
@@ -12,6 +13,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.security.KeyStore
+import javax.crypto.AEADBadTagException
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -35,41 +37,56 @@ class KeystoreCredentialRepository(context: Context) : CredentialRepository {
             generateKey()
         }
     }
-    override suspend fun read(source: Source): String? = withContext(Dispatchers.IO) {
-        lock.withLock {
-            val target = file(source)
-            if (!target.baseFile.exists()) return@withLock null
-            try {
-                val bytes = target.readFully()
-                require(bytes.size in 30..16_384 && bytes[0].toInt() == 1)
-                val secretKey = key(source, false) ?: error("Unavailable credential key")
-                Cipher.getInstance("AES/GCM/NoPadding").run {
-                    init(Cipher.DECRYPT_MODE, secretKey, GCMParameterSpec(128, bytes.copyOfRange(1, 13)))
-                    updateAAD(source.name.toByteArray(Charsets.UTF_8))
-                    doFinal(bytes.copyOfRange(13, bytes.size)).toString(Charsets.UTF_8)
-                }
-            } catch (_: Exception) {
-                // Keystore invalidation is resolved by reconnecting, never by retaining unusable ciphertext.
-                target.delete()
-                runCatching { KeyStore.getInstance("AndroidKeyStore").apply { load(null); deleteEntry(alias(source)) } }
-                null
-            }
-        }
+    override suspend fun read(source: Source): String? = withContext(Dispatchers.IO) { lock.withLock { open(source) } }
+
+    override suspend fun write(source: Source, secret: String) = withContext(Dispatchers.IO) { lock.withLock { save(source, secret) } }
+
+    override suspend fun replace(source: Source, expected: String, secret: String) = withContext(Dispatchers.IO) {
+        lock.withLock { (open(source) == expected).also { if (it) save(source, secret) } }
     }
-    override suspend fun write(source: Source, secret: String) = withContext(Dispatchers.IO) {
-        require(secret.isNotBlank() && secret.toByteArray().size <= 8_192) { "Credential is empty or too long." }
-        lock.withLock {
-            val cipher = Cipher.getInstance("AES/GCM/NoPadding").apply {
-                init(Cipher.ENCRYPT_MODE, key(source, true))
+
+    /**
+     * Decrypts the saved secret; call with [lock] held. A secret that can never be decrypted, because
+     * its file is malformed or its key is gone or no longer matches, is deleted and reads as `null`:
+     * Keystore invalidation is resolved by reconnecting, never by retaining unusable ciphertext.
+     * Every other failure, such as Keystore being briefly unavailable after boot, throws and keeps
+     * the secret, so a failed read never signs the reader out.
+     */
+    private fun open(source: Source): String? {
+        val target = file(source)
+        if (!target.baseFile.exists()) return null
+        val bytes = target.readFully()
+        val secretKey = if (bytes.size in 30..16_384 && bytes[0].toInt() == 1) key(source, false) else null
+        if (secretKey == null) return discard(source)
+        return try {
+            Cipher.getInstance("AES/GCM/NoPadding").run {
+                init(Cipher.DECRYPT_MODE, secretKey, GCMParameterSpec(128, bytes.copyOfRange(1, 13)))
                 updateAAD(source.name.toByteArray(Charsets.UTF_8))
+                doFinal(bytes.copyOfRange(13, bytes.size)).toString(Charsets.UTF_8)
             }
-            val bytes = byteArrayOf(1) + cipher.iv + cipher.doFinal(secret.toByteArray(Charsets.UTF_8))
-            val target = file(source)
-            val stream = target.startWrite()
-            try { stream.write(bytes); target.finishWrite(stream) }
-            catch (failure: Exception) { target.failWrite(stream); throw failure }
-        }
+        } catch (_: KeyPermanentlyInvalidatedException) { discard(source) }
+        catch (_: AEADBadTagException) { discard(source) }
     }
+
+    private fun discard(source: Source): String? {
+        file(source).delete()
+        runCatching { KeyStore.getInstance("AndroidKeyStore").apply { load(null); deleteEntry(alias(source)) } }
+        return null
+    }
+
+    private fun save(source: Source, secret: String) {
+        require(secret.isNotBlank() && secret.toByteArray().size <= 8_192) { "Credential is empty or too long." }
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding").apply {
+            init(Cipher.ENCRYPT_MODE, key(source, true))
+            updateAAD(source.name.toByteArray(Charsets.UTF_8))
+        }
+        val bytes = byteArrayOf(1) + cipher.iv + cipher.doFinal(secret.toByteArray(Charsets.UTF_8))
+        val target = file(source)
+        val stream = target.startWrite()
+        try { stream.write(bytes); target.finishWrite(stream) }
+        catch (failure: Exception) { target.failWrite(stream); throw failure }
+    }
+
     override suspend fun remove(source: Source) = withContext(Dispatchers.IO) {
         lock.withLock {
             file(source).delete()

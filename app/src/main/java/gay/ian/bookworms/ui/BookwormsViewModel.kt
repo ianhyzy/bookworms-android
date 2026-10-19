@@ -84,7 +84,7 @@ class BookwormsViewModel(private val repository: LibraryRepository, private val 
                 while (true) {
                     mutableLink.value = HardcoverLinkState(null, "Requesting code…")
                     val code = gateway.requestCode()
-                    mutableLink.value = HardcoverLinkState(code.userCode, "Waiting for approval…")
+                    mutableLink.value = HardcoverLinkState(code.userCode, "Waiting for approval…", pageUrl = code.pageUrl)
                     var interval = code.intervalSeconds * 1000L
                     var outcome: LinkPoll
                     do {
@@ -98,7 +98,7 @@ class BookwormsViewModel(private val repository: LibraryRepository, private val 
                         is LinkPoll.Approved -> {
                             mutableLink.value = HardcoverLinkState(null, "Approved. Loading your Hardcover library…", connecting = true)
                             mutableBusy.value = true
-                            try { repository.connectHardcover(outcome.token) } finally { mutableBusy.value = false }
+                            try { repository.connectHardcover(outcome.login) } finally { mutableBusy.value = false }
                             mutableLink.value = null
                             complete()
                             return@launch
@@ -155,5 +155,8 @@ class BookwormsViewModel(private val repository: LibraryRepository, private val 
     }
 }
 
-/** Device-link progress; `connecting` means Hardcover approved the link and the library is loading. */
-data class HardcoverLinkState(val userCode: String?, val status: String, val connecting: Boolean = false)
+/**
+ * Device-link progress; `connecting` means Hardcover approved the link and the library is loading.
+ * `pageUrl` opens Hardcover's link page with the code filled in, when Hardcover provides one.
+ */
+data class HardcoverLinkState(val userCode: String?, val status: String, val connecting: Boolean = false, val pageUrl: String? = null)

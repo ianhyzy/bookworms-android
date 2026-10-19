@@ -63,6 +63,11 @@ private fun AmbientPage(state: LibraryState, model: BookwormsViewModel, canStart
             }
             ChoiceRow("Switch views every", listOf(5, 10, 15), prefs.viewMinutes, { "$it minutes" }) { choice -> model.preferences { it.copy(viewMinutes = choice) } }
             ChoiceRow("Stop after", listOf(30, 60, 120, 0), prefs.sessionMinutes, { if (it == 0) "Until stopped" else if (it < 60) "$it minutes" else "${it / 60} hour${if (it > 60) "s" else ""}" }) { choice -> model.preferences { it.copy(sessionMinutes = choice) } }
+            ToggleRow("Show my Hardcover profile QR code", prefs.showsProfileCode, note = when {
+                hardcoverProfileUrl(state.social?.owner?.username) != null -> "Guests can scan it to find you on Hardcover. It appears in ambient mode and the screensaver."
+                state.sample -> "Connect Hardcover to show your profile."
+                else -> "Appears after Bookworms loads your Hardcover profile, which needs Feed, Compare Shelves, Book Club, or Friends' Picks turned on."
+            }) { model.preferences { it.copy(showsProfileCode = !it.showsProfileCode) } }
         }
     }
 }
@@ -93,6 +98,8 @@ internal fun AmbientDisplay(state: LibraryState, data: DisplayCollections, artwo
     // OLED burn-in protection: shift everything a few dp once a minute, in the same frame as the
     // content change, instead of animating every frame. The screen is static between changes.
     val step = DRIFT_STEPS[minute % DRIFT_STEPS.size]
+    val owner = state.social?.owner?.username
+    val profile = if (state.preferences.showsProfileCode && !state.sample) hardcoverProfileUrl(owner) else null
     LaunchedEffect(Unit) { focus.requestFocus() }
     LaunchedEffect(started, state.preferences.sessionMinutes) {
         while (true) {
@@ -106,7 +113,9 @@ internal fun AmbientDisplay(state: LibraryState, data: DisplayCollections, artwo
     val destination = destinations.getOrNull(frame.viewIndex) ?: Destination.SHELF
     Box(Modifier.fillMaxSize().background(AMBIENT_BACKGROUND).focusRequester(focus).focusable()) {
       CompositionLocalProvider(LocalBookTextGround provides AMBIENT_BACKGROUND) {
-        Column(Modifier.fillMaxSize().padding(horizontal = 48.dp, vertical = 32.dp).offset { IntOffset(step.first.dp.roundToPx(), step.second.dp.roundToPx()) }, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        // The profile code takes a strip on the right, so it never covers a shelf or caption.
+        Column(Modifier.fillMaxSize().padding(start = 48.dp, end = if (profile != null) 48.dp + PROFILE_CODE_SIZE + 32.dp else 48.dp, top = 32.dp, bottom = 32.dp)
+            .offset { IntOffset(step.first.dp.roundToPx(), step.second.dp.roundToPx()) }, verticalArrangement = Arrangement.spacedBy(12.dp)) {
             if (state.sample) Text("Fictional sample library", color = Color(0xFFBBAF9B), style = MaterialTheme.typography.labelMedium)
             when (destination) {
                 Destination.YEAR_IN_REVIEW -> data.years.firstOrNull()?.let { AmbientYear(it, state, artwork, minute, Modifier.weight(1f)) }
@@ -165,6 +174,14 @@ internal fun AmbientDisplay(state: LibraryState, data: DisplayCollections, artwo
                 }
             }
             Text("Press a direction, Select, or Back to return", color = Color(0xFF817A6E), style = MaterialTheme.typography.labelMedium)
+        }
+        // The white code is the brightest patch on screen, so it alternates between the top and bottom
+        // of its strip each minute, with the content change, and drifts with the content.
+        profile?.let { url ->
+            ScanToOpen(url, "@$owner on Hardcover", "QR code that opens $owner's Hardcover profile",
+                Modifier.align(if (minute % 2 == 0) Alignment.BottomEnd else Alignment.TopEnd).padding(end = 48.dp, top = 32.dp, bottom = 32.dp)
+                    .offset { IntOffset(step.first.dp.roundToPx(), step.second.dp.roundToPx()) },
+                size = PROFILE_CODE_SIZE, captionColor = Color(0xFFBBAF9B))
         }
       }
         Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = .16f)))
@@ -275,6 +292,9 @@ private fun YearInReview.highlights(): List<Triple<String, String, Book?>> {
         favorite?.let { book -> book.personalRating?.let { Triple("Highest rated", "${book.title} · ★${it.score()}", book) } },
     )
 }
+
+/** The width of the optional profile QR code in ambient mode. */
+private val PROFILE_CODE_SIZE = 120.dp
 
 /** Ambient mode's background, which is always dark. */
 private val AMBIENT_BACKGROUND = Color(0xFF151411)

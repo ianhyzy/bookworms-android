@@ -1,0 +1,83 @@
+package gay.ian.bookworms.data
+
+import gay.ian.bookworms.domain.CredentialRepository
+import gay.ian.bookworms.domain.HardcoverLogin
+import gay.ian.bookworms.domain.Source
+import gay.ian.bookworms.domain.SourceFailure
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+
+/**
+ * Hands out the saved Hardcover access token and renews a hardcover.app/link login with its
+ * refresh token before the access token expires or after Hardcover rejects it.
+ *
+ * Hardcover's access tokens last about a week. Each refresh token works once: renewal returns a
+ * new pair, and sending a spent refresh token revokes the whole login. So this is the only code
+ * that spends refresh tokens, and the app has one instance per process. A mutex serializes
+ * renewals; the exchange and its save finish even when the caller is cancelled; and the save is a
+ * compare-and-set, so a renewal that finishes after Disconnect or a new connection discards its
+ * result instead of restoring the old login. Renewal happens only during syncs and explicit review
+ * requests, never while browsing.
+ */
+class HardcoverSession(
+    private val vault: CredentialRepository,
+    /** Spends a refresh token; see `HardcoverLinkClient.refresh`. */
+    private val exchange: suspend (refreshToken: String) -> HardcoverLogin,
+    private val now: () -> Long = System::currentTimeMillis,
+) {
+    private val lock = Mutex()
+    /** The access token the latest renewal replaced, so a request that began with it gets the new one. Guarded by [lock]. */
+    private var replaced: String? = null
+
+    /**
+     * The saved access token, renewed first when it expires within [RENEW_MARGIN]; `null` without a
+     * saved login. When early renewal fails for a reason that may pass, the current token is
+     * returned and renewal is tried again on the next request Hardcover rejects or the next sync.
+     * Fails with [SourceFailure.Kind.AUTHENTICATION] when Hardcover ended the login.
+     */
+    suspend fun token(): String? = lock.withLock {
+        val (saved, login) = load() ?: return@withLock null
+        val expiresAt = login.expiresAt
+        if (login.refreshToken == null || expiresAt == null || expiresAt - now() > RENEW_MARGIN) return@withLock login.accessToken
+        try { renew(saved, login) }
+        catch (failure: SourceFailure) {
+            if (failure.kind == SourceFailure.Kind.AUTHENTICATION) throw failure
+            login.accessToken
+        }
+    }
+
+    /**
+     * A replacement for `rejected`, an access token Hardcover just refused: the saved token when an
+     * earlier renewal already replaced `rejected`, otherwise a renewed one. `null` when `rejected`
+     * isn't this login's token, such as a new connection's token, or the login can't be renewed.
+     */
+    suspend fun renew(rejected: String): String? = lock.withLock {
+        val (saved, login) = load() ?: return@withLock null
+        when {
+            login.accessToken != rejected -> login.accessToken.takeIf { rejected == replaced }
+            login.refreshToken == null -> null
+            else -> renew(saved, login)
+        }
+    }
+
+    private suspend fun load() = vault.read(Source.HARDCOVER)?.let { it to HardcoverLogin.decode(it) }
+
+    /**
+     * Spends `login`'s refresh token and saves the result while `saved` is still the saved login.
+     * ponytail: a save that fails after Hardcover rotated the token loses the login, and the reader
+     * reconnects; keep the new login in memory too if Keystore writes prove unreliable.
+     */
+    private suspend fun renew(saved: String, login: HardcoverLogin): String? = withContext(NonCancellable) {
+        val next = exchange(checkNotNull(login.refreshToken))
+        if (!vault.replace(Source.HARDCOVER, saved, next.encoded())) return@withContext null
+        replaced = login.accessToken
+        next.accessToken
+    }
+
+    companion object {
+        /** Renew when the access token has less than this long left: two days of its week. */
+        const val RENEW_MARGIN = 2 * 24 * 60 * 60 * 1000L
+    }
+}
