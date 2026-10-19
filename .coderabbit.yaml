@@ -7,13 +7,28 @@
 language: en-US
 tone_instructions: >-
   Be brief and concrete. Lead with frame-rate, D-pad focus, legibility, and
-  book-realism problems. Skip style nits that Android lint already reports.
+  book-realism problems. Skip style nits that Android lint already reports,
+  and nitpicks that prevent no bug or measurable cost.
 
 reviews:
   profile: chill
   poem: false
   in_progress_fortune: false
   sequence_diagrams: false
+  suggested_reviewers: false
+  suggested_labels: false
+  estimate_code_review_effort: false
+
+  auto_review:
+    # Review each pull request once, when it opens. Fix pushes don't start a
+    # review: AGENTS.md has the author review fix commits locally with
+    # `coderabbit review --agent` and comment `@coderabbitai review` only after
+    # fixes to credentials, shared records, or concurrency.
+    auto_incremental_review: false
+
+  pre_merge_checks:
+    docstrings:
+      mode: "off" # AGENTS.md asks for comments that explain intent, not coverage.
 
   # Generated, bundled, or binary content. Excluding it keeps reviews (and the
   # trial's rate limit) on source code.
@@ -68,3 +83,12 @@ reviews:
   tools:
     detekt:
       enabled: false # The repository has no detekt configuration and uses Android lint.
+
+knowledge_base:
+  # This private repository links the public tvOS one; the public repositories
+  # don't link back, so private code stays out of public review comments.
+  linked_repositories:
+    - repository: ianhyzy/bookworms-tvos
+      instructions: >-
+        The Apple TV app that this Android TV app ports. It defines the views,
+        library rules, and Hardcover token-renewal rule this app matches.

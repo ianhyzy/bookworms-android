@@ -4,7 +4,7 @@ These instructions apply throughout this independent Bookworms Android/Google TV
 
 ## Start here
 
-Bookworms is a Kotlin and Compose for TV app for Android 12/API 31 and later. Use Android TV components, Android focus/navigation, accessibility, and lifecycle behavior. Product behavior and licensed branding may be shared with other platforms; Apple APIs, UI mechanisms, remote assumptions, and release tooling do not apply. Never edit the readme.md without explicit instructions.
+Bookworms is a Kotlin and Compose for TV app for Android 12/API 31 and later. Use Android TV components, Android focus/navigation, accessibility, and lifecycle behavior. Product behavior and licensed branding may be shared with other platforms; Apple APIs, UI mechanisms, remote assumptions, and release tooling do not apply. Never edit the README.md without explicit instructions.
 
 | Task | Starting points |
 | --- | --- |
@@ -77,6 +77,24 @@ Use the checked-in wrapper and pinned dependency catalog. Build the release bund
 - Regenerate Baseline Profiles after material UI changes. Check optimized artifacts, ABI coverage, and 16 KB compatibility. Separate functional tests and profile collection from repeatable physical-TV performance measurements.
 - Documentation-only changes need command/path/link and staged-content review; do not claim new runtime tests unless they ran. Record skipped, blocked, emulator, physical-device, and Play results separately.
 - Do not reset, uninstall, replace credentials, or run fixture instrumentation on a physical user's app to make a test pass. Use a matching-certificate update when authorized and preserve saved data.
+
+## Before you push
+
+Check each item that your change touches. These are the problems CodeRabbit finds most often here.
+
+- **Cancellation.** Every `catch` that can receive `CancellationException` rethrows it, and so does code that handles a `runCatching` failure.
+- **Hardcover tokens.** Only HTTP 400 or 401 with OAuth error `invalid_grant` ends a login. Keep the token for `invalid_client`, other OAuth errors, timeouts, and malformed replies. Only JSON strings are token fields; a number, Boolean, object, or array is `SourceFailure.Kind.INVALID_DATA`. When a social-only sync can't use the login, ask the reader to reconnect.
+- **Failed fetches.** A failed fetch, such as the Ignored shelf or the block list, fails its dataset; never treat it as an empty list.
+- **Tests.** At least one test builds each client with its production defaults and routes the request to MockWebServer through an interceptor that calls `chain.proceed`. Fixtures use invented titles and names.
+- **Docs.** Search `docs/` for each name your change touches and correct every statement. Report `README.md` statements that need a change instead of editing them. Don't document a feature its flag turns off.
+
+## CodeRabbit
+
+- Before you open a pull request into `main`, run `coderabbit review --agent --base main` in the background and wait until it reports `complete`. Fix its Critical and Major findings and any useful Minor ones. Run it again on fix commits before you push them; a result with `reused: true` didn't review again, so rerun it with `--fresh`. Never pass `--use-credits`.
+- CodeRabbit reviews a pull request once, when it opens; fix pushes don't start a review. Open pull requests ready for review, and don't merge while a review runs: merging cancels it.
+- Critical and Major findings block a merge. Minor and Trivial findings never block testing, merging, or installs, but read each one, because the Minor label includes real bugs. Fix useful Minor findings in the same pull request; list any that need larger changes in a follow-up pull request. Fix a Trivial nitpick in the same pull request only when it's one line.
+- When you decline a finding, reply in its thread with the reason. CodeRabbit can withdraw the finding and save the reason as a learning.
+- Comment `@coderabbitai review` at most once per pull request, after a fix that changes credentials, a shared record, or concurrency, or that fixes a Critical or Major finding. Each review uses part of an hourly allowance.
 
 ## Git, versioning, and releases
 
