@@ -25,11 +25,12 @@ import java.util.concurrent.TimeUnit
 /**
  * Requests and polls Hardcover device codes and renews the logins they approve. Responses are
  * never logged; the approved login is returned to the caller, which verifies the account before
- * storing it in the Keystore vault.
+ * storing it in the Keystore vault. `base` defaults to the host of Hardcover's documented OAuth
+ * endpoints, `oauth2/device` and `oauth2/token`, which the Apple apps use too.
  */
 class HardcoverLinkClient(
     client: OkHttpClient = OkHttpClient(),
-    base: String = "https://hardcover.app",
+    base: String = "https://api.hardcover.app",
     private val now: () -> Long = System::currentTimeMillis,
 ) : HardcoverLinkGateway {
     private val http = client.newBuilder().followRedirects(false).followSslRedirects(false)
@@ -74,8 +75,10 @@ class HardcoverLinkClient(
      * HTTP 400 or 401 reply with an OAuth `error`: Hardcover answers `invalid_grant` once the token
      * expired, was revoked, or was spent, and a refusal such as `invalid_client` or
      * `unsupported_grant_type` can't renew the login either, so the reader reconnects. Other
-     * replies, such as rate limits, server errors, and bodies that aren't OAuth errors, and
-     * unreachable networks fail with [SourceFailure.Kind.NETWORK] and keep the login for the next sync.
+     * replies, such as other 4xx statuses, rate limits, server errors, and bodies that aren't OAuth
+     * errors, and unreachable networks fail with [SourceFailure.Kind.NETWORK], or
+     * [SourceFailure.Kind.INVALID_DATA] for an `error` that isn't text, and keep the login for the
+     * next sync. The Apple TV, iPhone, and Mac apps apply the same rule.
      */
     suspend fun refresh(refreshToken: String): HardcoverLogin {
         val form = FormBody.Builder().add("grant_type", "refresh_token")
