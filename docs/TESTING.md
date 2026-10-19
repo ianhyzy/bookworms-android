@@ -31,7 +31,7 @@ This builds and runs the UI package on API 31, including real D-pad navigation, 
 
 ### Install the local prerequisites
 
-Use Python 3.10+ on macOS or Linux, Android Studio's JDK or compatible `JAVA_HOME`, SDK command-line tools, Platform Tools and the emulator. The [environment helper](../scripts/android-env.sh) defaults to `.local/sdk` and `.local/gradle`; set `ANDROID_HOME` and `local.properties` consistently for another SDK. Hardware virtualization must be available.
+Use Python 3.10+ on macOS or Linux, Android Studio's JDK or compatible `JAVA_HOME`, SDK command-line tools, Platform Tools and the emulator. The [environment helper](../scripts/android-env.sh), which you can source from bash or zsh, defaults to `.local/sdk` and `.local/gradle` in this repository and stops with an error when it can't find the repository; set `ANDROID_HOME` and `local.properties` consistently for another SDK. Hardware virtualization must be available.
 
 Install the matrix images once. For Apple Silicon:
 

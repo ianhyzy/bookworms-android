@@ -4,6 +4,7 @@ import gay.ian.bookworms.domain.HardcoverLogin
 import gay.ian.bookworms.domain.LinkPoll
 import gay.ian.bookworms.domain.SourceFailure
 import kotlinx.coroutines.runBlocking
+import okhttp3.OkHttpClient
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import org.junit.After
@@ -30,6 +31,22 @@ class HardcoverLinkClientTest {
         val body = request.body.readUtf8()
         assertTrue(body.contains("client_id=${HardcoverLinkClient.CLIENT_ID}"))
         assertTrue(body.contains("read%3Asocial"))
+    }
+
+    @Test fun `requests codes from Hardcover's API host by default`() = runBlocking {
+        var url: String? = null
+        // Records the default URL, then sends the request to the mock server instead of Hardcover.
+        val transport = OkHttpClient.Builder().addInterceptor { chain ->
+            url = chain.request().url.toString()
+            val local = chain.request().url.newBuilder().scheme("http").host(server.hostName).port(server.port).build()
+            chain.proceed(chain.request().newBuilder().url(local).build())
+        }.build()
+        respond(503, "{}")
+        try { HardcoverLinkClient(client = transport).requestCode(); fail("Expected a failure") } catch (error: SourceFailure) { assertEquals(SourceFailure.Kind.NETWORK, error.kind) }
+        assertEquals("https://api.hardcover.app/oauth2/device", url)
+        val request = server.takeRequest()
+        assertEquals("POST", request.method)
+        assertEquals("/oauth2/device", request.path)
     }
 
     @Test fun `maps every RFC 8628 polling state`() = runBlocking {
@@ -91,12 +108,12 @@ class HardcoverLinkClientTest {
 
     @Test fun `a refused refresh asks to reconnect while failures that may pass keep the login`() = runBlocking {
         val replies = listOf(
-            400 to """{"error":"invalid_grant"}""", 401 to """{"error":"invalid_client"}""",
-            400 to """{"error":"unsupported_grant_type"}""",
+            400 to """{"error":"invalid_grant"}""", 401 to """{"error":"invalid_grant"}""",
+            401 to """{"error":"invalid_client"}""", 400 to """{"error":"unsupported_grant_type"}""",
             400 to "<html>Bad request</html>", 503 to "{}", 429 to """{"error":"slow_down"}""",
         )
         replies.forEach { (code, body) -> respond(code, body) }
-        val expected = List(3) { SourceFailure.Kind.AUTHENTICATION } + List(3) { SourceFailure.Kind.NETWORK }
+        val expected = List(2) { SourceFailure.Kind.AUTHENTICATION } + List(5) { SourceFailure.Kind.NETWORK }
         for ((index, kind) in expected.withIndex()) {
             try { client.refresh("fixture-refresh"); fail("Expected $kind for ${replies[index]}") } catch (error: SourceFailure) { assertEquals("${replies[index]}", kind, error.kind) }
         }

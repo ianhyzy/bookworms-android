@@ -39,7 +39,7 @@ Record each result against the exact optimized candidate. Retain the device mode
 | Accessibility | Real TalkBack spoken feedback, rating-chart text equivalents, disabled animations, and presentation stopping while TalkBack is active. |
 | Performance | Optimized startup, scrolling/frame timing, retained memory, and sustained use. Functional passes and focus-event timing alone do not prove smooth frames. |
 | Display sessions | Content and view rotation, 30/60/120-minute sessions, until-stopped mode, first-input exit without activation, background exit, cleared screen-on requests, and device Energy Saver behavior. |
-| Source access | Authorized read-only Hardcover/CWA setup, real Google TV phone-keyboard paste, required read scopes, authenticated covers, access denial, expired credentials, local-network permission where applicable, and offline recovery. |
+| Source access | Authorized read-only Hardcover/CWA setup, a real device-link sign-in through `api.hardcover.app/oauth2/device` and a token renewal through `api.hardcover.app/oauth2/token` (tests answer both with a mock server), real Google TV phone-keyboard paste, required read scopes, authenticated covers, access denial, expired credentials, local-network permission where applicable, and offline recovery. |
 | Account isolation | Account replacement during requests, protected artwork invalidation, retained cached metadata after reconnection failures, and no prior-account social data after replacement. |
 | Local storage | A matching-certificate update over a populated earlier install keeps sources, preferences, credentials, and cached libraries without signing in again. |
 
