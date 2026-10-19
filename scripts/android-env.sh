@@ -11,8 +11,10 @@ fi
 BOOKWORMS_ROOT="$(cd "$(dirname "${bookworms_env_file:-}")/.." && pwd)"
 unset bookworms_env_file
 # Without the repository root, the SDK and Gradle paths below would land outside the repository.
-if [[ ! -f "$BOOKWORMS_ROOT/scripts/android-env.sh" ]]; then
-  echo "android-env.sh: source it from bash or zsh, such as: source scripts/android-env.sh" >&2
+# The root must hold the repository's own files, not just a copy of this helper.
+if [[ ! -f "$BOOKWORMS_ROOT/scripts/android-env.sh" || ! -f "$BOOKWORMS_ROOT/gradlew" ||
+  ! -f "$BOOKWORMS_ROOT/settings.gradle.kts" || ! -f "$BOOKWORMS_ROOT/scripts/test-local.sh" ]]; then
+  echo "android-env.sh: source the copy in the Bookworms Android repository from bash or zsh, such as: source scripts/android-env.sh" >&2
   unset BOOKWORMS_ROOT
   return 1 2>/dev/null || exit 1
 fi
