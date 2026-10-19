@@ -81,7 +81,10 @@ class HardcoverLinkClientTest {
     @Test fun `a token reply whose fields are not text is invalid data`() = runBlocking {
         respond(200, """{"access_token":{"value":"fixture-access"},"refresh_token":"fixture-refresh"}""")
         respond(200, """{"access_token":"fixture-access","refresh_token":["fixture-refresh"]}""")
-        repeat(2) {
+        respond(200, """{"access_token":12345,"refresh_token":"fixture-refresh"}""")
+        respond(200, """{"access_token":"fixture-access","refresh_token":true}""")
+        respond(400, """{"error":400}""")
+        repeat(5) {
             try { client.refresh("fixture-refresh-1"); fail("Expected invalid data") } catch (error: SourceFailure) { assertEquals(SourceFailure.Kind.INVALID_DATA, error.kind) }
         }
     }

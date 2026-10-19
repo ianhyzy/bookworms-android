@@ -8,9 +8,9 @@ import gay.ian.bookworms.domain.SourceFailure
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -107,10 +107,13 @@ class HardcoverLinkClient(
         }
     }
 
-    /** The field's text, `null` when it is missing or JSON null; a non-text field is a malformed reply. */
+    /** The field's text, `null` when it is missing or JSON null; any other non-string value is a malformed reply. */
     private fun JsonObject.string(key: String): String? {
         val value = this[key] ?: return null
-        return (value as? JsonPrimitive ?: throw invalid()).contentOrNull
+        if (value is JsonNull) return null
+        val primitive = value as? JsonPrimitive ?: throw invalid()
+        if (!primitive.isString) throw invalid()
+        return primitive.content
     }
     private fun invalid() = SourceFailure(SourceFailure.Kind.INVALID_DATA, "Hardcover returned an unexpected link response. Request a new code.")
 
