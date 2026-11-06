@@ -38,7 +38,7 @@ Install the matrix images once. For Apple Silicon:
 ```sh
 source scripts/android-env.sh
 "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
-  'platform-tools' 'emulator' 'platforms;android-37' 'build-tools;37.0.0' \
+  'platform-tools' 'emulator' 'platforms;android-37.0' 'build-tools;37.0.0' \
   'system-images;android-31;android-tv;arm64-v8a' \
   'system-images;android-36;google-tv-ps16k;arm64-v8a'
 ```
@@ -97,7 +97,7 @@ scripts/test-local.sh --private --open       # Full checks and both TV runtimes
 
 Add `--show-emulator` to watch. The runner validates and copies the credential-free snapshot into its disposable emulator. Production screens read only prepared metadata and local covers; the review neither resolves the 1Password reference nor makes live library or cover requests. All other unit and instrumentation tests still use fictional data and fake service boundaries. Changes to the upstream library appear only after another explicit preparation.
 
-Private mode captures 12 images per runtime: My Shelf, the drawer, details, Following, Side by Side, Shared Reads, source settings, ambient display, light shelf/details, and enlarged-text shelf/details. Reviews keep spoilers hidden. If the actual snapshot lacks books or social data, captures show the corresponding empty state. The expected image list is [private-review-captures.json](../scripts/private-review-captures.json); update it together with [PrivateLibraryReview.kt](../app/src/androidTest/java/gay/ian/bookworms/ui/PrivateLibraryReview.kt) when changing this sequence.
+Private mode captures 12 images per runtime: My Shelf, the drawer, details, Feed, Compare Shelves, Book Club, source settings, ambient display, light shelf/details, and enlarged-text shelf/details. Reviews keep spoilers hidden. If the actual snapshot lacks books or social data, captures show the corresponding empty state. The expected image list is [private-review-captures.json](../scripts/private-review-captures.json); update it together with [PrivateLibraryReview.kt](../app/src/androidTest/java/gay/ian/bookworms/ui/PrivateLibraryReview.kt) when changing this sequence.
 
 Reports identify the private dataset and retain snapshot identity and counts. Private screenshots and reports contain personal reading history and followed-reader information. Keep them under ignored `.local/test-runs/`; never commit them, reuse them for store screenshots, or copy them into fictional fixtures. A passing private run verifies local rendering of that snapshot, not ongoing account connectivity or physical-TV readiness. Inspect the gallery separately for visual issues.
 
@@ -132,6 +132,8 @@ ANDROID_SERIAL=emulator-5582 ./gradlew :baselineprofile:connectedBenchmarkReleas
   -Pandroid.testInstrumentationRunnerArguments.androidx.benchmark.enabledRules=Macrobenchmark \
   -Pandroid.testInstrumentationRunnerArguments.androidx.benchmark.suppressErrors=EMULATOR
 ```
+
+On the API 36 Google TV x86_64 emulator image, the trace processor bundled with `androidx.benchmark` 1.5.0 aborts while parsing traces (`PERFETTO_CHECK` in `trace_processor_impl`), so the benchmarks run their journeys but report no metrics there. Profile generation on that image is unaffected. For rough emulator numbers, install `app-benchmarkRelease.apk`, launch it once so ProfileInstaller runs, and compile it with `adb shell cmd package compile -f -m speed-profile gay.ian.bookworms`. Then use `adb shell am start -W` for cold start and `adb shell dumpsys gfxinfo gay.ian.bookworms` after a scripted `input keyevent` journey for frame timing.
 
 The emulator suppression is only for development measurements; omit it on physical hardware. Keep these runs separate from functional tests and coverage. Commit generated profiles; regenerate after material UI changes. Emulator profile generation is valid, but emulator timing is not evidence of physical TV smoothness.
 

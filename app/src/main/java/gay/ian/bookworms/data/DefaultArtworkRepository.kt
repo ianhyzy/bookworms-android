@@ -227,7 +227,7 @@ class DefaultArtworkRepository(
     }
 
     companion object {
-        const val MAX_ENTRIES = 120
+        const val MAX_ENTRIES = BOOK_LIMIT * 6
         const val MAX_DOWNLOAD = 12 * 1024 * 1024L
         const val MAX_DISK = 160 * 1024 * 1024L
         private const val UNKNOWN = 0f

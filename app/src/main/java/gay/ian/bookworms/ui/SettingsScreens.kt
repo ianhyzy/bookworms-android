@@ -23,10 +23,15 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.foundation.focusGroup
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.semantics.contentDescription
@@ -42,24 +47,40 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.tv.material3.*
 import gay.ian.bookworms.domain.*
+import gay.ian.bookworms.domain.Collection
 
 @Composable
 internal fun SettingsScreen(state: LibraryState, model: BookwormsViewModel, busy: Boolean, onConnect: (Source) -> Unit, onExport: () -> Unit, onImport: () -> Unit) {
     var disconnect by remember { mutableStateOf<Source?>(null) }
     var reader by remember { mutableStateOf(false) }
+    var advancedExpanded by rememberSaveable { mutableStateOf(false) }
     val prefs = state.preferences
-    LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(20.dp), contentPadding = PaddingValues(horizontal = 8.dp, vertical = 12.dp)) {
+    val tabFocus = LocalSelectedTabFocus.current
+    LazyColumn(
+        modifier = Modifier
+            .fillMaxSize()
+            .focusRestorer()
+            .focusGroup(),
+        verticalArrangement = Arrangement.spacedBy(20.dp),
+        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 12.dp),
+    ) {
         item { SectionTitle("Library sources", "One account per source. Libraries are read-only and combined on your shelf.") }
-        items(Source.entries) { source ->
+        // CWA keeps syncing an existing connection, but new connections are not offered.
+        val sources = Source.entries.filter { it != Source.CWA || OFFERS_CWA || state.configurations.any { config -> config.source == Source.CWA } }
+        items(sources) { source ->
+            val isFirstSource = source == sources.first()
             val config = state.configurations.firstOrNull { it.source == source }
+            val buttonModifier = if (isFirstSource && tabFocus != null) {
+                Modifier.focusProperties { up = tabFocus }
+            } else Modifier
             SettingsPanel {
                 Text(source.label(), style = MaterialTheme.typography.titleMedium)
                 Text(config?.let { "${it.username.ifBlank { it.accountId }}${if (it.requiresVerification) " · Account verification required" else ""}" } ?: "Not connected", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Button(onClick = { onConnect(source) }, enabled = !busy) { Text(if (config == null) "Connect" else if (config.requiresVerification) "Verify account" else "Replace credentials") }
+                    Button(onClick = { onConnect(source) }, enabled = !busy, modifier = buttonModifier) { Text(if (config == null) "Connect" else if (config.requiresVerification) "Verify account" else "Replace credentials") }
                     if (config != null) {
-                        Button(onClick = { model.enable(source, !config.enabled) }, enabled = !busy) { Text(if (config.enabled) "Enabled ✓" else "Disabled") }
-                        Button(onClick = { disconnect = source }, enabled = !busy) { Text("Disconnect") }
+                        Button(onClick = { model.enable(source, !config.enabled) }, enabled = !busy, modifier = buttonModifier) { Text(if (config.enabled) "Enabled ✓" else "Disabled") }
+                        Button(onClick = { disconnect = source }, enabled = !busy, modifier = buttonModifier) { Text("Disconnect") }
                     }
                 }
             }
@@ -67,22 +88,38 @@ internal fun SettingsScreen(state: LibraryState, model: BookwormsViewModel, busy
         item { SectionTitle("Your shelf", "Unknown dates, ratings, and lengths stay at the end of every sort.") }
         item {
             SettingsPanel {
-                ChoiceRow("Collection", gay.ian.bookworms.domain.Collection.entries, prefs.collection, { it.label() }) { choice -> model.preferences { it.copy(collection = choice) } }
+                // Owned Books is offered only when a book is owned; a saved choice returns with the option.
+                ChoiceRow("Collection", Collection.entries.filter { it != Collection.OWNED || LibraryRules.offersOwned(state.books) },
+                    LibraryRules.collection(state.books, prefs), { it.label() }) { choice -> model.preferences { it.copy(collection = choice) } }
                 ChoiceRow("Sort by", Sort.entries, prefs.sort, { it.label() }) { choice -> model.preferences { it.copy(sort = choice) } }
                 Button(onClick = { model.preferences { it.copy(reversed = !it.reversed) } }) { Text("Reverse order: ${if (prefs.reversed) "On" else "Off"}") }
-                NumberSetting("Books on shelf", prefs.count, { model.preferences { it.copy(count = it.count - 1) } }, { model.preferences { it.copy(count = it.count + 1) } })
+                NumberSetting("Books shown", prefs.count, { model.preferences { it.copy(count = stepCount(it.count, -1)) } }, { model.preferences { it.copy(count = stepCount(it.count, 1)) } })
+                ChoiceRow("Progress bars", ProgressBars.entries, prefs.progressBars, { it.label() }) { choice -> model.preferences { it.copy(progressBars = choice) } }
+                Text("Up to three books from your Hardcover Currently Reading shelf lead Read books and All books.", style = MaterialTheme.typography.bodyMedium)
+                ChoiceRow("Font", FontStyle.entries, prefs.fontStyle, { it.label() }) { choice -> model.preferences { it.copy(fontStyle = choice) } }
+                ChoiceRow("Date format", DateFormat.entries, prefs.dateFormat, { it.label() }) { choice -> model.preferences { it.copy(dateFormat = choice) } }
+                Button(onClick = { model.preferences { it.copy(collection = Collection.ALL, sort = Sort.DATE_READ, reversed = false, count = BOOK_LIMIT, progressBars = ProgressBars.VERTICAL) } }) { Text("Reset shelf choices") }
             }
         }
-        item { SectionTitle("Social views", "Social features use your Hardcover account and followed readers.") }
+        item { SectionTitle("Views", "Choose the views in the top bar. Social views use your Hardcover account and followed readers.") }
         item {
             SettingsPanel {
-                Destination.entries.filter { it != Destination.SETTINGS && it != Destination.SHELF }.forEach { destination ->
-                    val enabled = destination in prefs.enabledViews
-                    Button(onClick = { model.preferences { it.copy(enabledViews = if (enabled) it.enabledViews - destination else it.enabledViews + destination) } }) { Text("${destination.title()}: ${if (enabled) "Enabled" else "Disabled"}") }
+                Destination.entries.filter { it != Destination.SETTINGS }.forEach { destination ->
+                    val enabled = destination in prefs.orderedViews
+                    // The last visible view stays; disabling its button would strand focus, so it explains instead.
+                    val last = enabled && prefs.orderedViews.size == 1
+                    Button(onClick = { if (!last) model.preferences { it.copy(enabledViews = if (enabled) it.orderedViews.toSet() - destination else it.orderedViews.toSet() + destination) } }) {
+                        Text("${destination.title()}: ${if (last) "Shown (last view)" else if (enabled) "Shown" else "Hidden"}")
+                    }
                 }
                 Button(onClick = { reader = true }) { Text("Comparison reader: ${state.readerName() ?: "Choose reader"}") }
                 ChoiceRow("Comparison order", ComparisonOrder.entries, prefs.comparisonOrder, { if (it == ComparisonOrder.RATING) "Top rated" else "Recently read" }) { choice -> model.preferences { it.copy(comparisonOrder = choice) } }
-                NumberSetting("Books per comparison", prefs.comparisonCount, { model.preferences { it.copy(comparisonCount = it.comparisonCount - 1) } }, { model.preferences { it.copy(comparisonCount = it.comparisonCount + 1) } })
+                ChoiceRow("Book Club order", SharedReadsOrder.entries, prefs.sharedReadsOrder, { it.label() }) { choice -> model.preferences { it.copy(sharedReadsOrder = choice) } }
+                NumberSetting("Books per reader", prefs.comparisonCount, { model.preferences { it.copy(comparisonCount = stepCount(it.comparisonCount, -1)) } }, { model.preferences { it.copy(comparisonCount = stepCount(it.comparisonCount, 1)) } })
+                Button(onClick = { model.preferences { it.copy(showSpoilersForRead = !it.showSpoilersForRead) } }) {
+                    Text("Show spoilers for read books: ${if (prefs.showSpoilersForRead) "On" else "Off"}")
+                }
+                Text("When on, reviews with spoilers open without a reveal step for books you've read on Hardcover. Other spoilers stay hidden.", style = MaterialTheme.typography.bodyMedium)
             }
         }
         item { SectionTitle("Display and appearance", "Start display from the header. A remote press exits; playback stops when the app leaves the screen.") }
@@ -91,23 +128,58 @@ internal fun SettingsScreen(state: LibraryState, model: BookwormsViewModel, busy
                 ChoiceRow("Appearance", Appearance.entries, prefs.appearance, { it.name.lowercase().replaceFirstChar(Char::uppercase) }) { choice -> model.preferences { it.copy(appearance = choice) } }
                 ChoiceRow("Switch views every", listOf(5, 10, 15), prefs.viewMinutes, { "$it minutes" }) { choice -> model.preferences { it.copy(viewMinutes = choice) } }
                 ChoiceRow("Stop display after", listOf(30, 60, 120, 0), prefs.sessionMinutes, { if (it == 0) "Until stopped" else "$it minutes" }) { choice -> model.preferences { it.copy(sessionMinutes = choice) } }
-                Text("Books change every minute. Display mode keeps reviews with spoilers hidden and uses prepared artwork. TalkBack disables automatic presentation.", style = MaterialTheme.typography.bodyMedium)
+                Text("Views in display mode", style = MaterialTheme.typography.titleSmall)
+                // Independent of the top bar: hiding a view there does not remove it from display mode.
+                Destination.entries.filter { it.supportsAmbient }.forEach { destination ->
+                    val included = destination in prefs.ambientOrderedViews
+                    Button(onClick = { model.preferences { it.copy(ambientViews = if (included) it.ambientOrderedViews.toSet() - destination else it.ambientOrderedViews.toSet() + destination) } }) {
+                        Text("${destination.title()}: ${if (included) "Included" else "Left out"}")
+                    }
+                }
+                state.configurations.firstOrNull { it.source == Source.HARDCOVER && it.enabled && it.username.isNotBlank() }?.let { hardcover ->
+                    // The choice belongs to the account that turned it on; another account sees it off.
+                    val on = prefs.profileQrAccount == hardcover.accountId
+                    Button(onClick = { model.preferences { it.copy(profileQrAccount = if (on) null else hardcover.accountId) } }) {
+                        Text("Show a QR code for my Hardcover profile: ${if (on) "On" else "Off"}")
+                    }
+                }
+                Text("Books change every minute. My Shelf first shows books you finished on today's date in earlier years. Display mode keeps reviews with spoilers hidden and uses prepared artwork. TalkBack disables automatic presentation.", style = MaterialTheme.typography.bodyMedium)
             }
         }
-        item { SectionTitle("Local storage", "Backups include settings, source configuration, and library snapshots. Credentials, social data, artwork, and diagnostics stay out of exports.") }
+        item { SectionTitle("Advanced", "Backups, storage inspection, and network diagnostics.") }
         item {
             SettingsPanel {
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Button(onClick = onExport, enabled = !busy) { Text("Export backup") }
-                    Button(onClick = onImport, enabled = !busy) { Text("Import backup") }
+                Button(
+                    onClick = { advancedExpanded = !advancedExpanded },
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(if (advancedExpanded) "Hide advanced settings" else "Show advanced settings")
+                        Text(if (advancedExpanded) "▲" else "▼")
+                    }
                 }
-                Text("${state.snapshots.sumOf { it.books.size }} source books stored locally · No cloud synchronization", style = MaterialTheme.typography.bodyMedium)
+                if (advancedExpanded) {
+                    SectionTitle("Local storage", "Backups include settings, source configuration, and library snapshots. Credentials, social data, artwork, and diagnostics stay out of exports.")
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Button(onClick = onExport, enabled = !busy) { Text("Export backup") }
+                        Button(onClick = onImport, enabled = !busy) { Text("Import backup") }
+                    }
+                    Text("${state.snapshots.sumOf { it.books.size }} source books stored locally · No cloud synchronization", style = MaterialTheme.typography.bodyMedium)
+
+                    SectionTitle("Request status", "Recent sanitized status is kept locally. No analytics or remote crash reporting.")
+                    if (state.requests.isEmpty()) {
+                        Text("No requests in this session.", style = MaterialTheme.typography.bodyMedium)
+                    } else {
+                        state.requests.takeLast(20).reversed().forEach { request ->
+                            FocusableParagraph("${request.service} · ${request.status} · ${request.durationMs} ms")
+                        }
+                    }
+                }
             }
-        }
-        item { SectionTitle("Request status", "Recent sanitized status is kept locally. No analytics or remote crash reporting.") }
-        if (state.requests.isEmpty()) item { Text("No requests in this session.") }
-        items(state.requests.takeLast(20).reversed()) { request ->
-            FocusableParagraph("${request.service} · ${request.status} · ${request.durationMs} ms")
         }
         item { Spacer(Modifier.height(12.dp)) }
     }
@@ -115,12 +187,19 @@ internal fun SettingsScreen(state: LibraryState, model: BookwormsViewModel, busy
     if (reader) ReaderDialog(state, model) { reader = false }
 }
 
+/** Moves a book count to the next multiple of five in [direction], within 5 to [BOOK_LIMIT]. */
+internal fun stepCount(value: Int, direction: Int): Int {
+    val next = if (direction > 0) (value / 5 + 1) * 5 else ((value - 1) / 5) * 5
+    return next.coerceIn(5, BOOK_LIMIT)
+}
+
 @Composable
 private fun NumberSetting(label: String, value: Int, decrease: () -> Unit, increase: () -> Unit) {
-    Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-        Text("$label: $value", Modifier.weight(1f))
-        Button(onClick = decrease, enabled = value > 1, modifier = Modifier.semantics { contentDescription = "Decrease $label" }) { Text("−") }
-        Button(onClick = increase, enabled = value < 20, modifier = Modifier.semantics { contentDescription = "Increase $label" }) { Text("+") }
+    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text("$label: $value (max $BOOK_LIMIT)", Modifier.weight(1f))
+        // The buttons stay enabled at the limits, because disabling the focused button would move focus.
+        Button(onClick = decrease, modifier = Modifier.semantics { contentDescription = "Decrease $label" }) { Text("−") }
+        Button(onClick = increase, modifier = Modifier.semantics { contentDescription = "Increase $label" }) { Text("+") }
     }
 }
 
@@ -276,12 +355,15 @@ internal fun ConfirmationDialog(title: String, text: String, confirmLabel: Strin
 }
 
 @Composable
-internal fun MessageDialog(message: String, dismiss: () -> Unit) {
+internal fun MessageDialog(message: String, dismiss: () -> Unit, action: Pair<String, () -> Unit>? = null) {
     val focus = remember { FocusRequester() }
     TvDialog(dismiss) {
         Text("Bookworms", style = MaterialTheme.typography.headlineSmall)
         Text(message, style = MaterialTheme.typography.bodyLarge)
-        Button(onClick = dismiss, modifier = Modifier.focusRequester(focus)) { Text("Close") }
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+            action?.let { (label, act) -> Button(onClick = act, modifier = Modifier.focusRequester(focus)) { Text(label) } }
+            Button(onClick = dismiss, modifier = if (action == null) Modifier.focusRequester(focus) else Modifier) { Text("Close") }
+        }
     }
     LaunchedEffect(Unit) { focus.requestFocus() }
 }
@@ -297,6 +379,23 @@ internal fun TvDialog(dismiss: () -> Unit, scrollResetKey: Any? = Unit, content:
                     Column(Modifier.fillMaxWidth().weight(1f, fill = false).verticalScroll(scroll), verticalArrangement = Arrangement.spacedBy(18.dp), content = content)
                 }
             }
+        }
+    }
+}
+
+/**
+ * Moves focus to [requester] once per [key], after this dialog's window gains focus. A request made
+ * before then is replaced when Android focuses the window and Compose picks its own first item.
+ * Call it inside the dialog's content so the window focus belongs to the dialog.
+ */
+@Composable
+internal fun InitialDialogFocus(key: Any?, requester: FocusRequester) {
+    val windowFocused = LocalWindowInfo.current.isWindowFocused
+    var placed by remember(key) { mutableStateOf(false) }
+    LaunchedEffect(key, windowFocused) {
+        if (windowFocused && !placed) {
+            withFrameNanos { }
+            placed = runCatching { requester.requestFocus() }.isSuccess
         }
     }
 }

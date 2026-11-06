@@ -53,11 +53,23 @@ class BookwormsViewModel(private val repository: LibraryRepository) : ViewModel(
         repository.connectHardcover(token)
         complete()
     }
+    suspend fun requestHardcoverDeviceAuth(): DeviceAuth = repository.requestHardcoverDeviceAuth()
+    suspend fun pollHardcoverDeviceToken(deviceCode: String): OAuthPollResult = repository.pollHardcoverDeviceToken(deviceCode)
+    fun hardcoverOAuth(tokens: OAuthTokens, complete: () -> Unit) = exclusive {
+        repository.connectHardcoverOAuth(tokens)
+        complete()
+    }
     fun cwa(server: String, username: String, password: String, complete: () -> Unit) = exclusive {
         repository.connectCwa(server, username, password)
         complete()
     }
     fun message(value: String) { mutableNotice.value = value }
+    /** Errors stay in the result so the reviews dialog can offer a retry instead of a global alert. */
+    suspend fun communityReviews(book: Book): Result<List<CommunityReview>> =
+        try { Result.success(repository.communityReviews(book)) }
+        catch (cancel: CancellationException) { throw cancel }
+        catch (error: SourceFailure) { Result.failure(error) }
+        catch (_: Exception) { Result.failure(Exception("Reviews could not be loaded. Check the connection and try again.")) }
     fun dismissMessage() { mutableNotice.value = null; repository.clearMessage() }
     fun discardImport() { mutableBackup.value = null }
     fun confirmImport() {

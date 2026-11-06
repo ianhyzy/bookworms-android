@@ -34,18 +34,20 @@ Replace the reference with your existing Hardcover token field; never paste a to
 
 Open **Settings → Library sources → Hardcover → Connect**. The two-step guide shows a QR code for [Hardcover’s API page](https://hardcover.app/account/api), lists all five required read scopes, and explains how to paste a Personal Access Token with the Google TV phone remote. Leave write permissions and full access off. The app verifies the account before saving the credential. See [Hardcover setup](docs/HARDCOVER_AUTHENTICATION.md) for the complete steps.
 
-For Calibre Web Automated (CWA), enter the HTTPS server address and a local account with OPDS access. Configure HTTPS with a certificate trusted by Android. For a private Tailscale server, connect Tailscale on the TV separately. Android 17 requires local-network permission for a CWA server on the LAN; the source settings provide the permission action.
+Settings currently hides new Calibre Web Automated (CWA) connections; an existing CWA connection keeps syncing and can be managed or disconnected. For CWA, enter the HTTPS server address and a local account with OPDS access. Configure HTTPS with a certificate trusted by Android. For a private Tailscale server, connect Tailscale on the TV separately. Android 17 requires local-network permission for a CWA server on the LAN; the source settings provide the permission action.
 
-One active account per provider is supported. The app only reads metadata and cover artwork; it never downloads ebooks or writes to your source accounts. Without a connection, labeled fictional books and readers are available in all four views.
+One active account per provider is supported. The app only reads metadata and cover artwork; it never downloads ebooks or writes to your source accounts. Without a connection, labeled fictional books and readers are available in every view.
 
 ## Browse
 
-- **My Shelf:** Read, Owned, or All books; sort by reading date, rating, publication year, title, author, or length. The limit defaults to 20 and is adjustable from 1 to 20.
-- **Following:** Recent activities from readers you follow.
-- **Side by Side:** Your Hardcover books alongside one followed reader.
-- **Shared Reads:** Shared rated books, each reader's score, and written reviews with explicit spoiler reveal.
+- **My Shelf:** All or Read books (Owned books when a CWA library has one), with up to three current reads first and their progress; sort by reading date, rating, publication year, title, author, length, or Hot Takes. The limit defaults to 40 and changes in steps of five.
+- **Year in Review:** Each year's books, pages, ratings, busiest month, genres, formats, records, and covers; rereads count in each year they were read.
+- **Feed:** Recent activities from readers you follow.
+- **Compare Shelves:** Your Hardcover books alongside one followed reader.
+- **Book Club:** Shared rated books, each reader's score, and written reviews with explicit spoiler reveal.
+- **Friends' Picks:** Books readers you follow rated 4 stars or higher that you haven't read.
 
-Select a cover for details. Back returns to the same book. The full library remains cached behind the display limit. Manual refresh bypasses freshness checks, with a ten-second cooldown. Automatic refresh uses a 24-hour freshness window and five-minute failure backoff. Sources requiring reconnection remain offline. Temporary failures preserve the previous complete snapshot.
+Select a cover for details, including the book's series and the followed readers who read it; author and genre buttons narrow My Shelf. Back returns to the same book. The full library remains cached behind the display limit. Manual refresh bypasses freshness checks, with a ten-second cooldown. Automatic refresh uses a 24-hour freshness window and five-minute failure backoff. Sources requiring reconnection remain offline. Temporary failures preserve the previous complete snapshot.
 
 **Start display** starts a foreground presentation of enabled views with cached content. The first remote input exits. This mode is not a system screensaver replacement and does not override the TV's Energy Saver settings.
 

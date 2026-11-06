@@ -38,17 +38,17 @@ Use the checked-in wrapper and pinned dependency catalog. Build the release bund
 
 ## Product and native TV behavior
 
-- Preserve My Shelf, Following, Side by Side, Shared Reads, and Settings. Use native Compose for TV controls (`androidx.tv.material3`) with Compose Foundation scrolling layouts.
-- Keep standalone uncropped covers, warm charcoal/cream/amber styling, one displayed genre, and a compact accessible rating distribution. Preserve System/Light/Dark appearance.
+- Preserve My Shelf, Year in Review, Feed, Compare Shelves, Book Club, Friends' Picks, and Settings. Any view except Settings can be hidden, but one view always stays visible; ambient mode chooses its views separately. Use native Compose for TV controls (`androidx.tv.material3`) with Compose Foundation scrolling layouts.
+- Keep standalone uncropped covers, warm charcoal/cream/amber styling, the most-tagged English genre in captions (up to three in details), format icons, and a compact accessible rating distribution. Preserve System/Light/Dark appearance.
 - Every action must work with D-pad, Select, and Back. Keep the left drawer reachable, preserve independent comparison-row selection, and restore book focus and scroll position after details. Back must reach Android Home without loops.
 - Respect TalkBack, increased text size, and disabled animations. Provide text equivalents for charts, focusable scrolling text, and explicit spoiler reveal. Use stable book keys and native focus APIs; do not repair focus with arbitrary delays or synthetic key injection in production.
 - Ambient display starts only through an explicit action. Use cached content; consume the first exit input, stop on backgrounding/session expiry/TalkBack, and clear screen-on flags on every exit. Respect device Energy Saver.
-- AI/generated spines, cloud synchronization, ebook reading, and home-screen book carousels are outside the implemented Android scope. Do not enable or invent them while translating another platform's behavior.
+- AI/generated spines, Book Wall, companion spine designs and series looks, cloud synchronization, ebook reading, and home-screen book carousels are outside the implemented Android scope. Do not enable or invent them while translating another platform's behavior.
 
 ## Data, concurrency, and privacy
 
-- Support one active Hardcover account and one CWA account. Combine enabled libraries with source provenance; never mix prior-account data after credential replacement.
-- Keep access read-only. Use fixed allowlisted Hardcover GraphQL queries, verified account identities, Kotlin `Long` identifiers, complete pagination, and reading-edition metadata. CWA ownership must not invent reading dates or ratings.
+- Support one active Hardcover account and one CWA account. Settings offers CWA only while `OFFERS_CWA` is true (currently false); an existing CWA connection keeps syncing and stays manageable. Combine enabled libraries with source provenance; never mix prior-account data after credential replacement.
+- Keep access read-only. Retry Hardcover 5xx, timeouts, and dropped connections after about 2 and 4 seconds, and a 429 once when Retry-After is at most 30 seconds; never retry authentication or permission failures. Renew OAuth logins a day before expiry (or halfway through a short lifetime) and once after a 401, one renewal at a time; never resend a refresh token, treat only HTTP 400/401 `invalid_grant` as a rejected one, and revoke OAuth logins on disconnect. Community reviews are the only per-book request and run only when the user selects the details ratings box. Use fixed allowlisted Hardcover GraphQL queries, verified account identities, Kotlin `Long` identifiers, complete pagination, and reading-edition metadata. CWA ownership must not invent reading dates or ratings.
 - Require HTTPS, bounded OPDS pagination, same-origin CWA credential delivery, and disabled XML external entities. Credentials must not follow cross-origin redirects.
 - Preserve complete prior snapshots after failed or partial refreshes. Keep the 24-hour freshness window, five-minute failure backoff, ten-second manual cooldown, concurrent-request coalescing, and stale-response/account-generation guards. Fetch social datasets only for enabled views and isolate their failures.
 - Retain complete libraries for sorting and shared-read intersections before applying display limits. Preserve bounded transactional reads for large Room snapshots and the restore journal.
@@ -85,3 +85,27 @@ Use the checked-in wrapper and pinned dependency catalog. Build the release bund
 - `app/build.gradle.kts` owns `versionName` and `versionCode`; preserve application ID `gay.ian.bookworms`. Increase the code for each new upload candidate after checking Play's highest used code. Never assume deleting a draft frees a code, and do not bump versions for routine local edits.
 - Reuse the existing upload key. `.local/signing` contains durable private material, not disposable build cache. Never generate a replacement key to fix a routine signing issue or expose its password.
 - Preserve each upload candidate and its mapping/symbols with source commit, toolchain, expected version, hashes, and results in ignored local artifacts. Validate the exact signed candidate and use the dedicated Android TV track. A locally signed APK/AAB does not establish Play acceptance or physical-TV readiness.
+
+<!-- BACKLOG.MD GUIDELINES START -->
+<!-- backlog.md-instructions-version: 1.52.0 -->
+<CRITICAL_INSTRUCTION>
+
+## Backlog.md Workflow
+
+This project uses Backlog.md for task and project management.
+
+**At the beginning of each conversation in this project, run `backlog instructions overview` before answering or taking action. Re-read it only if you have not read it yet in the current conversation.**
+
+Use the overview to decide whether to search, read, create, or update Backlog tasks.
+
+Before task lifecycle actions, read the matching detailed guide:
+- `backlog instructions task-creation` before creating or splitting tasks
+- `backlog instructions task-execution` before planning, changing status or assignee, adding a plan or implementation notes, or implementing task work
+- `backlog instructions task-finalization` before checking acceptance criteria, writing final summaries, or moving tasks to terminal statuses
+
+Use `backlog <command> --help` before running unfamiliar commands. Help shows options, fields, and examples.
+
+Do not edit Backlog task, draft, document, decision, or milestone markdown files directly. Use the `backlog` CLI so metadata, relationships, and history stay consistent.
+
+</CRITICAL_INSTRUCTION>
+<!-- BACKLOG.MD GUIDELINES END -->

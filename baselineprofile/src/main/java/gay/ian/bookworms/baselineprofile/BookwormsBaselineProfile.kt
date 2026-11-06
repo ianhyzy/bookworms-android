@@ -36,7 +36,17 @@ internal fun MacrobenchmarkScope.launchBookworms() {
     // A TV-only application deliberately has no phone/tablet LAUNCHER activity.
     startActivityAndWait(Intent(Intent.ACTION_MAIN).setClassName(BOOKWORMS, "$BOOKWORMS.MainActivity")
         .addCategory(Intent.CATEGORY_LEANBACK_LAUNCHER))
-    check(device.wait(Until.hasObject(By.descContains("Open details")), 10_000)) { "Sample shelf did not open" }
+    // A fresh install opens the welcome popup over the shelf, focused on Connect Hardcover. UI Automator
+    // reads only the active window, so the shelf behind the popup is invisible until it closes.
+    val welcome = By.text("Explore the sample library")
+    check(device.wait(Until.hasObject(By.descContains("Open details")), 10_000) || device.hasObject(welcome)) { "Sample shelf did not open" }
+    if (device.wait(Until.hasObject(welcome), 2_000)) {
+        // Choosing the sample library with the remote completes the welcome, so later launches skip it.
+        device.pressDPadDown()
+        device.pressDPadCenter()
+        check(device.wait(Until.gone(welcome), 5_000)) { "Welcome popup did not close" }
+        check(device.wait(Until.hasObject(By.descContains("Open details")), 5_000)) { "Sample shelf did not open" }
+    }
     device.waitForIdle()
 }
 

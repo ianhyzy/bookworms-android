@@ -64,13 +64,13 @@ internal class PrivateLibraryReview(
         capture("private-01-my-shelf", "Private shelf", shelfMatcher(first))
 
         compose.onNodeWithContentDescription("My Shelf").focus()
-        capture("private-02-expanded-drawer", "Private expanded drawer", hasText("Shared Reads"))
+        capture("private-02-expanded-drawer", "Private expanded drawer", hasText("Book Club"))
         focusShelf(first)
         captureDetails("private-03-book-details", "Private book details", first)
 
-        destination("Following")
+        destination("Feed")
         val activity = fixture.social.activities.firstOrNull()
-        val followingMatcher = if (activity == null) hasText("Following") else hasText("Latest from your readers")
+        val followingMatcher = if (activity == null) hasText("Feed") else hasText("Latest from your readers")
         if (activity != null) {
             val description = activity.book?.let { "${activity.reader.name}: ${activity.summary}, ${it.title}. Open details" }
             if (description != null) compose.onNodeWithContentDescription(description).focus()
@@ -80,18 +80,18 @@ internal class PrivateLibraryReview(
         assertSpoilersHidden(listOf(activity?.review))
         capture("private-04-following", "Private following · spoilers hidden", followingMatcher)
 
-        destination("Side by Side")
+        destination("Compare Shelves")
         val mine = LibraryRules.comparison(fixture.social.ownBooks, repository.state.value.preferences)
         val theirs = LibraryRules.comparison(fixture.social.readerBooks[fixture.preferences.readerId].orEmpty(), repository.state.value.preferences)
-        val comparisonMatcher = if (mine.isEmpty() && theirs.isEmpty()) hasText("Compare your shelves") else hasText("Your shelf")
+        val comparisonMatcher = if (mine.isEmpty() && theirs.isEmpty()) hasText("Choose a reader you follow to compare rated books. A Hardcover connection is required.") else hasText("Your shelf")
         if (mine.isNotEmpty()) compose.onAllNodesWithContentDescription(description(mine.first().book)).onFirst().focus()
         else if (theirs.isNotEmpty()) compose.onNodeWithContentDescription(description(theirs.first().book)).focus()
         assertSourceStatus(Destination.COMPARISON)
         capture("private-05-side-by-side", "Private comparison", comparisonMatcher)
 
-        destination("Shared Reads")
+        destination("Book Club")
         val shared = LibraryRules.shared(fixture.social.ownBooks, fixture.social.readerBooks[fixture.preferences.readerId].orEmpty(), fixture.preferences.comparisonCount)
-        val sharedMatcher = shared.firstOrNull()?.let { hasContentDescription(description(it.book)) } ?: hasText("Find your shared reads")
+        val sharedMatcher = shared.firstOrNull()?.let { hasContentDescription(description(it.book)) } ?: hasText("Books both readers have rated appear here. Choose a followed reader, then refresh if needed.")
         shared.firstOrNull()?.let { compose.onNodeWithContentDescription(description(it.book)).focus() }
         assertSourceStatus(Destination.SHARED)
         assertSpoilersHidden(listOf(shared.firstOrNull()?.mine?.review, shared.firstOrNull()?.theirs?.review))
@@ -103,7 +103,7 @@ internal class PrivateLibraryReview(
 
         destination("My Shelf")
         awaitShelf(first)
-        val start = compose.onNodeWithText("Start display")
+        val start = compose.onNodeWithContentDescription("Start display")
         if (runCatching { start.assertIsEnabled() }.isSuccess) {
             start.remoteSelect()
             capture("private-08-ambient-display", "Private ambient display", hasText("Press a direction, Select, or Back to return"))
@@ -209,7 +209,7 @@ internal class PrivateLibraryReview(
     private fun focusShelf(book: Book?) {
         awaitShelf(book)
         if (book != null) compose.onAllNodesWithContentDescription(description(book)).onFirst().focus()
-        else compose.onNodeWithText("Refresh").focus()
+        else compose.onNodeWithContentDescription("Refresh").focus()
     }
 
     private fun shelfMatcher(book: Book?) = book?.let { hasContentDescription(description(it)) } ?: hasText("No books in this collection")
@@ -309,6 +309,9 @@ private class PrivateFixtureRepository(fixture: PrivateReviewFixture) : LibraryR
     }
     override suspend fun updatePreferences(preferences: Preferences) { state.value = state.value.copy(preferences = preferences.validated()) }
     override suspend fun connectHardcover(token: String) = error("Private review cannot connect accounts")
+    override suspend fun connectHardcoverOAuth(tokens: OAuthTokens) = error("Private review cannot connect accounts")
+    override suspend fun requestHardcoverDeviceAuth(): DeviceAuth = DeviceAuth("private-device", "PRIV-ATE1", "https://hardcover.app/link", "https://hardcover.app/link?c=PRIV-ATE1", 300, 5)
+    override suspend fun pollHardcoverDeviceToken(deviceCode: String): OAuthPollResult = OAuthPollResult.Pending
     override suspend fun connectCwa(server: String, username: String, password: String) = error("Private review cannot connect accounts")
     override suspend fun setSourceEnabled(source: Source, enabled: Boolean) = Unit
     override suspend fun disconnect(source: Source) = Unit

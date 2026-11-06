@@ -25,7 +25,9 @@ class RepositoryStorageTest {
     private val artwork = FakeArtwork()
     private var time = 1_000_000L
     private var cwaCalls = 0
-    private val shelfOnly = Preferences(enabledViews = setOf(Destination.SHELF))
+    // Ambient views default to every view, which would make social datasets active; offered views skip migration.
+    private val shelfOnly = Preferences(enabledViews = setOf(Destination.SHELF), ambientViews = setOf(Destination.SHELF),
+        offeredViews = Destination.entries.toSet() - Destination.SETTINGS)
     private val json = Json { encodeDefaults = true }
 
     @Before fun setup() = runBlocking {
@@ -211,7 +213,7 @@ class RepositoryStorageTest {
         assertEquals(listOf(7L, 8L), source.ratedCalls)
         assertEquals(1, state.social!!.ownBooks.size)
         assertEquals(1, state.social.readerBooks[8]!!.size)
-        assertEquals(setOf(Destination.FOLLOWING), state.socialErrors.keys)
+        assertEquals(setOf(Destination.FOLLOWING, Destination.FRIENDS_PICKS), state.socialErrors.keys)
         assertFalse(state.socialErrors.toString().contains("private fixture detail"))
         repository.refresh()
         assertEquals(1, source.activitiesCalls)
@@ -228,7 +230,7 @@ class RepositoryStorageTest {
         assertEquals(0L, state.social.activitiesSyncedAt)
         assertFalse(state.social.ownBooks.isEmpty())
         assertFalse(state.social.readerBooks[8]!!.isEmpty())
-        assertEquals(setOf(Destination.FOLLOWING), state.socialErrors.keys)
+        assertEquals(setOf(Destination.FOLLOWING, Destination.FRIENDS_PICKS), state.socialErrors.keys)
     }
     @Test fun newReaderDoesNotInheritPreviousReadersFailureBackoff() = runBlocking {
         repository.connectHardcover("fixture")
@@ -341,6 +343,21 @@ class RepositoryStorageTest {
         assertEquals("fixture", credentials.read(Source.HARDCOVER))
     }
 
+    @Test fun rejectedOAuthTokenRenewsOnceAndDisconnectRevokesTheRotatedLogin() = runBlocking {
+        repository.connectHardcoverOAuth(OAuthTokens("hc_old", expiresIn = 7 * 86_400L, refreshToken = "hc_r1"))
+        source.rejected = setOf("hc_old")
+        time += DefaultLibraryRepository.FRESHNESS
+        repository.refresh(manual = true)
+        assertEquals(listOf("hc_r1"), source.refreshed)
+        val saved = json.decodeFromString<OAuthTokens>(credentials.read(Source.HARDCOVER)!!)
+        assertEquals("hc_new", saved.accessToken)
+        assertEquals("hc_r2", saved.refreshToken)
+        assertEquals(time, saved.createdAt)
+        repository.disconnect(Source.HARDCOVER)
+        assertEquals("hc_r2", withTimeout(5_000) { source.revoked.await() })
+        assertNull(credentials.read(Source.HARDCOVER))
+    }
+
     private class FakeCredentials : CredentialRepository {
         private val values = mutableMapOf<Source, String>()
         var afterWrite: suspend () -> Unit = {}
@@ -368,7 +385,14 @@ class RepositoryStorageTest {
         var readers = listOf(Reader(8, "reader"))
         var beforeLibrary: suspend () -> Unit = {}
         var beforeRated: suspend (Long) -> Unit = {}
-        override suspend fun verify(token: String) = reader
+        var rejected = emptySet<String>()
+        val refreshed = mutableListOf<String>()
+        val revoked = kotlinx.coroutines.CompletableDeferred<String>()
+        override suspend fun verify(token: String): Reader {
+            if (token in rejected) throw SourceFailure(SourceFailure.Kind.AUTHENTICATION, "Rejected")
+            return reader
+        }
+        override suspend fun revokeOAuthToken(clientId: String, refreshToken: String) { revoked.complete(refreshToken) }
         override suspend fun library(token: String): List<Book> {
             libraryCalls++
             beforeLibrary()
@@ -386,6 +410,14 @@ class RepositoryStorageTest {
             beforeRated(readerId)
             ratedFailures[readerId]?.let { throw it }
             return listOf(RatedBook(Book(1, "Fictional shared book"), rating = 4.0))
+        }
+        override suspend fun requestDeviceCode(clientId: String): DeviceAuth =
+            DeviceAuth("fake-device-code", "FAKE-USER", "https://hardcover.app/link", "https://hardcover.app/link?c=FAKE-USER", 300, 5)
+        override suspend fun pollDeviceToken(clientId: String, deviceCode: String): OAuthPollResult =
+            OAuthPollResult.Pending
+        override suspend fun refreshOAuthToken(clientId: String, refreshToken: String): OAuthTokens {
+            refreshed += refreshToken
+            return OAuthTokens("hc_new", expiresIn = 7 * 86_400L, refreshToken = "hc_r2")
         }
     }
 }

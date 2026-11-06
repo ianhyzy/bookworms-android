@@ -99,6 +99,9 @@ class BookwormsInitializationTest {
         override fun clearMessage() = Unit
         override suspend fun updatePreferences(preferences: Preferences) = error("Unexpected mutation")
         override suspend fun connectHardcover(token: String) = error("Unexpected mutation")
+        override suspend fun connectHardcoverOAuth(tokens: OAuthTokens) = error("Unexpected mutation")
+        override suspend fun requestHardcoverDeviceAuth(): DeviceAuth = error("Unexpected mutation")
+        override suspend fun pollHardcoverDeviceToken(deviceCode: String): OAuthPollResult = error("Unexpected mutation")
         override suspend fun connectCwa(server: String, username: String, password: String) = error("Unexpected mutation")
         override suspend fun setSourceEnabled(source: Source, enabled: Boolean) = error("Unexpected mutation")
         override suspend fun disconnect(source: Source) = error("Unexpected mutation")

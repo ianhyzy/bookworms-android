@@ -37,6 +37,7 @@ object PrivateHardcoverFixtureTool {
     private const val MAX_ARTWORK_BYTES = 160L * 1024 * 1024
     private val directoryPermissions = PosixFilePermissions.fromString("rwx------")
     private val filePermissions = PosixFilePermissions.fromString("rw-------")
+    private val nullDevice = if (System.getProperty("os.name").orEmpty().lowercase().contains("windows")) File("NUL") else File("/dev/null")
 
     @JvmStatic
     fun main(args: Array<String>) {
@@ -73,22 +74,40 @@ object PrivateHardcoverFixtureTool {
         Files.createDirectories(output)
         if (output.toRealPath() != output) abort("OUTPUT_SYMLINK_REJECTED")
         Files.list(output).use { if (it.findAny().isPresent) abort("OUTPUT_MUST_BE_EMPTY") }
-        Files.setPosixFilePermissions(output, directoryPermissions)
+        try {
+            Files.setPosixFilePermissions(output, directoryPermissions)
+        } catch (_: UnsupportedOperationException) {}
         val relative = root.relativize(output.resolve("fixture.json")).toString()
         val ignored = ProcessBuilder("git", "check-ignore", "--quiet", "--", relative)
-            .directory(root.toFile()).redirectError(ProcessBuilder.Redirect.to(File("/dev/null")))
-            .redirectOutput(ProcessBuilder.Redirect.to(File("/dev/null"))).start()
+            .directory(root.toFile()).redirectError(ProcessBuilder.Redirect.to(nullDevice))
+            .redirectOutput(ProcessBuilder.Redirect.to(nullDevice)).start()
         if (!ignored.waitFor(15, TimeUnit.SECONDS)) { ignored.destroyForcibly(); abort("IGNORE_CHECK_TIMEOUT") }
         if (ignored.exitValue() != 0) abort("OUTPUT_NOT_GIT_IGNORED")
         return output
     }
 
     private fun readToken(): String {
+        val directToken = System.getenv("BOOKWORMS_HARDCOVER_TOKEN")
+        if (!directToken.isNullOrBlank()) {
+            return HardcoverClient.normalizeToken(directToken)
+        }
+        val tokenFile = Path.of("").toRealPath().resolve(".local/private-hardcover/token.txt")
+        if (Files.isRegularFile(tokenFile)) {
+            val fileToken = Files.readString(tokenFile, Charsets.UTF_8).trim()
+            if (fileToken.isNotEmpty()) {
+                return HardcoverClient.normalizeToken(fileToken)
+            }
+        }
         val reference = System.getenv("BOOKWORMS_HARDCOVER_SECRET_REF") ?: abort("SECRET_REFERENCE_REQUIRED")
         if (!reference.startsWith("op://") || reference.length > 2048 || reference.any { it.isISOControl() })
             abort("INVALID_SECRET_REFERENCE")
-        val process = ProcessBuilder("op", "read", "--no-newline", reference)
-            .redirectError(ProcessBuilder.Redirect.to(File("/dev/null"))).start()
+        val isWindows = System.getProperty("os.name").orEmpty().lowercase().contains("windows")
+        val opCmd = if (isWindows) {
+            val wingetOp = Path.of(System.getProperty("user.home"), "AppData/Local/Microsoft/WinGet/Packages/AgileBits.1Password.CLI_Microsoft.Winget.Source_8wekyb3d8bbwe/op.exe")
+            if (Files.isRegularFile(wingetOp)) wingetOp.toString() else "op"
+        } else "op"
+        val process = ProcessBuilder(opCmd, "read", "--no-newline", reference)
+            .redirectError(ProcessBuilder.Redirect.to(nullDevice)).start()
         try {
             if (!process.waitFor(180, TimeUnit.SECONDS)) abort("ONEPASSWORD_TIMEOUT")
             if (process.exitValue() != 0) abort("ONEPASSWORD_READ_FAILED")
@@ -185,7 +204,9 @@ object PrivateHardcoverFixtureTool {
     private fun prepareArtwork(output: Path, books: List<Book>, token: String, warnings: MutableList<String>): Map<String, String> {
         val directory = output.resolve("covers")
         Files.createDirectory(directory)
-        Files.setPosixFilePermissions(directory, directoryPermissions)
+        try {
+            Files.setPosixFilePermissions(directory, directoryPermissions)
+        } catch (_: UnsupportedOperationException) {}
         // This client has no authentication or cookies and never follows redirects.
         val http = OkHttpClient.Builder().followRedirects(false).followSslRedirects(false)
             .callTimeout(30, TimeUnit.SECONDS).build()
@@ -242,8 +263,8 @@ object PrivateHardcoverFixtureTool {
             val command = mutableListOf("git", "grep", "--quiet", "--fixed-strings", "--text")
             if (cached) command += "--cached"
             command += listOf("-f", "-", "--")
-            val process = ProcessBuilder(command).redirectOutput(ProcessBuilder.Redirect.to(File("/dev/null")))
-                .redirectError(ProcessBuilder.Redirect.to(File("/dev/null"))).start()
+            val process = ProcessBuilder(command).redirectOutput(ProcessBuilder.Redirect.to(nullDevice))
+                .redirectError(ProcessBuilder.Redirect.to(nullDevice)).start()
             try {
                 process.outputStream.bufferedWriter(Charsets.UTF_8).use { it.write(token); it.newLine() }
                 if (!process.waitFor(30, TimeUnit.SECONDS)) abort("GIT_SECRET_SCAN_TIMEOUT")
@@ -269,7 +290,11 @@ object PrivateHardcoverFixtureTool {
     }
 
     private fun privateWrite(path: Path, bytes: ByteArray) {
-        Files.createFile(path, PosixFilePermissions.asFileAttribute(filePermissions))
+        try {
+            Files.createFile(path, PosixFilePermissions.asFileAttribute(filePermissions))
+        } catch (_: UnsupportedOperationException) {
+            Files.createFile(path)
+        }
         Files.write(path, bytes)
     }
 

@@ -1,6 +1,7 @@
 package gay.ian.bookworms.data.storage
 
 import gay.ian.bookworms.domain.*
+import gay.ian.bookworms.domain.Collection
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -13,6 +14,14 @@ class JsonBackupRepositoryTest {
 
     @Test fun roundTripPreservesLongIdentifiersAndSettings() {
         assertEquals(archive, codec.decode(codec.encode(archive)))
+    }
+    @Test fun roundTripPreservesCustomFontStyleAndDateFormat() {
+        val custom = archive.copy(preferences = Preferences(
+            fontStyle = FontStyle.SANS_SERIF,
+            dateFormat = DateFormat.ISO,
+            collection = Collection.OWNED,
+        ))
+        assertEquals(custom, codec.decode(codec.encode(custom)))
     }
     @Test fun rejectsTruncatedArchive() { rejects { codec.decode(codec.encode(archive).dropLast(10).toByteArray()) } }
     @Test fun rejectsUnknownSchema() { rejects { codec.encode(archive.copy(schemaVersion = 2)) } }

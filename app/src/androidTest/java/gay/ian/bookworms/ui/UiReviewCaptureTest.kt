@@ -80,16 +80,20 @@ class UiReviewCaptureTest {
         capture("01-my-shelf", hasContentDescription(FIRST_BOOK))
 
         compose.onNodeWithContentDescription("My Shelf").focus()
-        capture("02-expanded-drawer", hasText("Shared Reads"))
+        capture("02-expanded-drawer", hasText("Book Club"))
 
         compose.onNodeWithContentDescription(FIRST_BOOK).remoteSelect()
         capture("03-book-details", hasText("Back to shelf"))
         compose.onNodeWithTag("rating-summary").assertExists()
-        compose.onNodeWithText("Mystery", substring = true).assertDoesNotExist()
+        // Details show up to three English genres; the fourth and later stay out.
+        compose.onNodeWithText("Mystery").assertExists()
         compose.onNodeWithText("Literary fiction", substring = true).assertDoesNotExist()
         compose.onNodeWithText("Back to shelf").remoteSelect()
 
-        destination("Following")
+        destination("Year in Review")
+        capture("03b-year-in-review", hasText("Books per month"))
+
+        destination("Feed")
         compose.onNodeWithText("Reveal spoilers").focus()
         capture("04-following", hasText("This review contains spoilers."))
         compose.onNodeWithText("Reveal spoilers").remoteSelect()
@@ -97,14 +101,14 @@ class UiReviewCaptureTest {
         compose.onNodeWithText("Hide spoilers").remoteSelect()
         compose.onNodeWithText(SPOILER_REVIEW).assertDoesNotExist()
 
-        destination("Side by Side")
+        destination("Compare Shelves")
         compose.onAllNodesWithContentDescription(FIRST_BOOK).onFirst().focus()
         capture("06-side-by-side", hasText("Your shelf"))
         compose.onNode(hasText("Morgan") and hasClickAction()).remoteSelect()
         capture("07-reader-picker", hasText("Choose a followed reader"))
         compose.onNodeWithText("Cancel").remoteSelect()
 
-        destination("Shared Reads")
+        destination("Book Club")
         compose.onNodeWithContentDescription(FIRST_BOOK).focus()
         capture("08-shared-reads", hasText("You: 5 / 5"))
         compose.onNodeWithText("Read review").remoteSelect()
@@ -117,30 +121,32 @@ class UiReviewCaptureTest {
         capture("10-settings-sources", hasText("Hardcover"))
         compose.onAllNodesWithText("Connect").onFirst().remoteSelect()
         capture("11-hardcover-qr", hasTestTag("hardcover-create-help"))
-        compose.onNodeWithContentDescription("QR code: open hardcover.app/account/api on your phone").assertIsDisplayed()
+        compose.onNodeWithContentDescription("QR code: open hardcover.app/link on your phone").assertIsDisplayed()
         compose.onNodeWithText("Enter token").remoteSelect()
         capture("12-hardcover-entry", hasTestTag("hardcover-phone-help"))
         compose.onNodeWithText("Cancel").remoteSelect()
 
-        compose.onAllNodesWithText("Connect").onLast().remoteSelect()
+        // New CWA connections aren't offered while OFFERS_CWA is false; the fixture's existing one stays manageable.
+        compose.onNodeWithText("Replace credentials").remoteSelect()
         dismissKeyboardIfVisible()
         capture("13-cwa-entry", hasContentDescription("Server URL"))
         compose.onNodeWithText("Cancel").remoteSelect()
 
         compose.onAllNodesWithText("Connect").onLast().focus()
-        reachWithDpad("Read ✓").focus()
-        capture("14-settings-shelf", hasText("Read ✓"))
-        reachWithDpad("Following: Enabled").focus()
-        capture("15-settings-social", hasText("Following: Enabled"))
+        reachWithDpad("All books ✓").focus()
+        capture("14-settings-shelf", hasText("All books ✓"))
+        reachWithDpad("Feed: Shown").focus()
+        capture("15-settings-social", hasText("Feed: Shown"))
         reachWithDpad("System").focus()
         capture("16-settings-appearance", hasText("System"))
+        reachWithDpad("Show advanced settings").remoteSelect()
         reachWithDpad("Export backup").focus()
         capture("17-settings-storage", hasText("Export backup"))
         reachWithDpad("Hardcover · Fictional fixture loaded · 12 ms").focus()
         capture("18-settings-status", hasText("Hardcover · Fictional fixture loaded · 12 ms"))
 
         destination("My Shelf")
-        compose.onNodeWithText("Start display").remoteSelect()
+        compose.onNodeWithContentDescription("Start display").remoteSelect()
         capture("19-ambient-display", hasText("Press a direction, Select, or Back to return"))
         device.pressDPadCenter()
         compose.waitForIdle()
@@ -200,7 +206,7 @@ class UiReviewCaptureTest {
             assertTextScale("Start display", 1.5f)
             capture("22-large-text-shelf", hasContentDescription(FIRST_BOOK))
             compose.onNodeWithContentDescription("My Shelf").focus()
-            capture("23-large-text-drawer", hasText("Shared Reads"))
+            capture("23-large-text-drawer", hasText("Book Club"))
             compose.onNodeWithContentDescription(FIRST_BOOK).remoteSelect()
             assertTextScale("Back to shelf", 1.5f)
             capture("24-large-text-details", hasText("Back to shelf"))
@@ -210,7 +216,7 @@ class UiReviewCaptureTest {
             capture("25-large-text-settings", hasText("Hardcover"))
             compose.onAllNodesWithText("Connect").onFirst().remoteSelect()
             assertTextScale("Enter token", 1.5f)
-            compose.onNodeWithContentDescription("QR code: open hardcover.app/account/api on your phone").assertIsDisplayed()
+            compose.onNodeWithContentDescription("QR code: open hardcover.app/link on your phone").assertIsDisplayed()
             capture("26-large-text-hardcover-qr", hasTestTag("hardcover-create-help"))
             compose.onNodeWithText("Cancel").remoteSelect()
         } finally {
@@ -318,7 +324,8 @@ class UiReviewCaptureTest {
             books = books,
             sample = true,
             isLoading = false,
-            preferences = Preferences(readerId = reader.id, appearance = Appearance.DARK),
+            preferences = Preferences(readerId = reader.id, appearance = Appearance.DARK, welcomeCompleted = true),
+            configurations = listOf(SourceConfiguration(Source.CWA, "cwa", server = "https://cwa.example.test", username = "reader")),
             requests = listOf(RequestRecord("Hardcover", "Fictional fixture loaded", 12, 0)),
             social = SocialSnapshot(
                 ownerId = "7",
@@ -336,6 +343,9 @@ class UiReviewCaptureTest {
         override suspend fun refresh(manual: Boolean, socialOnly: Boolean) = Unit
         override suspend fun updatePreferences(preferences: Preferences) { state.value = state.value.copy(preferences = preferences) }
         override suspend fun connectHardcover(token: String) = error("Capture fixtures never connect accounts")
+        override suspend fun connectHardcoverOAuth(tokens: OAuthTokens) = error("Capture fixtures never connect accounts")
+        override suspend fun requestHardcoverDeviceAuth(): DeviceAuth = DeviceAuth("review-device", "REVI-EW01", "https://hardcover.app/link", "https://hardcover.app/link?c=REVI-EW01", 300, 5)
+        override suspend fun pollHardcoverDeviceToken(deviceCode: String): OAuthPollResult = OAuthPollResult.Pending
         override suspend fun connectCwa(server: String, username: String, password: String) = error("Capture fixtures never connect accounts")
         override suspend fun setSourceEnabled(source: Source, enabled: Boolean) = Unit
         override suspend fun disconnect(source: Source) = Unit

@@ -1,4 +1,4 @@
-@file:OptIn(androidx.tv.material3.ExperimentalTvMaterial3Api::class)
+@file:OptIn(androidx.tv.material3.ExperimentalTvMaterial3Api::class, androidx.compose.ui.ExperimentalComposeUiApi::class)
 
 package gay.ian.bookworms.ui
 
@@ -31,15 +31,22 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.focusRestorer
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -59,8 +66,21 @@ internal data class DisplayCollections(
     val mine: List<RatedBook> = emptyList(),
     val theirs: List<RatedBook> = emptyList(),
     val shared: List<SharedRead> = emptyList(),
+    val years: List<YearInReview> = emptyList(),
+    val picks: List<FriendPick> = emptyList(),
     val preparedFor: Any? = null,
-)
+) {
+    /** Whether ambient mode has content to show for [destination]. */
+    fun hasContent(destination: Destination, state: LibraryState) = when (destination) {
+        Destination.SHELF -> shelf.isNotEmpty()
+        Destination.FOLLOWING -> !state.social?.activities.isNullOrEmpty()
+        Destination.COMPARISON -> mine.isNotEmpty() || theirs.isNotEmpty()
+        Destination.SHARED -> shared.isNotEmpty()
+        Destination.YEAR_IN_REVIEW -> years.isNotEmpty()
+        Destination.FRIENDS_PICKS -> picks.isNotEmpty()
+        Destination.SETTINGS -> false
+    }
+}
 
 @Composable
 fun BookwormsApp(repository: LibraryRepository, artwork: ArtworkRepository) {
@@ -72,11 +92,28 @@ fun BookwormsApp(repository: LibraryRepository, artwork: ArtworkRepository) {
     val pendingBackup by model.pendingBackup.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
-    var destinationName by rememberSaveable { mutableStateOf(Destination.SHELF.name) }
+    var destinationName by rememberSaveable { mutableStateOf(state.preferences.orderedViews.first().name) }
     val destination = Destination.valueOf(destinationName)
     var detailsJson by rememberSaveable { mutableStateOf<String?>(null) }
     val details = remember(detailsJson) { detailsJson?.let { runCatching { Json.decodeFromString<Book>(it) }.getOrNull() } }
+    // Details can narrow My Shelf to an author or genre; that shelf, and details opened from it, sit over the details.
+    var filterJson by rememberSaveable { mutableStateOf<String?>(null) }
+    val filter = remember(filterJson) { filterJson?.let { runCatching { Json.decodeFromString<ShelfFilter>(it) }.getOrNull() } }
+    var filteredDetailsJson by rememberSaveable { mutableStateOf<String?>(null) }
+    val filteredDetails = remember(filteredDetailsJson) { filteredDetailsJson?.let { runCatching { Json.decodeFromString<Book>(it) }.getOrNull() } }
     var credentials by remember { mutableStateOf<Source?>(null) }
+    var welcomeStage by rememberSaveable { mutableStateOf<WelcomeStage?>(null) }
+    var welcomeClosed by rememberSaveable { mutableStateOf(false) }
+    val needsWelcome = !state.isLoading && state.configurations.isEmpty() && state.snapshots.isEmpty() && !state.preferences.welcomeCompleted
+    LaunchedEffect(needsWelcome) { if (needsWelcome && !welcomeClosed && welcomeStage == null) welcomeStage = WelcomeStage.CHOICES }
+    // Connecting from the welcome popup moves it on to preparing the shelf, which ends once covers are ready.
+    LaunchedEffect(welcomeStage, state.configurations.isNotEmpty(), state.isRefreshing, state.isPreparingArtwork) {
+        if (welcomeStage == WelcomeStage.CHOICES && state.configurations.isNotEmpty()) welcomeStage = WelcomeStage.PREPARING
+        if (welcomeStage == WelcomeStage.PREPARING && !state.isRefreshing && !state.isPreparingArtwork) {
+            model.preferences { it.copy(welcomeCompleted = true) }
+            welcomeStage = null
+        }
+    }
     var ambient by remember { mutableStateOf(false) }
     var suppressedKey by remember { mutableStateOf<Key?>(null) }
     val accessibility = LocalAccessibilityPreferences.current ?: rememberAccessibilityPreferences()
@@ -90,7 +127,9 @@ fun BookwormsApp(repository: LibraryRepository, artwork: ArtworkRepository) {
                 LibraryRules.select(input.books, input.preferences),
                 LibraryRules.comparison(social?.ownBooks.orEmpty(), input.preferences),
                 LibraryRules.comparison(theirs, input.preferences),
-                LibraryRules.shared(social?.ownBooks.orEmpty(), theirs, input.preferences.comparisonCount),
+                LibraryRules.shared(social?.ownBooks.orEmpty(), theirs, input.preferences.comparisonCount, input.preferences.sharedReadsOrder),
+                LibraryRules.yearsInReview(input.books),
+                social?.let { LibraryRules.friendsPicks(it, input.books) }.orEmpty(),
                 preparedFor = preparation,
             )
         }
@@ -131,13 +170,12 @@ fun BookwormsApp(repository: LibraryRepository, artwork: ArtworkRepository) {
         }
         onDispose { window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
     }
+    val home = state.preferences.orderedViews.first()
     LaunchedEffect(state.preferences.enabledViews) {
-        if (destination != Destination.SETTINGS && destination !in state.preferences.enabledViews) destinationName = Destination.SHELF.name
+        // Hiding the current view moves to the first visible one.
+        if (destination != Destination.SETTINGS && destination !in state.preferences.orderedViews) destinationName = home.name
     }
     BackHandler(enabled = ambient) { stopDisplay() }
-    BackHandler(enabled = !ambient && details == null && credentials == null && destination != Destination.SHELF) {
-        destinationName = Destination.SHELF.name
-    }
     val dark = when (state.preferences.appearance) {
         Appearance.LIGHT -> false
         Appearance.DARK -> true
@@ -163,8 +201,29 @@ fun BookwormsApp(repository: LibraryRepository, artwork: ArtworkRepository) {
         secondaryContainer = Color(0xFFE8D3B5), onSecondaryContainer = Color(0xFF483213),
         inverseSurface = Color(0xFF332D24), inverseOnSurface = Color(0xFFF5F0E8),
     ) }
-    MaterialTheme(colorScheme = colors) {
-      CompositionLocalProvider(LocalContentColor provides colors.onBackground, LocalMotionEnabled provides accessibility.animations) {
+    val fontFamily = if (state.preferences.fontStyle == FontStyle.SERIF) FontFamily.Serif else FontFamily.SansSerif
+    val typography = remember(state.preferences.fontStyle) {
+        val defaultTypography = Typography()
+        Typography(
+            displayLarge = defaultTypography.displayLarge.copy(fontFamily = fontFamily),
+            displayMedium = defaultTypography.displayMedium.copy(fontFamily = fontFamily),
+            displaySmall = defaultTypography.displaySmall.copy(fontFamily = fontFamily),
+            headlineLarge = defaultTypography.headlineLarge.copy(fontFamily = fontFamily),
+            headlineMedium = defaultTypography.headlineMedium.copy(fontFamily = fontFamily),
+            headlineSmall = defaultTypography.headlineSmall.copy(fontFamily = fontFamily),
+            titleLarge = defaultTypography.titleLarge.copy(fontFamily = fontFamily),
+            titleMedium = defaultTypography.titleMedium.copy(fontFamily = fontFamily),
+            titleSmall = defaultTypography.titleSmall.copy(fontFamily = fontFamily),
+            bodyLarge = defaultTypography.bodyLarge.copy(fontFamily = fontFamily),
+            bodyMedium = defaultTypography.bodyMedium.copy(fontFamily = fontFamily),
+            bodySmall = defaultTypography.bodySmall.copy(fontFamily = fontFamily),
+            labelLarge = defaultTypography.labelLarge.copy(fontFamily = fontFamily),
+            labelMedium = defaultTypography.labelMedium.copy(fontFamily = fontFamily),
+            labelSmall = defaultTypography.labelSmall.copy(fontFamily = fontFamily),
+        )
+    }
+    MaterialTheme(colorScheme = colors, typography = typography) {
+      CompositionLocalProvider(LocalContentColor provides colors.onBackground, LocalMotionEnabled provides accessibility.animations, LocalTextStyle provides LocalTextStyle.current.copy(fontFamily = fontFamily)) {
         Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).onPreviewKeyEvent { event ->
             if (suppressedKey == event.key) {
                 if (event.type == KeyEventType.KeyUp) suppressedKey = null
@@ -178,8 +237,15 @@ fun BookwormsApp(repository: LibraryRepository, artwork: ArtworkRepository) {
             if (ambient) {
                 AmbientDisplay(state, data, artwork, accessibility.animations, ::stopDisplay)
             } else {
-                val drawer = rememberDrawerState(DrawerValue.Closed)
+                val enabledDestinations = remember(state.preferences.enabledViews) {
+                    state.preferences.orderedViews + Destination.SETTINGS
+                }
+                val selectedTabIndex = enabledDestinations.indexOf(destination).coerceAtLeast(0)
                 val contentFocus = remember { FocusRequester() }
+                val selectedTabFocus = remember { FocusRequester() }
+                val refreshFocus = remember { FocusRequester() }
+                val startDisplayFocus = remember { FocusRequester() }
+                val focusManager = LocalFocusManager.current
                 var pendingContentFocus by remember { mutableStateOf(false) }
                 var initialFocusPlaced by rememberSaveable { mutableStateOf(false) }
                 val windowFocused = LocalWindowInfo.current.isWindowFocused
@@ -192,110 +258,217 @@ fun BookwormsApp(repository: LibraryRepository, artwork: ArtworkRepository) {
                 }
                 LaunchedEffect(destination, pendingContentFocus) {
                     if (pendingContentFocus) {
-                        contentFocus.requestFocus()
                         pendingContentFocus = false
+                        withFrameNanos { }
+                        if (!focusManager.moveFocus(FocusDirection.Down)) {
+                            contentFocus.requestFocus()
+                        }
                     }
                 }
-                BackHandler(enabled = drawer.currentValue == DrawerValue.Open && details == null && credentials == null) {
-                    contentFocus.requestFocus()
+                BackHandler(enabled = !ambient && destination != home && details == null && credentials == null) {
+                    destinationName = home.name
+                    pendingContentFocus = true
                 }
-                ModalNavigationDrawer(
-                    drawerState = drawer,
-                    drawerContent = { drawerValue ->
-                        Column(
-                            Modifier.fillMaxHeight()
-                                .background(MaterialTheme.colorScheme.background)
-                                .padding(horizontal = 20.dp, vertical = 32.dp)
-                                .verticalScroll(rememberScrollState()),
-                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(start = 32.dp, end = 32.dp, top = 16.dp, bottom = 16.dp),
+                ) {
+                    val density = LocalDensity.current
+                    // Seven tabs leave no room for labeled header buttons: beside the tabs they show only icons
+                    // (TalkBack reads their names); at large text sizes they take their own labeled line.
+                    val compactHeader = density.fontScale > 1.2f
+                    val refreshLabel = if (state.isRefreshing || busy) "Syncing…" else "Refresh"
+                    val headerButtons: @Composable () -> Unit = {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Spacer(Modifier.height(32.dp))
-                            Destination.entries.filter { it == Destination.SETTINGS || it in state.preferences.enabledViews }.forEach { target ->
-                                val select = { destinationName = target.name; pendingContentFocus = true }
-                                val fontScale = LocalDensity.current.fontScale
-                                if (fontScale > 1.1f) {
-                                    // Drawer items have a fixed 48 dp height; a native list item can grow with text.
-                                    DenseListItem(
-                                        selected = target == destination, onClick = select,
-                                        modifier = Modifier.width(if (drawerValue == DrawerValue.Open) (256 * fontScale).dp else 56.dp),
-                                        leadingContent = { Icon(target.icon(), contentDescription = target.title(), modifier = Modifier.size(24.dp)) },
-                                        headlineContent = { if (drawerValue == DrawerValue.Open) Text(target.title(), maxLines = 1) },
-                                        shape = ListItemDefaults.shape(shape = CircleShape),
-                                        scale = ListItemDefaults.scale(focusedScale = 1f),
-                                    )
+                            Button(
+                                onClick = model::refresh,
+                                enabled = !state.isRefreshing && !busy && !state.isLoading,
+                                modifier = Modifier
+                                    .semantics { contentDescription = refreshLabel }
+                                    .focusRequester(refreshFocus)
+                                    .focusProperties {
+                                        left = selectedTabFocus
+                                        right = startDisplayFocus
+                                        down = if (compactHeader) selectedTabFocus else contentFocus
+                                        up = FocusRequester.Cancel
+                                    },
+                                contentPadding = PaddingValues(
+                                    horizontal = if (density.fontScale > 1.2f) 8.dp else 14.dp,
+                                    vertical = 4.dp,
+                                ),
+                            ) {
+                                if (state.isRefreshing || busy) {
+                                    LoadingSpinner(Modifier.size(16.dp), strokeWidth = 2.dp)
                                 } else {
-                                    NavigationDrawerItem(
-                                        selected = target == destination,
-                                        onClick = select,
-                                        leadingContent = { Icon(target.icon(), contentDescription = target.title()) },
-                                    ) { Text(target.title(), maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                                    Icon(Icons.Default.Refresh, contentDescription = null, Modifier.size(16.dp))
+                                }
+                                if (compactHeader) {
+                                    Spacer(Modifier.width(4.dp))
+                                    Text(refreshLabel)
                                 }
                             }
-                        }
-                    },
-                ) {
-                    Column(Modifier.fillMaxSize().padding(start = 116.dp, end = 40.dp, top = 32.dp, bottom = 32.dp).focusRequester(contentFocus).focusGroup()) {
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(20.dp), verticalAlignment = Alignment.CenterVertically) {
-                            if (state.sample) {
-                                Text("Fictional sample library", modifier = Modifier.weight(1f), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onBackground.copy(alpha = .6f), maxLines = 2, overflow = TextOverflow.Ellipsis)
-                            } else Spacer(Modifier.weight(1f))
-                            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                Button(onClick = model::refresh, enabled = !state.isRefreshing && !busy && !state.isLoading) {
-                                    Icon(Icons.Default.Refresh, contentDescription = null, Modifier.size(18.dp))
-                                    Spacer(Modifier.width(6.dp))
-                                    Text(if (state.isRefreshing) "Refreshing…" else "Refresh")
-                                }
-                                Button(onClick = {
+                            Button(
+                                onClick = {
                                     if (accessibility.talkBack) model.message("Display mode is unavailable while TalkBack is active.")
                                     else { model.display(true); ambient = true }
-                                }, enabled = !state.isRefreshing && !state.isPreparingArtwork && !state.isLoading && state.preferences.enabledViews.any { target -> when (target) {
-                                    Destination.SHELF -> data.shelf.isNotEmpty()
-                                    Destination.FOLLOWING -> !state.social?.activities.isNullOrEmpty()
-                                    Destination.COMPARISON -> data.mine.isNotEmpty() || data.theirs.isNotEmpty()
-                                    Destination.SHARED -> data.shared.isNotEmpty()
-                                    Destination.SETTINGS -> false
-                                } }) {
-                                    Icon(Icons.Default.PlayArrow, contentDescription = null, Modifier.size(18.dp))
+                                },
+                                enabled = !state.isRefreshing && !state.isPreparingArtwork && !state.isLoading && state.preferences.ambientOrderedViews.any { data.hasContent(it, state) },
+                                modifier = Modifier
+                                    .semantics { contentDescription = "Start display" }
+                                    .focusRequester(startDisplayFocus)
+                                    .focusProperties {
+                                        left = refreshFocus
+                                        right = FocusRequester.Cancel
+                                        down = if (compactHeader) selectedTabFocus else contentFocus
+                                        up = FocusRequester.Cancel
+                                    },
+                                contentPadding = PaddingValues(
+                                    horizontal = if (density.fontScale > 1.2f) 8.dp else 14.dp,
+                                    vertical = 4.dp,
+                                ),
+                            ) {
+                                Icon(Icons.Default.PlayArrow, contentDescription = null, Modifier.size(16.dp))
+                                if (compactHeader) {
+                                    Spacer(Modifier.width(4.dp))
                                     Text("Start display")
                                 }
                             }
                         }
-                        Spacer(Modifier.height(16.dp))
-                        if (state.isLoading) {
-                            Column {
-                                StatusPanel(
-                                    if (initializationFailed) "Your saved library could not be opened" else "Opening your library",
-                                    if (initializationFailed) "Your saved books and accounts have been kept. Try opening the library again." else "Preparing local books and settings…",
-                                )
-                                if (initializationFailed) Button(onClick = model::retryInitialization, enabled = !busy) {
-                                    Text(if (busy) "Opening…" else "Retry opening library")
+                    }
+                    if (compactHeader) Row(Modifier.fillMaxWidth().padding(bottom = 4.dp), horizontalArrangement = Arrangement.End) { headerButtons() }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        TabRow(
+                            selectedTabIndex = selectedTabIndex,
+                            modifier = Modifier.weight(1f, fill = false),
+                        ) {
+                            // Seven tabs and the header buttons fit on one line only without tab icons.
+                            val showIcon = density.fontScale <= 1.2f && enabledDestinations.size <= 6
+                            enabledDestinations.forEachIndexed { index, target ->
+                                val isFirstTab = index == 0
+                                val isLastTab = index == enabledDestinations.lastIndex
+                                val tabModifier = Modifier
+                                    .then(if (target == destination) Modifier.focusRequester(selectedTabFocus) else Modifier)
+                                    .focusProperties {
+                                        if (isFirstTab) left = FocusRequester.Cancel
+                                        if (isLastTab) right = refreshFocus
+                                    }
+                                Tab(
+                                    selected = target == destination,
+                                    modifier = tabModifier.semantics(mergeDescendants = true) {
+                                        contentDescription = target.title()
+                                    },
+                                    onFocus = {
+                                        if (destination != target) {
+                                            destinationName = target.name
+                                        }
+                                    },
+                                    onClick = {
+                                        destinationName = target.name
+                                        pendingContentFocus = true
+                                    },
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                        modifier = Modifier.padding(
+                                            horizontal = if (density.fontScale > 1.2f) 0.dp else 6.dp,
+                                            vertical = 2.dp,
+                                        ),
+                                    ) {
+                                        if (showIcon) {
+                                            Icon(target.icon(), contentDescription = null, modifier = Modifier.size(18.dp))
+                                        }
+                                        Text(target.title(), maxLines = 1, style = MaterialTheme.typography.titleSmall)
+                                    }
                                 }
                             }
-                        } else when (destination) {
-                            Destination.SHELF -> ShelfScreen(state, data.shelf, artwork) { detailsJson = Json.encodeToString(it) }
-                            Destination.FOLLOWING -> FollowingScreen(state, artwork, model) { detailsJson = Json.encodeToString(it) }
-                            Destination.COMPARISON -> ComparisonScreen(state, data, artwork, model) { detailsJson = Json.encodeToString(it) }
-                            Destination.SHARED -> SharedScreen(state, data.shared, artwork, model) { detailsJson = Json.encodeToString(it) }
-                            Destination.SETTINGS -> SettingsScreen(state, model, busy, onConnect = { credentials = it },
-                                onExport = {
-                                    try { exportLauncher.launch("bookworms-backup.json") }
-                                    catch (_: ActivityNotFoundException) { model.message("No document picker is installed. Install a compatible file manager to export a backup.") }
-                                }, onImport = {
-                                    try { importLauncher.launch(arrayOf("application/json", "text/plain", "application/octet-stream")) }
-                                    catch (_: ActivityNotFoundException) { model.message("No document picker is installed. Install a compatible file manager to import a backup.") }
-                                },
-                            )
+                        }
+                        if (!compactHeader) headerButtons()
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    CompositionLocalProvider(LocalSelectedTabFocus provides selectedTabFocus) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .weight(1f)
+                                .focusRequester(contentFocus)
+                                .focusProperties {
+                                    onExit = {
+                                        if (requestedFocusDirection == FocusDirection.Up) {
+                                            selectedTabFocus.requestFocus()
+                                            cancelFocusChange()
+                                        }
+                                    }
+                                }
+                                .focusGroup(),
+                        ) {
+                            if (state.isLoading) {
+                                Column {
+                                    StatusPanel(
+                                        if (initializationFailed) "Your saved library could not be opened" else "Opening your library",
+                                        if (initializationFailed) "Your saved books and accounts have been kept. Try opening the library again." else "Preparing local books and settings…",
+                                    )
+                                    if (initializationFailed) Button(onClick = model::retryInitialization, enabled = !busy) {
+                                        Text(if (busy) "Opening…" else "Retry opening library")
+                                    }
+                                }
+                            } else when (destination) {
+                                Destination.SHELF -> ShelfScreen(state, data.shelf, artwork) { detailsJson = Json.encodeToString(it) }
+                                Destination.YEAR_IN_REVIEW -> YearInReviewScreen(state, data.years, artwork, model) { detailsJson = Json.encodeToString(it) }
+                                Destination.FOLLOWING -> FollowingScreen(state, artwork, model) { detailsJson = Json.encodeToString(it) }
+                                Destination.COMPARISON -> ComparisonScreen(state, data, artwork, model) { detailsJson = Json.encodeToString(it) }
+                                Destination.SHARED -> SharedScreen(state, data.shared, artwork, model) { detailsJson = Json.encodeToString(it) }
+                                Destination.FRIENDS_PICKS -> FriendsPicksScreen(state, data.picks, artwork, model) { detailsJson = Json.encodeToString(it) }
+                                Destination.SETTINGS -> SettingsScreen(state, model, busy, onConnect = { credentials = it },
+                                    onExport = {
+                                        try { exportLauncher.launch("bookworms-backup.json") }
+                                        catch (_: ActivityNotFoundException) { model.message("No document picker is installed. Install a compatible file manager to export a backup.") }
+                                    }, onImport = {
+                                        try { importLauncher.launch(arrayOf("application/json", "text/plain", "application/octet-stream")) }
+                                        catch (_: ActivityNotFoundException) { model.message("No document picker is installed. Install a compatible file manager to import a backup.") }
+                                    },
+                                )
+                            }
                         }
                     }
                 }
             }
-            details?.let { book -> BookDetails(book, state, artwork) { detailsJson = null } }
+            details?.let { book -> BookDetails(book, state, artwork, model,
+                onFilter = { filterJson = Json.encodeToString(it) }, openBook = { detailsJson = Json.encodeToString(it) }) { detailsJson = null } }
+            filter?.let { active ->
+                FilteredShelf(active, state, artwork, open = { filteredDetailsJson = Json.encodeToString(it) },
+                    clear = { filterJson = null; filteredDetailsJson = null; detailsJson = null; destinationName = Destination.SHELF.name },
+                    dismiss = { filterJson = null })
+            }
+            filteredDetails?.let { book -> BookDetails(book, state, artwork, model,
+                onFilter = { filterJson = Json.encodeToString(it); filteredDetailsJson = null },
+                openBook = { filteredDetailsJson = Json.encodeToString(it) }) { filteredDetailsJson = null } }
+            welcomeStage?.takeIf { credentials == null && !ambient }?.let { stage ->
+                WelcomeDialog(stage, connect = { credentials = Source.HARDCOVER },
+                    explore = { model.preferences { it.copy(welcomeCompleted = true) }; welcomeStage = null },
+                    dismiss = {
+                        if (stage == WelcomeStage.PREPARING) model.preferences { it.copy(welcomeCompleted = true) }
+                        welcomeStage = null; welcomeClosed = true
+                    })
+            }
             credentials?.let { source -> CredentialDialog(source, state.configurations.firstOrNull { it.source == source }, busy, model) { credentials = null } }
             pendingBackup?.let { archive ->
                 ConfirmationDialog("Replace local library?", "This backup contains ${archive.snapshots.sumOf { it.books.size }} books. It replaces local preferences and source snapshots. Source credentials are not included; accounts must be verified again.", "Restore backup", busy, model::confirmImport, model::discardImport)
             }
             (notice ?: state.message)?.takeIf { !ambient }?.let { message ->
-                MessageDialog(message, model::dismissMessage)
+                // An expired or rejected login opens the device-link dialog, which requests a code at once.
+                val relink = state.configurations.any { it.source == Source.HARDCOVER && it.requiresVerification } && credentials == null
+                MessageDialog(message, model::dismissMessage, action = if (relink) "Link Hardcover" to {
+                    model.dismissMessage(); credentials = Source.HARDCOVER
+                } else null)
             }
         }
     }
@@ -304,22 +477,27 @@ fun BookwormsApp(repository: LibraryRepository, artwork: ArtworkRepository) {
 
 internal fun Destination.title(): String = when (this) {
     Destination.SHELF -> "My Shelf"
-    Destination.FOLLOWING -> "Following"
-    Destination.COMPARISON -> "Side by Side"
-    Destination.SHARED -> "Shared Reads"
+    Destination.YEAR_IN_REVIEW -> "Year in Review"
+    Destination.FOLLOWING -> "Feed"
+    Destination.COMPARISON -> "Compare Shelves"
+    Destination.SHARED -> "Book Club"
+    Destination.FRIENDS_PICKS -> "Friends' Picks"
     Destination.SETTINGS -> "Settings"
 }
 private fun Destination.icon() = when (this) {
     Destination.SHELF -> Icons.AutoMirrored.Filled.MenuBook
+    Destination.YEAR_IN_REVIEW -> Icons.Default.CalendarMonth
     Destination.FOLLOWING -> Icons.Default.People
     Destination.COMPARISON -> Icons.Default.ViewWeek
     Destination.SHARED -> Icons.AutoMirrored.Filled.CompareArrows
+    Destination.FRIENDS_PICKS -> Icons.Default.Favorite
     Destination.SETTINGS -> Icons.Default.Settings
 }
 private val exitKeys = setOf(Key.DirectionUp, Key.DirectionDown, Key.DirectionLeft, Key.DirectionRight, Key.DirectionCenter, Key.Enter, Key.NumPadEnter, Key.Back, Key.Escape, Key.Spacebar, Key.MediaPlayPause, Key.MediaPlay, Key.MediaPause)
 internal fun Context.activity(): Activity? = when (this) { is Activity -> this; is ContextWrapper -> baseContext.activity(); else -> null }
 internal data class AccessibilityPreferences(val talkBack: Boolean, val animations: Boolean)
 internal val LocalAccessibilityPreferences = staticCompositionLocalOf<AccessibilityPreferences?> { null }
+internal val LocalSelectedTabFocus = staticCompositionLocalOf<FocusRequester?> { null }
 
 @Composable
 private fun rememberAccessibilityPreferences(): AccessibilityPreferences {

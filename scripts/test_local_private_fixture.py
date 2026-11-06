@@ -133,16 +133,22 @@ class PrivateFixtureTests(unittest.TestCase):
         with self.assertRaisesRegex(PrivateFixtureError, "missing"):
             load_private_fixture(self.folder.parent / "missing", self.root)
 
+    def _make_symlink(self, link, target, target_is_directory=False):
+        try:
+            link.symlink_to(target, target_is_directory=target_is_directory)
+        except OSError:
+            self.skipTest("Symlinks not supported without privilege on this OS")
+
     def test_rejects_symlinked_fixture_folder(self):
         alias = self.folder.parent / "alias"
-        alias.symlink_to(self.folder, target_is_directory=True)
+        self._make_symlink(alias, self.folder, target_is_directory=True)
         with self.assertRaisesRegex(PrivateFixtureError, "symbolic"):
             load_private_fixture(alias, self.root)
 
     def test_rejects_symlinked_cover(self):
         original = self.folder.parent / "external.image"
         self.cover.rename(original)
-        self.cover.symlink_to(original)
+        self._make_symlink(self.cover, original)
         with self.assertRaisesRegex(PrivateFixtureError, "symbolic"):
             self.load()
 
@@ -150,7 +156,7 @@ class PrivateFixtureTests(unittest.TestCase):
         manifest = self.folder / "fixture.json"
         external = self.folder.parent / "external.json"
         manifest.rename(external)
-        manifest.symlink_to(external)
+        self._make_symlink(manifest, external)
         with self.assertRaisesRegex(PrivateFixtureError, "symbolic"):
             self.load()
 
@@ -158,7 +164,7 @@ class PrivateFixtureTests(unittest.TestCase):
         private = self.root / ".local/private-hardcover"
         renamed = self.root / ".local/actual-private"
         private.rename(renamed)
-        private.symlink_to(renamed, target_is_directory=True)
+        self._make_symlink(private, renamed, target_is_directory=True)
         with self.assertRaisesRegex(PrivateFixtureError, "symbolic"):
             self.load()
 

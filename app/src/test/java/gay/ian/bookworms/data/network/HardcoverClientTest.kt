@@ -1,7 +1,9 @@
 package gay.ian.bookworms.data.network
 
+import gay.ian.bookworms.domain.OAuthPollResult
 import gay.ian.bookworms.domain.RequestRecord
 import gay.ian.bookworms.domain.SourceFailure
+import gay.ian.bookworms.domain.place
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.*
 import okhttp3.mockwebserver.MockResponse
@@ -16,7 +18,7 @@ class HardcoverClientTest {
     private lateinit var client: HardcoverClient
     private val records = mutableListOf<RequestRecord>()
     private val token = "hc_pat_fixture_only"
-    @Before fun setup() { server = MockWebServer(); server.start(); client = HardcoverClient(onRequest = { records.add(it) }, endpoint = server.url("/graphql").toString(), pacingMillis = 0) }
+    @Before fun setup() { server = MockWebServer(); server.start(); client = HardcoverClient(onRequest = { records.add(it) }, endpoint = "http://127.0.0.1:${server.port}/graphql", pacingMillis = 0, retryDelaysMillis = listOf(0, 0), retryJitterMillis = 0, coverLanguage = "en") }
     @After fun cleanup() { server.shutdown() }
     private fun enqueue(data: String) { server.enqueue(MockResponse().setHeader("Content-Type", "application/json").setBody("{\"data\":$data}")) }
     private fun owner() = enqueue("""{"me":[{"id":9007199254740991,"username":"reader","name":"Test Reader"}]}""")
@@ -65,7 +67,8 @@ class HardcoverClientTest {
         assertEquals(300, book.pageCount)
         assertEquals("Ebook", book.format)
         assertEquals("2026-08-01", book.finishedDate)
-        assertEquals("https://images.test/base.jpg", book.coverUrl)
+        // Without dimensions every image ties, and the reader's edition is preferred.
+        assertEquals("https://images.test/read.jpg", book.coverUrl)
         assertEquals(4.5, book.personalRating)
     }
     @Test fun `malformed second page does not return a partial snapshot`() = runBlocking {
@@ -158,13 +161,102 @@ class HardcoverClientTest {
         enqueue(followers(1..100))
         enqueue(followers(101..200))
         enqueue(followers(201..201))
-        fun event(id: Int, date: String) = "{\"id\":$id,\"created_at\":\"$date\",\"event\":\"RatingActivity\",\"user\":{\"id\":$id,\"username\":\"reader$id\"},\"data\":{\"rating\":5}}"
+        fun event(id: Int, date: String) = "{\"id\":$id,\"created_at\":\"$date\",\"event\":\"RatingActivity\",\"user\":{\"id\":$id,\"username\":\"reader$id\"},\"data\":{\"rating\":5},\"book\":{\"id\":$id,\"title\":\"Book $id\"}}"
         enqueue("{\"activities\":[" + (1..20).joinToString(",") { event(it, "2026-01-01") } + "]}")
         enqueue("{\"activities\":[" + event(201, "2026-09-01") + "]}")
         val activities = client.activities(token, 999)
         assertEquals(20, activities.size)
         assertEquals(201L, activities.first().id)
         assertEquals(5, server.requestCount)
+    }
+    @Test fun `feed leaves out events without a book and keeps the newest event per book`() = runBlocking {
+        enqueue("""{"followed_users":[{"followed_user":{"id":5,"username":"five"}}]}""")
+        enqueue("""{"activities":[
+          {"id":3,"created_at":"2026-09-03","event":"GoalActivity","user":{"id":5,"username":"five"},"data":{}},
+          {"id":2,"created_at":"2026-09-02","event":"RatingActivity","user":{"id":5,"username":"five"},"data":{"rating":4},"book":{"id":7,"title":"Seven"}},
+          {"id":1,"created_at":"2026-09-01","event":"RatingActivity","user":{"id":5,"username":"five"},"data":{"rating":2},"book":{"id":7,"title":"Seven"}}]}""")
+        assertEquals(listOf(2L), client.activities(token, 999).map { it.id })
+    }
+    @Test fun `library leaves out Ignored books and keeps rereads, current reads and series`() = runBlocking {
+        owner()
+        enqueue("""{"user_books":[
+          {"id":1,"status_id":6,"book":{"id":10,"title":"Ignored"}},
+          {"id":2,"status_id":3,"book":{"id":20,"title":"Reread","book_series":[
+              {"featured":false,"position":2,"series":{"id":300,"name":" Long Series ","books_count":30}},
+              {"featured":true,"position":1,"series":{"id":301,"name":"Short","primary_books_count":3,"books_count":5}},
+              {"featured":true,"position":1,"series":{"id":302,"name":"  "}}]},
+            "user_book_reads":[{"finished_at":"2024-05-01"},{"finished_at":"2026-02-01"}]},
+          {"id":3,"status_id":2,"book":{"id":30,"title":"Reading","pages":400},"edition":{"id":1,"pages":200,"audio_seconds":36000},
+            "current_read":[{"started_at":"2026-09-01","progress_pages":50}]}]}""")
+        val books = client.library(token).associateBy { it.id }
+        assertNull(books[10])
+        val reread = books.getValue(20)
+        assertEquals(listOf("2026-02-01", "2024-05-01"), reread.finishedDates)
+        assertEquals("2026-02-01", reread.finishedDate)
+        assertEquals(2, reread.readCount)
+        assertEquals(listOf(300L, 301L), reread.seriesMemberships.map { it.seriesId })
+        assertEquals("Long Series", reread.seriesMemberships.first().name)
+        assertEquals(301L, reread.seriesId)
+        assertEquals(301L, reread.shownSeries?.seriesId)
+        assertEquals("1 of 3", reread.shownSeries?.place())
+        val reading = books.getValue(30)
+        assertTrue(reading.isReading)
+        assertEquals(0.25, reading.progress!!, 0.0001)
+        assertEquals("2026-09-01", reading.startedDate)
+        assertEquals(36000, reading.audioSeconds)
+    }
+    @Test fun `progress prefers percentage, then pages, then listening time, capped at one`() {
+        fun read(json: String) = Json.parseToJsonElement(json).jsonObject
+        assertEquals(0.4, HardcoverClient.progress(read("""{"progress":40,"progress_pages":1}"""), 100, null)!!, 0.0001)
+        assertEquals(0.5, HardcoverClient.progress(read("""{"progress_pages":50,"edition":{"pages":100}}"""), 999, null)!!, 0.0001)
+        assertEquals(1.0, HardcoverClient.progress(read("""{"progress_seconds":900}"""), null, 600)!!, 0.0001)
+        assertNull(HardcoverClient.progress(read("""{"started_at":"2026-01-01"}"""), 100, 100))
+        assertNull(HardcoverClient.progress(null, 100, 100))
+    }
+    @Test fun `series keep one most-read book per whole position and fall back to previous on a later failure`() = runBlocking {
+        enqueue("""{"series":[{"id":1,"name":"One","book_series":[
+          {"position":1,"book":{"id":11,"title":"First","release_year":2001,"image":{"url":"https://images.test/1.jpg"}}},
+          {"position":1,"book":{"id":12,"title":"First, other edition"}},
+          {"position":1.5,"book":{"id":13,"title":"Novella"}},
+          {"position":2,"book":{"id":14,"title":"Second","image":{"url":"http://insecure.test/2.jpg"}}}]}]}""")
+        server.enqueue(MockResponse().setResponseCode(400))
+        val previous = listOf(gay.ian.bookworms.domain.SeriesInfo(60, "Kept"), gay.ian.bookworms.domain.SeriesInfo(999, "Dropped"))
+        val series = client.series(token, (1L..60L).toSet(), previous)
+        assertEquals(listOf(11L, 14L), series.first().books.map { it.id })
+        assertNull(series.first().books.last().coverUrl)
+        assertEquals(listOf(1L, 60L), series.map { it.id })
+        val first = Json.parseToJsonElement(server.takeRequest().body.readUtf8()).jsonObject
+        assertEquals(50, first["variables"]!!.jsonObject["ids"]!!.jsonArray.size)
+    }
+    @Test fun `block list pages completely and reviews exclude blocked readers`() = runBlocking {
+        enqueue("{\"user_blocks\":[" + (1..100).joinToString(",") { "{\"blocked_user_id\":$it}" } + "]}")
+        enqueue("""{"user_blocks":[{"blocked_user_id":101}]}""")
+        assertEquals((1L..101L).toSet(), client.blocked(token, 5))
+        server.takeRequest(); server.takeRequest()
+        enqueue("""{"user_books":[]}""")
+        client.reviews(token, 42, setOf(7L, 3L))
+        val request = Json.parseToJsonElement(server.takeRequest().body.readUtf8()).jsonObject
+        assertEquals(listOf(3, 7), request["variables"]!!.jsonObject["blocked"]!!.jsonArray.map { it.jsonPrimitive.int })
+        assertTrue(request["query"]!!.jsonPrimitive.content.contains("_nin"))
+    }
+    @Test fun `only invalid_grant with 400 or 401 rejects a refresh token`() = runBlocking {
+        fun reply(code: Int, error: String?) = server.enqueue(MockResponse().setResponseCode(code).setBody(error?.let { "{\"error\":\"$it\"}" } ?: "oops"))
+        reply(400, "invalid_grant"); expectFailure(SourceFailure.Kind.AUTHENTICATION) { client.refreshOAuthToken("c", "hc_rt_a") }
+        reply(401, "invalid_grant"); expectFailure(SourceFailure.Kind.AUTHENTICATION) { client.refreshOAuthToken("c", "hc_rt_a") }
+        reply(400, "invalid_client"); expectFailure(SourceFailure.Kind.NETWORK) { client.refreshOAuthToken("c", "hc_rt_a") }
+        reply(401, null); expectFailure(SourceFailure.Kind.NETWORK) { client.refreshOAuthToken("c", "hc_rt_a") }
+        reply(503, "invalid_grant"); expectFailure(SourceFailure.Kind.NETWORK) { client.refreshOAuthToken("c", "hc_rt_a") }
+        // Never retried: one request per attempt.
+        assertEquals(5, server.requestCount)
+    }
+    @Test fun `revocation posts the refresh token once to the revoke endpoint`() = runBlocking {
+        server.enqueue(MockResponse().setResponseCode(503))
+        expectFailure(SourceFailure.Kind.NETWORK) { client.revokeOAuthToken("client", "hc_rt_spent") }
+        val request = server.takeRequest()
+        assertEquals("/oauth2/revoke", request.path)
+        val body = request.body.readUtf8()
+        assertTrue(body.contains("token=hc_rt_spent") && body.contains("token_type_hint=refresh_token") && body.contains("client_id=client"))
+        assertEquals(1, server.requestCount)
     }
     @Test fun `reviews are bounded inert text without image or link markup`() {
         assertEquals("A link and image", cleanReview("A [link](https://example.test) and ![image](https://example.test/private.jpg)<script>ignored()</script>"))
@@ -174,5 +266,146 @@ class HardcoverClientTest {
         server.enqueue(MockResponse().setResponseCode(307).setHeader("Location", "https://elsewhere.invalid/graphql"))
         expectFailure(SourceFailure.Kind.NETWORK) { client.verify(token) }
         assertEquals(1, server.requestCount)
+    }
+
+    @Test fun `requestDeviceCode posts to oauth2 device endpoint with clientId and scopes`() = runBlocking {
+        server.enqueue(MockResponse().setResponseCode(200).setHeader("Content-Type", "application/json").setBody("""
+            {
+                "device_code": "dev-1234",
+                "user_code": "USER-5678",
+                "verification_uri": "https://hardcover.app/link",
+                "verification_uri_complete": "https://hardcover.app/link?c=USER5678",
+                "expires_in": 900,
+                "interval": 5
+            }
+        """.trimIndent()))
+
+        val auth = client.requestDeviceCode("test-client-id")
+        assertEquals("dev-1234", auth.deviceCode)
+        assertEquals("USER-5678", auth.userCode)
+        assertEquals("https://hardcover.app/link", auth.verificationUri)
+        assertEquals("https://hardcover.app/link?c=USER5678", auth.verificationUriComplete)
+        assertEquals(900, auth.expiresIn)
+        assertEquals(5, auth.interval)
+
+        val request = server.takeRequest()
+        assertEquals("/oauth2/device", request.path)
+        assertEquals("POST", request.method)
+        val body = request.body.readUtf8()
+        assertTrue(body.contains("client_id=test-client-id"))
+        assertTrue(body.contains("scope="))
+    }
+
+    @Test fun `pollDeviceToken handles pending slowdown and success`() = runBlocking {
+        // Pending
+        server.enqueue(MockResponse().setResponseCode(400).setHeader("Content-Type", "application/json")
+            .setBody("""{"error":"authorization_pending"}"""))
+        val pendingResult = client.pollDeviceToken("test-client-id", "dev-1234")
+        assertTrue(pendingResult is OAuthPollResult.Pending)
+
+        // Slow down
+        server.enqueue(MockResponse().setResponseCode(400).setHeader("Content-Type", "application/json")
+            .setBody("""{"error":"slow_down","interval":15}"""))
+        val slowResult = client.pollDeviceToken("test-client-id", "dev-1234")
+        assertTrue(slowResult is OAuthPollResult.SlowDown)
+        assertEquals(15, (slowResult as OAuthPollResult.SlowDown).intervalSeconds)
+
+        // Success
+        server.enqueue(MockResponse().setResponseCode(200).setHeader("Content-Type", "application/json")
+            .setBody("""
+                {
+                    "access_token": "hc_at_fixture_token",
+                    "token_type": "Bearer",
+                    "expires_in": 86400,
+                    "refresh_token": "hc_rt_fixture_token",
+                    "scope": "read:me:content read:library",
+                    "created_at": 1720000000
+                }
+            """.trimIndent()))
+        val successResult = client.pollDeviceToken("test-client-id", "dev-1234")
+        assertTrue(successResult is OAuthPollResult.Success)
+        val tokens = (successResult as OAuthPollResult.Success).tokens
+        assertEquals("hc_at_fixture_token", tokens.accessToken)
+        assertEquals("Bearer", tokens.tokenType)
+        assertEquals(86400L, tokens.expiresIn)
+        assertEquals("hc_rt_fixture_token", tokens.refreshToken)
+    }
+
+    @Test fun `refreshOAuthToken exchanges refresh_token for new access_token`() = runBlocking {
+        server.enqueue(MockResponse().setResponseCode(200).setHeader("Content-Type", "application/json")
+            .setBody("""
+                {
+                    "access_token": "hc_at_new_token",
+                    "token_type": "Bearer",
+                    "expires_in": 86400,
+                    "refresh_token": "hc_rt_new_token"
+                }
+            """.trimIndent()))
+
+        val tokens = client.refreshOAuthToken("test-client-id", "hc_rt_old_token")
+        assertEquals("hc_at_new_token", tokens.accessToken)
+        assertEquals("hc_rt_new_token", tokens.refreshToken)
+
+        val request = server.takeRequest()
+        assertEquals("/oauth2/token", request.path)
+        assertEquals("POST", request.method)
+        val body = request.body.readUtf8()
+        assertTrue(body.contains("grant_type=refresh_token"))
+        assertTrue(body.contains("refresh_token=hc_rt_old_token"))
+    }
+
+    @Test fun `transient server errors retry twice then succeed`() = runBlocking {
+        server.enqueue(MockResponse().setResponseCode(503))
+        server.enqueue(MockResponse().setResponseCode(502))
+        owner()
+        assertEquals(9007199254740991L, client.verify(token).id)
+        assertEquals(3, server.requestCount)
+    }
+    @Test fun `persistent server errors fail after three attempts`() = runBlocking {
+        repeat(3) { server.enqueue(MockResponse().setResponseCode(500)) }
+        expectFailure(SourceFailure.Kind.NETWORK) { client.verify(token) }
+        assertEquals(3, server.requestCount)
+    }
+    @Test fun `short rate limit retries once`() = runBlocking {
+        server.enqueue(MockResponse().setResponseCode(429).setHeader("Retry-After", "0"))
+        owner()
+        assertEquals(9007199254740991L, client.verify(token).id)
+        assertEquals(2, server.requestCount)
+    }
+    @Test fun `authentication and permission failures never retry`() = runBlocking {
+        server.enqueue(MockResponse().setResponseCode(401))
+        expectFailure(SourceFailure.Kind.AUTHENTICATION) { client.verify(token) }
+        server.enqueue(MockResponse().setResponseCode(403))
+        expectFailure(SourceFailure.Kind.PERMISSION) { client.verify(token) }
+        assertEquals(2, server.requestCount)
+    }
+    @Test fun `community reviews keep anonymous reviewers and hide unknown spoilers`() = runBlocking {
+        enqueue("""{"user_books":[
+          {"id":1,"rating":4.5,"review":"<p>Loved it</p>","review_has_spoilers":false,"likes_count":7,"user":{"id":3,"username":"reader3","name":"Jo"}},
+          {"id":2,"review":"Twist ending","likes_count":-2,"user":null},
+          {"id":3,"review":"   ","user":{"id":4,"username":"empty"}}]}""")
+        val reviews = client.reviews(token, 42)
+        assertEquals(2, reviews.size)
+        assertEquals("Jo", reviews[0].reader.name)
+        assertEquals(7, reviews[0].likes)
+        assertFalse(reviews[0].review.spoiler)
+        assertEquals("Hardcover reader", reviews[1].reader.name)
+        assertEquals(0, reviews[1].likes)
+        assertTrue("Unknown spoiler flags stay hidden", reviews[1].review.spoiler)
+        assertTrue(server.takeRequest().body.readUtf8().contains("BookReviews"))
+    }
+    @Test fun `cover choice prefers portrait art and skips photos and foreign editions`() {
+        val square = CoverImage("https://i.test/square.jpg", 600, 600)
+        val small = CoverImage("https://i.test/small.jpg", 200, 300)
+        val portrait = CoverImage("https://i.test/portrait.jpg", 800, 1200)
+        val larger = CoverImage("https://i.test/larger.jpg", 1000, 1350)
+        assertEquals(portrait.url, HardcoverClient.coverUrl(square, small, listOf(portrait)))
+        // The reader's edition counts as 20% taller, so a slightly larger image does not replace it.
+        assertEquals(portrait.url, HardcoverClient.coverUrl(portrait, null, listOf(larger)))
+        assertEquals(larger.url, HardcoverClient.coverUrl(small, null, listOf(larger)))
+        // A reader's edition in another language loses its preference to an eligible cover.
+        assertEquals(larger.url, HardcoverClient.coverUrl(portrait, larger, editionInLanguage = false))
+        // With no portrait candidate, the largest square image of at least 300px is used.
+        assertEquals(square.url, HardcoverClient.coverUrl(square, small))
     }
 }

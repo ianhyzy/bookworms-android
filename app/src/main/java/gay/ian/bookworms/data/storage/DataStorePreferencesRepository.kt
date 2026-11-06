@@ -23,12 +23,12 @@ class DataStorePreferencesRepository(context: Context) : PreferencesRepository {
 
     suspend fun initialize() {
         val encoded = store.data.first()[key]
-        value.value = encoded?.let { runCatching { json.decodeFromString<Preferences>(it).validated() }.getOrNull() }
+        value.value = encoded?.let { runCatching { json.decodeFromString<Preferences>(it).migrated().validated() }.getOrNull() }
             ?: Preferences()
     }
 
     override suspend fun update(preferences: Preferences) {
-        val validated = preferences.validated()
+        val validated = preferences.migrated().validated()
         store.edit { it[key] = json.encodeToString(validated) }
         value.value = validated
     }

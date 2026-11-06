@@ -2,8 +2,8 @@
 <resources>
     <string name="hardcover_setup_title">Connect Hardcover · 1 of 2</string>
     <string name="hardcover_entry_title">Connect Hardcover · 2 of 2</string>
-    <string name="hardcover_qr_description">QR code: open hardcover.app/account/api on your phone</string>
-    <string name="hardcover_create_help">Scan with your phone, sign in, and create a Personal Access Token. Enable only these read scopes:</string>
+    <string name="hardcover_qr_description">QR code: open hardcover.app/link on your phone</string>
+    <string name="hardcover_create_help">Scan with your phone or visit hardcover.app/link, and confirm the code to connect. Bookworms requests only these read scopes:</string>
     <string name="hardcover_scope_help">Leave write permissions and full access off. Bookworms reads your library and followed readers; it never edits them.</string>
     <string name="hardcover_enter_token">Enter token</string>
     <string name="hardcover_phone_help">Copy the token on your phone. With your phone and TV on the same Wi-Fi network, open the Google TV app on Android or iPhone. Select TVs nearby, choose this TV, and pair using the code shown on the TV.</string>

@@ -58,6 +58,7 @@ dependencies {
     implementation(libs.okhttp)
     implementation(libs.coroutines)
     implementation(libs.serialization)
+    implementation(libs.zxing.core)
     implementation(libs.profileinstaller)
     debugImplementation(libs.compose.tooling)
     debugImplementation(libs.compose.test.manifest)
