@@ -162,7 +162,7 @@ internal fun BookDetails(
                                 else Text(book.author, style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onBackground.copy(alpha = .72f))
                                 series?.let { info ->
                                     val position = book.seriesPosition ?: info.books.firstOrNull { it.id == book.id }?.position
-                                    DetailChip(listOfNotNull(position?.let(::positionLabel), info.name).joinToString(" · "), "Show every book in the series",
+                                    DetailChip(seriesLabel(info.name, position, book.seriesSize), "Show every book in the series",
                                         Modifier.testTag("detail-series").focusRequester(seriesFocus).focusProperties { right = FocusRequester.Cancel },
                                         Icons.AutoMirrored.Filled.LibraryBooks) { showsSeries = true }
                                 }
@@ -264,6 +264,15 @@ private fun FriendCard(friend: FriendRead, book: Book, revealed: Boolean, state:
         review?.let { BookText(if (it.spoiler && !revealed) "Contains spoilers. Select to read." else it.text, book, style = MaterialTheme.typography.bodyMedium, maxLines = 3, overflow = TextOverflow.Ellipsis) }
     }
     if (reading && review != null) LongTextDialog(review.text, dismiss = { reading = false }, book = book) { BylineRow(byline, state, artwork) }
+}
+
+/**
+ * A series label as the Apple apps write it: the name, then the book's place, such as "The Island
+ * Cycle 2 of 3", or "Book 2" when the size is unknown or doesn't include the position.
+ */
+internal fun seriesLabel(name: String, position: Double?, size: Int?): String {
+    val place = position?.let { if (size != null && it >= 1 && it <= size) "${it.score()} of $size" else "Book ${it.score()}" }
+    return listOfNotNull(name, place).joinToString(" ")
 }
 
 /** "#3" or "#2.5", a book's place in its series. */

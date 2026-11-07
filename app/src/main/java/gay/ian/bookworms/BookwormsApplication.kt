@@ -33,7 +33,7 @@ class AppContainer(application: Application) {
     val artwork = DefaultArtworkRepository(application, credentials, client)
     val hardcoverLink = HardcoverLinkClient(client)
     /** The process's only spender of Hardcover refresh tokens; the app and its screensaver share it. */
-    private val session = HardcoverSession(credentials, hardcoverLink::refresh)
+    private val session = HardcoverSession(credentials, hardcoverLink::refresh, revoke = hardcoverLink::revoke)
     private var requestSink: ((RequestRecord) -> Unit)? = null
     val repository = DefaultLibraryRepository(
         database = BookwormsDatabase.create(application),

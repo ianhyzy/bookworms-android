@@ -89,6 +89,18 @@ class HardcoverLinkClient(
         throw SourceFailure(SourceFailure.Kind.NETWORK, "Hardcover could not renew the login (HTTP $status). Saved books remain available.")
     }
 
+    /**
+     * Asks Hardcover to end the OAuth login `refreshToken` belongs to, which also ends its access
+     * token, so Hardcover's Authorized Apps page stops listing the TV. One request, never retried;
+     * any reply but HTTP 200 fails with [SourceFailure.Kind.NETWORK]. The Apple TV app does the same.
+     */
+    suspend fun revoke(refreshToken: String) {
+        val form = FormBody.Builder().add("token", refreshToken)
+            .add("token_type_hint", "refresh_token").add("client_id", CLIENT_ID).build()
+        val (status, _) = post("oauth2/revoke", form)
+        if (status != 200) throw SourceFailure(SourceFailure.Kind.NETWORK, "Hardcover could not end the login (HTTP $status).")
+    }
+
     /** A token response as a login; a response without a new refresh token keeps `previousRefreshToken`, as RFC 6749 allows. */
     private fun login(body: JsonObject?, previousRefreshToken: String?): HardcoverLogin {
         val token = body?.string("access_token")?.takeIf { it.isNotBlank() } ?: throw invalid()

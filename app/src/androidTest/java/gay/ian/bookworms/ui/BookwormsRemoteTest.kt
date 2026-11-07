@@ -45,14 +45,15 @@ class BookwormsRemoteTest {
         override suspend fun invalidate(source: Source) = Unit
     }
 
-    private fun launch(fontScale: Float? = null) {
+    /** Shows the app and waits until `ready` appears, by default the first book's cover. */
+    private fun launch(fontScale: Float? = null, ready: SemanticsMatcher = hasContentDescription(firstBook)) {
         compose.setContent {
             val density = LocalDensity.current
             CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale ?: density.fontScale)) {
                 BookwormsApp(repository, artwork)
             }
         }
-        compose.waitUntil { compose.onAllNodesWithContentDescription(firstBook).fetchSemanticsNodes().isNotEmpty() }
+        compose.waitUntil { compose.onAllNodes(ready).fetchSemanticsNodes().isNotEmpty() }
     }
 
     @Test fun shelfBoardStaysFixedAcrossCoverShapesAndMissingRatings() = assertFixedShelf(1f)
@@ -291,7 +292,10 @@ class BookwormsRemoteTest {
         compose.onNodeWithText("Verify and connect").assertIsEnabled()
         compose.onNodeWithText("Cancel").remoteSelect()
         // Closing the dialog returns focus to the button that opened it; select it once focus is back.
+        // The button keeps semantic focus while the dialog window still takes keys, so also wait
+        // until UI Automator, which reads only the window with input focus, sees the button again.
         compose.waitUntil(5_000) { compose.onAllNodes(hasText("Connect Hardcover") and isFocused()).fetchSemanticsNodes().isNotEmpty() }
+        assertTrue("The settings window did not regain input focus", device.wait(Until.hasObject(By.text("Connect Hardcover")), 5_000))
         press { pressDPadCenter() }
         compose.onNodeWithTag("hardcover-create-help").assertIsFocused()
         compose.onNodeWithText("Enter token").remoteSelect()
@@ -685,7 +689,7 @@ class BookwormsRemoteTest {
         press { pressDPadCenter() }
         press { pressDPadRight() }
         press { pressDPadRight() }
-        compose.onNodeWithTag("detail-series").assertIsFocused().assert(hasText("#1 · The Island Cycle"))
+        compose.onNodeWithTag("detail-series").assertIsFocused().assert(hasText("The Island Cycle 1 of 3"))
         press { pressDPadCenter() }
         compose.onNodeWithText("1 of 3 read").assertIsDisplayed()
         compose.onNodeWithTag("series-book-1").assertIsFocused()
@@ -730,7 +734,8 @@ class BookwormsRemoteTest {
         repository.state.value = repository.state.value.let { state ->
             state.copy(books = state.books.map { it.copy(isOwned = false) }, preferences = state.preferences.copy(collection = gay.ian.bookworms.domain.Collection.OWNED))
         }
-        launch()
+        // Nothing is owned, so My Shelf opens empty rather than on a cover.
+        launch(ready = hasText("No books in this collection"))
         openSettingsSection("Shelf")
         val chips = listOf("Default", "Owned", "All books")
         reachFocusWithDpad(chips.map { hasText(it) }.reduce { any, next -> any or next } and isFocused())

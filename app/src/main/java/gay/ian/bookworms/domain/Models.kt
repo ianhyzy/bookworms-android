@@ -74,12 +74,17 @@ data class Book(
     val progress: Double? = null,
     /** The current read's start date, `yyyy-MM-dd`. */
     val startedDate: String? = null,
-    /** The Hardcover series the book belongs to, preferring its featured membership. */
+    /**
+     * The Hardcover series details name for the book: the shortest of its series, the featured
+     * one first on a tie, as on the Apple apps. Older snapshots keep the featured series.
+     */
     val seriesId: Long? = null,
     /** The book's position in [seriesId]; companion works can have fractional positions such as 2.5. */
     val seriesPosition: Double? = null,
     /** The name of [seriesId], when known; snapshots saved before names were fetched take it from the saved series. */
     val seriesName: String? = null,
+    /** How many main books [seriesId] has (Hardcover's primary book count, else its total), when known. */
+    val seriesSize: Int? = null,
 ) {
     /** The reading format's display name. Hardcover records Read, Listened, Both, or Ebook. */
     val formatLabel: String? get() = when (format?.lowercase()) {

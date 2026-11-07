@@ -5,6 +5,8 @@ import gay.ian.bookworms.domain.HardcoverLogin
 import gay.ian.bookworms.domain.Source
 import gay.ian.bookworms.domain.SourceFailure
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.launch
@@ -21,12 +23,17 @@ class HardcoverSessionTest {
     /** Each exchange waits for this gate when set, so tests control when Hardcover answers. */
     private var gate: CompletableDeferred<Unit>? = null
     private var failure: SourceFailure? = null
+    private val revoked = mutableListOf<String>()
+    private var revocationFailure: Exception? = null
     private val session = HardcoverSession(vault, { refresh ->
         spent += refresh
         gate?.await()
         failure?.let { throw it }
         HardcoverLogin("fixture-access-${spent.size + 1}", "fixture-refresh-${spent.size + 1}", time + 7 * day)
-    }, now = { time })
+    }, now = { time }, revoke = { refresh ->
+        revoked += refresh
+        revocationFailure?.let { throw it }
+    }, scope = CoroutineScope(Dispatchers.Unconfined))
 
     private fun saveLink(expiresIn: Long = 7 * day) =
         vault.values.put(Source.HARDCOVER, HardcoverLogin("fixture-access-1", "fixture-refresh-1", time + expiresIn).encoded())
@@ -79,6 +86,17 @@ class HardcoverSessionTest {
         gate!!.complete(Unit)
         assertNull(renewal.await())
         assertNull(vault.values[Source.HARDCOVER])
+        assertEquals("Nothing keeps the rotated login, so it is ended at Hardcover", listOf("fixture-refresh-2"), revoked)
+    }
+
+    @Test fun `a saved renewal revokes nothing and a failed revocation is ignored`() = runTest {
+        saveLink(expiresIn = day)
+        assertEquals("fixture-access-2", session.token())
+        assertTrue(revoked.isEmpty())
+        revocationFailure = SourceFailure(SourceFailure.Kind.NETWORK, "Offline")
+        session.revokeLater("fixture-refresh-2")
+        assertEquals(listOf("fixture-refresh-2"), revoked)
+        assertEquals("fixture-access-2", saved()?.accessToken)
     }
 
     @Test fun `a cancelled sync still saves the login Hardcover rotated`() = runTest {

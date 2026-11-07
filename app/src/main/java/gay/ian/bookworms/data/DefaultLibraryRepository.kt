@@ -328,16 +328,23 @@ class DefaultLibraryRepository(
         require(trimmed.isNotBlank() && trimmed.length <= 8192) { "Enter a valid Hardcover access token." }
         val expected = beginAccountChange()
         mutable.update { it.copy(isRefreshing = true, message = null) }
+        var installed = false
         try {
             val reader = hardcover.verify(trimmed)
             ensureSameAccount(Source.HARDCOVER, reader.id.toString())
             val books = hardcover.library(trimmed)
             val previous = mutable.value.snapshots.firstOrNull { it.source == Source.HARDCOVER && it.accountId == reader.id.toString() }
             install(expected, SourceConfiguration(Source.HARDCOVER, reader.id.toString(), username = reader.username), books, login.copy(accessToken = trimmed).encoded(), series(trimmed, books, previous))
+            installed = true
             refreshSocial(expected, true)
             prepareArtwork()
-        } catch (cancelled: CancellationException) { throw cancelled }
+        } catch (cancelled: CancellationException) {
+            if (!installed) login.refreshToken?.let(session::revokeLater)
+            throw cancelled
+        }
         catch (failure: Exception) {
+            // A link the TV doesn't keep would otherwise stay on Hardcover's Authorized Apps page.
+            if (!installed) login.refreshToken?.let(session::revokeLater)
             val message = safeMessage(failure, Source.HARDCOVER)
             mutable.update { it.copy(message = message) }
             throw SourceFailure((failure as? SourceFailure)?.kind ?: SourceFailure.Kind.NETWORK, message)
@@ -425,12 +432,19 @@ class DefaultLibraryRepository(
                 publish()
                 throw failure
             }
+            // Reconnecting replaces the saved link, and nothing keeps its refresh token afterwards.
+            if (config.source == Source.HARDCOVER) refreshTokenOf(oldSecret)
+                ?.takeIf { it != refreshTokenOf(secret) }?.let(session::revokeLater)
             socialFailures.clear()
             // The new login starts a new count of failed vault reads.
             unreadableVaults -= config.source
             publish()
         }
     }
+
+    /** A saved Hardcover secret's refresh token; `null` for a personal access token or a login that can't be read. */
+    private fun refreshTokenOf(saved: String?): String? =
+        saved?.let { runCatching { HardcoverLogin.decode(it).refreshToken }.getOrNull() }
 
     override suspend fun setSourceEnabled(source: Source, enabled: Boolean) = withContext(Dispatchers.IO) {
         initialize()
@@ -452,7 +466,11 @@ class DefaultLibraryRepository(
                 dao.deleteSource(source.name)
                 if (source == Source.HARDCOVER) dao.clearSocial()
             }
+            // An unreadable vault has nothing to revoke; the reader can still remove the TV on Hardcover.
+            val revocable = if (source != Source.HARDCOVER) null else try { refreshTokenOf(credentials.read(source)) }
+                catch (cancelled: CancellationException) { throw cancelled } catch (_: Exception) { null }
             credentials.remove(source)
+            revocable?.let(session::revokeLater)
             artwork.invalidate(source)
             if (source == Source.HARDCOVER) {
                 preferences.update(preferences.preferences.value.copy(readerId = null))

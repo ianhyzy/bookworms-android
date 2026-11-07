@@ -4,7 +4,12 @@ import gay.ian.bookworms.domain.CredentialRepository
 import gay.ian.bookworms.domain.HardcoverLogin
 import gay.ian.bookworms.domain.Source
 import gay.ian.bookworms.domain.SourceFailure
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -26,6 +31,10 @@ class HardcoverSession(
     /** Spends a refresh token; see `HardcoverLinkClient.refresh`. */
     private val exchange: suspend (refreshToken: String) -> HardcoverLogin,
     private val now: () -> Long = System::currentTimeMillis,
+    /** Ends a login at Hardcover; see `HardcoverLinkClient.revoke`. The default does nothing, for tests that never revoke. */
+    private val revoke: suspend (refreshToken: String) -> Unit = {},
+    /** Runs revocations, which outlive the request that started them. */
+    private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
 ) {
     private val lock = Mutex()
     /** The access token the latest renewal replaced, so a request that began with it gets the new one. Guarded by [lock]. */
@@ -71,9 +80,28 @@ class HardcoverSession(
      */
     private suspend fun renew(saved: String, login: HardcoverLogin): String? = withContext(NonCancellable) {
         val next = exchange(checkNotNull(login.refreshToken))
-        if (!vault.replace(Source.HARDCOVER, saved, next.encoded())) return@withContext null
+        if (!vault.replace(Source.HARDCOVER, saved, next.encoded())) {
+            // Disconnect or a new connection replaced the login meanwhile, so nothing keeps the
+            // rotated refresh token; end it, or Hardcover's Authorized Apps page keeps listing it.
+            next.refreshToken?.takeIf { it != login.refreshToken }?.let(::revokeLater)
+            return@withContext null
+        }
         replaced = login.accessToken
         next.accessToken
+    }
+
+    /**
+     * Ends `refreshToken`'s login at Hardcover in [scope] without waiting. A failure, for example
+     * offline, is ignored and not retried: the reader can still remove the TV on Hardcover's site.
+     * Only links have refresh tokens; a personal access token is never revoked, since the reader
+     * may use it elsewhere.
+     */
+    fun revokeLater(refreshToken: String) {
+        scope.launch {
+            try { revoke(refreshToken) }
+            catch (cancelled: CancellationException) { throw cancelled }
+            catch (_: Exception) { }
+        }
     }
 
     companion object {

@@ -330,7 +330,7 @@ class HardcoverClient(
                 others = source.array("editions").orEmpty().mapNotNull { (it as? JsonObject)?.obj("image") },
                 editionInLanguage = edition?.obj("language")?.string("code2")?.equals(language, ignoreCase = true) ?: true,
             )
-            val series = source.array("book_series").orEmpty().mapNotNull { it as? JsonObject }.sortedByDescending { it.boolean("featured") == true }.firstOrNull()
+            val series = shownSeries(source.array("book_series").orEmpty().mapNotNull { it as? JsonObject })
             // Status 2 is Hardcover's Currently Reading shelf.
             val reading = own && row.int("status_id") == 2
             val current = if (reading) row.array("current_read")?.firstOrNull() as? JsonObject else null
@@ -345,8 +345,24 @@ class HardcoverClient(
                 progress = progress(current, row.obj("edition")?.int("pages") ?: source.int("pages"), row.obj("edition")?.int("audio_seconds")),
                 seriesId = series?.obj("series")?.long("id"), seriesPosition = series?.double("position")?.takeIf { it.isFinite() && it >= 0 },
                 seriesName = series?.obj("series")?.string("name")?.collapseWhitespace()?.takeIf { it.isNotEmpty() },
+                seriesSize = series?.obj("series")?.let(::seriesSize),
             )
         }
+
+        /** A series' main books: Hardcover's primary book count, else its total; `null` when neither is positive. */
+        private fun seriesSize(series: JsonObject) =
+            (series.int("primary_books_count")?.takeIf { it > 0 } ?: series.int("books_count"))?.takeIf { it > 0 }
+
+        /**
+         * The membership details name: the book's shortest named series, featured first on a tie,
+         * then by name, as the Apple TV, iPhone, and Mac apps choose. A series without a size sorts last.
+         */
+        internal fun shownSeries(memberships: List<JsonObject>): JsonObject? = memberships
+            .filter { it.obj("series")?.long("id") != null }
+            .sortedWith(compareBy<JsonObject> { it.obj("series")?.let(::seriesSize) ?: Int.MAX_VALUE }
+                .thenByDescending { it.boolean("featured") == true }
+                .thenBy { it.obj("series")?.string("name").orEmpty() })
+            .firstOrNull()
 
         /**
          * The fraction of a current read completed, from 0 to 1, or `null` when it records no
@@ -439,7 +455,7 @@ class HardcoverClient(
               user_books(where: {user_id: {_eq: ${ '$' }user}}, order_by: {id: asc}, limit: 100, offset: ${ '$' }offset) {
                 id last_read_date rating status_id
                 book { id title description pages release_year cached_contributors cached_tags rating ratings_count ratings_distribution image { url width height }
-                  book_series { featured position series { id name } }
+                  book_series { featured position series { id name books_count primary_books_count } }
                   editions(where: {image_id: {_is_null: false}, _or: [{language_id: {_is_null: true}}, {language: {code2: {_eq: ${ '$' }language}}}]},
                     order_by: {users_count: desc}, limit: 5) { image { url width height } } }
                 edition { id pages audio_seconds image { url width height } reading_format { format } language { code2 } }

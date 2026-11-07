@@ -26,6 +26,8 @@ class RepositoryStorageTest {
     private val artwork = FakeArtwork()
     private var time = 1_000_000L
     private var cwaCalls = 0
+    /** Refresh tokens the repository asked Hardcover to revoke, recorded as soon as it asks. */
+    private val revoked = mutableListOf<String>()
     // Already offered Year in Review and Friends' Picks, so saving it does not add those views.
     private val shelfOnly = Preferences(enabledViews = setOf(Destination.SHELF), yearInReviewOffered = true, friendsPicksOffered = true)
     private val json = Json { encodeDefaults = true }
@@ -43,7 +45,8 @@ class RepositoryStorageTest {
     private fun createRepository(exchange: suspend (String) -> HardcoverLogin = { throw SourceFailure(SourceFailure.Kind.AUTHENTICATION, "Fixture login ended") }) =
         DefaultLibraryRepository(database, preferences, credentials, source,
             object : CwaGateway { override suspend fun library(server: String, username: String, password: String): List<Book> { cwaCalls++; return emptyList() } },
-            artwork, now = { time }, session = HardcoverSession(credentials, exchange, now = { time }))
+            artwork, now = { time }, session = HardcoverSession(credentials, exchange, now = { time },
+                revoke = { revoked += it }, scope = CoroutineScope(Dispatchers.Unconfined)))
 
     @Test fun communityReviewsCannotReturnAfterDisconnect() = runBlocking {
         repository.connectHardcover("fixture")
@@ -120,6 +123,26 @@ class RepositoryStorageTest {
         assertNull(credentials.read(Source.HARDCOVER))
         assertTrue(Source.HARDCOVER in artwork.invalidated)
     }
+    @Test fun linksTheTvNoLongerKeepsAreRevokedButPersonalTokensNeverAre() = runBlocking {
+        repository.connectHardcover(HardcoverLogin("fixture-access-1", "fixture-refresh-1", time + 7 * DAY))
+        assertTrue(revoked.isEmpty())
+        // Reconnecting the same account replaces the saved link.
+        repository.connectHardcover(HardcoverLogin("fixture-access-2", "fixture-refresh-2", time + 7 * DAY))
+        assertEquals(listOf("fixture-refresh-1"), revoked)
+        repository.disconnect(Source.HARDCOVER)
+        assertEquals(listOf("fixture-refresh-1", "fixture-refresh-2"), revoked)
+        // A personal access token may be used elsewhere, so neither replacing nor disconnecting it revokes anything.
+        repository.connectHardcover("fixture-personal-token")
+        repository.disconnect(Source.HARDCOVER)
+        assertEquals(2, revoked.size)
+        // A link whose sync fails is never installed, so nothing keeps it.
+        source.failure = SourceFailure(SourceFailure.Kind.NETWORK, "Fixture offline")
+        try { repository.connectHardcover(HardcoverLogin("fixture-access-3", "fixture-refresh-3", time + 7 * DAY)); fail("Expected the connection to fail") }
+        catch (_: SourceFailure) { }
+        assertEquals("fixture-refresh-3", revoked.last())
+        assertNull(credentials.read(Source.HARDCOVER))
+    }
+
     /** Connects a renewable login whose access token expires in a week, then moves the clock until it is due for renewal. */
     private suspend fun connectRenewableLogin(repository: DefaultLibraryRepository) {
         repository.initialize()

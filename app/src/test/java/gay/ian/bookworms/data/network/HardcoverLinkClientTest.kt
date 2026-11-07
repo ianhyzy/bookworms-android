@@ -15,7 +15,8 @@ import org.junit.Test
 class HardcoverLinkClientTest {
     private lateinit var server: MockWebServer
     private lateinit var client: HardcoverLinkClient
-    @Before fun setup() { server = MockWebServer(); server.start(); client = HardcoverLinkClient(base = server.url("/").toString(), now = { 1_000L }) }
+    // Addressed by loopback IP: the client allows plain HTTP only for loopback, and the server's own URL can name the machine instead.
+    @Before fun setup() { server = MockWebServer(); server.start(java.net.InetAddress.getByName("127.0.0.1"), 0); client = HardcoverLinkClient(base = "http://127.0.0.1:${server.port}/", now = { 1_000L }) }
     @After fun cleanup() { server.shutdown() }
     private fun respond(code: Int, body: String) { server.enqueue(MockResponse().setResponseCode(code).setBody(body)) }
 
@@ -38,7 +39,7 @@ class HardcoverLinkClientTest {
         // Records the default URL, then sends the request to the mock server instead of Hardcover.
         val transport = OkHttpClient.Builder().addInterceptor { chain ->
             url = chain.request().url.toString()
-            val local = chain.request().url.newBuilder().scheme("http").host(server.hostName).port(server.port).build()
+            val local = chain.request().url.newBuilder().scheme("http").host("127.0.0.1").port(server.port).build()
             chain.proceed(chain.request().newBuilder().url(local).build())
         }.build()
         respond(503, "{}")
@@ -47,6 +48,20 @@ class HardcoverLinkClientTest {
         val request = server.takeRequest()
         assertEquals("POST", request.method)
         assertEquals("/oauth2/device", request.path)
+    }
+
+    @Test fun `revoke ends the login with its refresh token and reports a refusal`() = runBlocking {
+        respond(200, "")
+        respond(503, "{}")
+        client.revoke("fixture-refresh")
+        val request = server.takeRequest()
+        assertEquals("/oauth2/revoke", request.path)
+        val body = request.body.readUtf8()
+        assertTrue(body.contains("token=fixture-refresh"))
+        assertTrue(body.contains("token_type_hint=refresh_token"))
+        assertTrue(body.contains("client_id=${HardcoverLinkClient.CLIENT_ID}"))
+        try { client.revoke("fixture-refresh"); fail("Expected a failure") } catch (error: SourceFailure) { assertEquals(SourceFailure.Kind.NETWORK, error.kind) }
+        assertEquals(2, server.requestCount)
     }
 
     @Test fun `maps every RFC 8628 polling state`() = runBlocking {
