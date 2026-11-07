@@ -288,13 +288,17 @@ class BookwormsRemoteTest {
         compose.onNodeWithTag("hardcover-create-help").assertIsFocused()
         compose.onNodeWithContentDescription("Personal access token").assertDoesNotExist()
         compose.onNodeWithText("Enter token").remoteSelect()
-        compose.onNodeWithContentDescription("Personal access token").assertIsDisplayed().assertIsNotFocused().performTextInput("fixture-token")
+        // Set the token through the field's text action rather than typing: typing focuses the field
+        // and starts the system keyboard, and a keyboard still starting up takes the next remote key.
+        compose.onNodeWithContentDescription("Personal access token").assertIsDisplayed().assertIsNotFocused()
+            .performSemanticsAction(SemanticsActions.SetText) { it(AnnotatedString("fixture-token")) }
         compose.onNodeWithText("Verify and connect").assertIsEnabled()
         compose.onNodeWithText("Cancel").remoteSelect()
-        // Closing the dialog returns focus to the button that opened it; select it once focus is back.
-        // The button keeps semantic focus while the dialog window still takes keys, so also wait
-        // until UI Automator, which reads only the window with input focus, sees the button again.
-        compose.waitUntil(5_000) { compose.onAllNodes(hasText("Connect Hardcover") and isFocused()).fetchSemanticsNodes().isNotEmpty() }
+        // The settings button keeps its semantic focus while the dialog is open, so wait for the
+        // dialog to close, then for UI Automator, which reads only the window with input focus, to
+        // see the button: a key pressed before then would go to the closing dialog's window.
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("Verify and connect").fetchSemanticsNodes().isEmpty() }
+        compose.onNode(hasText("Connect Hardcover") and isFocused()).assertExists()
         assertTrue("The settings window did not regain input focus", device.wait(Until.hasObject(By.text("Connect Hardcover")), 5_000))
         press { pressDPadCenter() }
         compose.onNodeWithTag("hardcover-create-help").assertIsFocused()
