@@ -13,6 +13,13 @@ from private_fixture import PrivateFixtureError, assert_private_git_paths, load_
 
 
 class PrivateFixtureTests(unittest.TestCase):
+    def symlink(self, link, target, target_is_directory=False):
+        """Creates `link`, or skips the test where the OS refuses symlinks without extra privilege, as Windows does."""
+        try:
+            link.symlink_to(target, target_is_directory=target_is_directory)
+        except OSError:
+            self.skipTest("Symlinks not supported without privilege on this OS")
+
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory()
         self.addCleanup(self.temporary.cleanup)
@@ -152,14 +159,14 @@ class PrivateFixtureTests(unittest.TestCase):
 
     def test_rejects_symlinked_fixture_folder(self):
         alias = self.folder.parent / "alias"
-        alias.symlink_to(self.folder, target_is_directory=True)
+        self.symlink(alias, self.folder, target_is_directory=True)
         with self.assertRaisesRegex(PrivateFixtureError, "symbolic"):
             load_private_fixture(alias, self.root)
 
     def test_rejects_symlinked_cover(self):
         original = self.folder.parent / "external.image"
         self.cover.rename(original)
-        self.cover.symlink_to(original)
+        self.symlink(self.cover, original)
         with self.assertRaisesRegex(PrivateFixtureError, "symbolic"):
             self.load()
 
@@ -167,7 +174,7 @@ class PrivateFixtureTests(unittest.TestCase):
         manifest = self.folder / "fixture.json"
         external = self.folder.parent / "external.json"
         manifest.rename(external)
-        manifest.symlink_to(external)
+        self.symlink(manifest, external)
         with self.assertRaisesRegex(PrivateFixtureError, "symbolic"):
             self.load()
 
@@ -175,7 +182,7 @@ class PrivateFixtureTests(unittest.TestCase):
         private = self.root / ".local/private-hardcover"
         renamed = self.root / ".local/actual-private"
         private.rename(renamed)
-        private.symlink_to(renamed, target_is_directory=True)
+        self.symlink(private, renamed, target_is_directory=True)
         with self.assertRaisesRegex(PrivateFixtureError, "symbolic"):
             self.load()
 

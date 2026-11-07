@@ -52,7 +52,7 @@ class LocalTestReportTest(unittest.TestCase):
 
     def render(self, report=None):
         write_reports(self.report if report is None else report, self.output)
-        return ((self.output / "report.html").read_text(), (self.output / "report.md").read_text())
+        return ((self.output / "report.html").read_text(encoding="utf-8"), (self.output / "report.md").read_text(encoding="utf-8"))
 
     def test_passed_report_keeps_visual_and_physical_checks_separate(self):
         html, markdown = self.render()
@@ -175,7 +175,7 @@ class LocalTestReportTest(unittest.TestCase):
         self.report["status"] = "failed"
         self.render()
         self.assertEqual({path.name for path in self.output.iterdir()}, {"report.html", "report.md"})
-        self.assertIn("Automated result: failed", (self.output / "report.md").read_text())
+        self.assertIn("Automated result: failed", (self.output / "report.md").read_text(encoding="utf-8"))
 
     def test_duration_and_resolution_variants(self):
         self.report["steps"][0]["seconds"] = 125

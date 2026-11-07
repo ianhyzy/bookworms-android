@@ -29,7 +29,7 @@ scripts/test-local.sh --open
 scripts/test-local.sh --ui --open
 ```
 
-The full suite creates isolated disposable API 31 and API 36 TV emulators, runs lint/JVM/instrumentation checks, and produces an HTML screenshot gallery. `--ui` runs the quicker API 31 UI suite. Install the pinned matrix images once using [Testing](TESTING.md); no manually started emulator is needed. Existing AVDs and physical TVs are not used. `scripts/check.sh` remains available for build checks without an emulator.
+The full suite creates isolated disposable API 31 and API 36 TV emulators, runs lint/JVM/instrumentation checks, and produces an HTML screenshot gallery. `--ui` runs the quicker API 31 UI suite. Install the pinned matrix images once using [Testing](TESTING.md); no manually started emulator is needed. Existing AVDs and physical TVs are not used. `scripts/check.sh` remains available for build checks without an emulator. On Windows, use `scripts\test-local.ps1` and `scripts\check.ps1`; see [Testing](TESTING.md#windows).
 
 For direct Gradle and ADB commands, load the same environment first:
 

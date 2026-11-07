@@ -10,7 +10,7 @@ From the repository root, run:
 scripts/test-local.sh --open
 ```
 
-The runner builds the app and test APK, runs its own evidence-validation tests, Android lint and every JVM test, then boots fresh disposable TV emulators and runs app instrumentation with the selected screenshot sequence. Every-screen capture is enabled automatically. By default, no saved library is used. Existing AVDs, physical TVs, and credentials are never used by the runner. The run stops its emulator processes and removes only its own disposable AVD data on completion or cancellation.
+The runner builds the app and test APK, runs its own evidence-validation tests, Android lint and every JVM test, then boots fresh disposable TV emulators and runs app instrumentation with the selected screenshot sequence. Every-screen capture is enabled automatically. By default, no saved library is used. Existing AVDs, physical TVs, and credentials are never used by the runner. The run stops its emulator processes and removes only its own disposable AVD data on completion or cancellation. On its own emulators it marks setup complete and turns off the Google TV launcher, whose **Set up Google TV** prompt can otherwise open over a test and take its remote keys.
 
 The explicit matrix lives in [runtime-matrix.json](../TestPlans/runtime-matrix.json):
 
@@ -19,7 +19,7 @@ The explicit matrix lives in [runtime-matrix.json](../TestPlans/runtime-matrix.j
 | Android TV 12 / API 31 | 1920 × 1080, 320 dpi | Minimum supported OS, D-pad behavior and storage |
 | Google TV 16 / API 36 | 3840 × 2160, 640 dpi | Newer Google TV, native 4K captures and 16 KB pages |
 
-It uses host-native ARM64 or x86-64 system images. Missing images block the run with the exact package to install; the runner never silently replaces a runtime. Boot, build and test commands have deadlines. Run one suite at a time, avoid separate Gradle test invocations during it, and finish source edits first: any source changes during a run invalidate its overall pass.
+It uses host-native ARM64 or x86-64 system images, except that an x86-64 host runs API 31 on the 32-bit `x86` Android TV image, because Google publishes no x86-64 image for it. Missing images block the run with the exact package to install; the runner never silently replaces a runtime. Boot, build and test commands have deadlines. Run one suite at a time, avoid separate Gradle test invocations during it, and finish source edits first: any source changes during a run invalidate its overall pass.
 
 For faster UI iteration:
 
@@ -43,7 +43,7 @@ source scripts/android-env.sh
   'system-images;android-36;google-tv-ps16k;arm64-v8a'
 ```
 
-On an x86-64 host, replace `arm64-v8a` with `x86_64`. Accept SDK licenses interactively if prompted. The test command creates its AVDs automatically; Android Studio does not need to be open. The two emulators run sequentially to bound memory use.
+On an x86-64 host, install `system-images;android-31;android-tv;x86` and `system-images;android-36;google-tv-ps16k;x86_64` instead. Accept SDK licenses interactively if prompted. The test command creates its AVDs automatically; Android Studio does not need to be open. The two emulators run sequentially to bound memory use.
 
 ### Read the results
 
@@ -67,6 +67,17 @@ scripts/check.sh                         # Lint, JVM tests, debug APK only
 scripts/test-tv.sh emulator-5580         # Existing isolated TV emulator; no capture by default
 python3 -m unittest discover -s scripts -p 'test_local*.py'
 ```
+
+### Windows
+
+On Windows, run the PowerShell wrappers from the repository root. They set `JAVA_HOME` to an installed Temurin 17 or Android Studio JDK when it isn't set, and pass their arguments on:
+
+```powershell
+scripts\test-local.ps1 --open        # Same suite as scripts/test-local.sh
+scripts\check.ps1                    # Lint, JVM tests, debug APK only
+```
+
+The runner reads the SDK from `ANDROID_HOME`, else `sdk.dir` in `local.properties`. Windows refuses symbolic links without extra privilege, so the runner's symlink-rejection tests are skipped there; run them on macOS or Linux before changing fixture validation.
 
 ## Private library review
 

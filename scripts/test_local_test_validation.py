@@ -192,7 +192,10 @@ class Checks {
         self.capture()
         (self.folder / "outside.png").write_bytes(png())
         (self.folder / "01-shelf.png").unlink()
-        (self.folder / "01-shelf.png").symlink_to(self.folder / "outside.png")
+        try:
+            (self.folder / "01-shelf.png").symlink_to(self.folder / "outside.png")
+        except OSError:
+            self.skipTest("Symlinks not supported without privilege on this OS")
         with self.assertRaisesRegex(ValidationError, "escapes"):
             self.check_capture()
 

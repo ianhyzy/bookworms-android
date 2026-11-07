@@ -228,7 +228,7 @@ class ExecutionTests(unittest.TestCase):
         self.assertEqual("passed", self.run.report["status"])
         self.assertEqual(2, self.run.run_runtime.call_count)
         self.assertIsNotNone(self.run.report["finishedAt"])
-        self.assertEqual(str(self.run.output), (self.run.output.parent / "latest.txt").read_text().strip())
+        self.assertEqual(str(self.run.output), (self.run.output.parent / "latest.txt").read_text(encoding="utf-8").strip())
 
     def test_failed_runtime_stays_failed_when_another_runtime_is_blocked(self) -> None:
         for outcomes in [[RuntimeError("test assertion failed"), runner.Blocked("image unavailable")], [runner.Blocked("image unavailable"), RuntimeError("test assertion failed")]]:

@@ -136,7 +136,10 @@ class PrivateModeTests(unittest.TestCase):
     def test_symlinked_pointer_is_rejected(self):
         target = self.storage / "pointer-target"
         self.pointer.rename(target)
-        self.pointer.symlink_to(target)
+        try:
+            self.pointer.symlink_to(target)
+        except OSError:
+            self.skipTest("Symlinks not supported without privilege on this OS")
         run = self.new_run()
         self.assertEqual(2, self.execute(run))
         self.assertIsNone(run.private_fixture)
