@@ -143,7 +143,7 @@ private fun Records(review: YearInReview, modifier: Modifier) {
     val records = listOfNotNull(
         review.longest?.let { Record("Longest", it, "${number.format(it.pageCount ?: 0)} pages") },
         review.shortest?.let { Record("Shortest", it, "${number.format(it.pageCount ?: 0)} pages") },
-        review.favorite?.let { book -> book.personalRating?.let { Record("Highest rated", book, "★ ${it.score()}", "${it.score()} out of 5 stars") } },
+        review.favorite?.let { book -> book.personalRating?.let { Record("Highest rated", book, it.stars(), "${it.score()} out of 5 stars") } },
     )
     Panel(modifier.clearAndSetSemantics { contentDescription = records.joinToString(". ") { "${it.label}: ${it.book.title}, ${it.spoken}" } }) {
         records.forEach { record ->

@@ -133,8 +133,8 @@ internal fun AmbientDisplay(state: LibraryState, data: DisplayCollections, artwo
                             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                                 BookText(it.book.title, it.book, color = Color(0xFFD9D0BF), style = MaterialTheme.typography.headlineSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
                                 Text(it.book.author, color = Color(0xFFBBAF9B), style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                                Text("You: ${it.mine.rating?.score() ?: "Unrated"} / 5", color = Color(0xFFD9D0BF))
-                                Text("${state.readerName() ?: "Reader"}: ${it.theirs.rating?.score() ?: "Unrated"} / 5", color = Color(0xFFD9D0BF), maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                Text("You: ${it.mine.rating?.stars() ?: "Not rated"}", color = Color(0xFFD9D0BF))
+                                Text("${state.readerName() ?: "Reader"}: ${it.theirs.rating?.stars() ?: "Not rated"}", color = Color(0xFFD9D0BF), maxLines = 2, overflow = TextOverflow.Ellipsis)
                                 Text("Reviews remain hidden in display mode", color = Color(0xFFBBAF9B))
                             }
                         }
@@ -274,7 +274,7 @@ private fun YearInReview.highlights(): List<Triple<String, String, Book?>> {
         formats.takeIf { it.isNotEmpty() }?.let { Triple("Formats", it.joinToString(" · ") { format -> "${format.name} ${format.count}" }, null) },
         longest?.let { Triple("Longest", pages(it), it) },
         shortest?.let { Triple("Shortest", pages(it), it) },
-        favorite?.let { book -> book.personalRating?.let { Triple("Highest rated", "${book.title} · ★${it.score()}", book) } },
+        favorite?.let { book -> book.personalRating?.let { Triple("Highest rated", "${book.title} · ${it.stars()}", book) } },
     )
 }
 

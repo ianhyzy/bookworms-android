@@ -138,9 +138,8 @@ internal fun BookCaption(book: Book, state: LibraryState, comparesCommunity: Boo
             // A gap means both ratings exist and are above zero.
             val community = book.communityRating.takeIf { comparesCommunity && book.ratingGap != null }
             if (mine != null && community != null) {
-                val average = community.averageScore()
-                Text("You ★${mine.score()} · Community ★$average", style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.clearAndSetSemantics { contentDescription = "Your rating ${mine.score()}, community average $average" })
+                Text("You ${mine.stars()} · Community ${community.stars()}", style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.clearAndSetSemantics { contentDescription = "Your rating ${mine.score()}, community average ${community.score()}" })
             } else if (mine != null) StarRating(mine, size = 18.dp)
         }
     }
@@ -374,7 +373,7 @@ internal fun FollowingScreen(state: LibraryState, artwork: ArtworkRepository, en
                             book?.let { BookText(it.title, it, style = MaterialTheme.typography.titleMedium) }
                             ReaderLabel(activity.reader.name, activity.reader, state, artwork, MaterialTheme.typography.bodyMedium)
                             Text(activity.summary, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onBackground.copy(alpha = .75f))
-                            Text(listOfNotNull(activity.rating?.let { "Rated ${it.score()} / 5" }, activity.likes?.let(::likesText),
+                            Text(listOfNotNull(activity.rating?.stars(), activity.likes?.let(::likesText),
                                 activity.createdAt.takeIf { it.isNotBlank() }?.let(state.preferences.dateStyle::format)).joinToString(" · "),
                                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onBackground.copy(alpha = .65f))
                         }
@@ -617,7 +616,7 @@ internal fun FriendsPicksScreen(state: LibraryState, picks: List<FriendPick>, ar
             val books = remember(picks) { picks.map { it.book } }
             val byId = remember(picks) { picks.associateBy { it.book.id } }
             BookShelf(books, state, artwork, onFocus = { selectedId = it.id }, open = { open(state.bookWithOwnReadingMetadata(it)) }, modifier = Modifier.weight(1f), entryKey = start?.key(),
-                describe = { book -> byId[book.id]?.let { "${book.title}, ${book.author}. Loved by ${it.lovedBy()}. Friends' average ${it.average()} out of 5. Open details" } ?: coverDescription(book) })
+                describe = { book -> byId[book.id]?.let { "${book.title}, ${book.author}. Loved by ${it.lovedBy()}. Friends' average ${it.averageRating.score()} out of 5. Open details" } ?: coverDescription(book) })
             PickCaption(selected, state, artwork)
         }
     }
@@ -635,7 +634,7 @@ private fun PickCaption(pick: FriendPick, state: LibraryState, artwork: ArtworkR
             pick.fans.take(3).forEach { ReaderLabel(it.name, it, state, artwork, MaterialTheme.typography.bodyMedium, Modifier.weight(1f, fill = false)) }
             if (pick.fans.size > 3) Text("and ${pick.fans.size - 3} more", style = MaterialTheme.typography.bodyMedium, color = secondary, softWrap = false)
         }
-        Text("${pick.book.author} · Friends' average ★${pick.average()}", style = MaterialTheme.typography.bodyMedium, color = secondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text("${pick.book.author} · Friends' average ${pick.averageRating.stars()}", style = MaterialTheme.typography.bodyMedium, color = secondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
@@ -644,8 +643,6 @@ internal fun FriendPick.lovedBy(): String {
     val names = fans.take(3).map { it.name } + listOfNotNull((fans.size - 3).takeIf { it > 0 }?.let { "$it more" })
     return if (names.size <= 2) names.joinToString(" and ") else names.dropLast(1).joinToString(", ") + ", and " + names.last()
 }
-
-private fun FriendPick.average() = averageRating.averageScore()
 
 @Composable
 private fun ReviewPreview(review: Review?, book: Book?, byline: Byline, state: LibraryState, artwork: ArtworkRepository, revealed: Boolean, modifier: Modifier = Modifier, focus: FocusRequester? = null, maxLines: Int = Int.MAX_VALUE) {
@@ -749,7 +746,10 @@ internal fun Modifier.restoringFocusGroup(target: FocusRequester?) = composed {
 internal fun LibraryState.selectedReader() = social?.following?.firstOrNull { it.id == preferences.readerId }
 internal fun LibraryState.readerName() = selectedReader()?.name
 internal fun Book.key() = "${sources.sortedBy { it.name }.joinToString { it.name }}:$id"
-internal fun Double.score(): String = if (this % 1.0 == 0.0) toInt().toString() else averageScore()
+/** A rating with at most one decimal, such as "4.5" or "4", in the same locale as [averageScore]. */
+internal fun Double.score(): String = averageScore().removeSuffix(".0")
+/** A rating as every view writes it: a star, then [score], such as "★4.5" or "★4", as on the Apple apps. */
+internal fun Double.stars(): String = "★${score()}"
 /** An average rating to one decimal, such as "4.0", in the same locale as [score]. */
 internal fun Double.averageScore(): String = String.format(java.util.Locale.ROOT, "%.1f", this)
 internal fun gay.ian.bookworms.domain.Collection.label() = when (this) { gay.ian.bookworms.domain.Collection.READ -> "Default"; gay.ian.bookworms.domain.Collection.OWNED -> "Owned"; gay.ian.bookworms.domain.Collection.ALL -> "All books" }

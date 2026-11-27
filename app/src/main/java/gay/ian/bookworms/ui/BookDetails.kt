@@ -444,7 +444,7 @@ private fun Ratings(book: Book, openReviews: (() -> Unit)?, modifier: Modifier =
     }
     val locale = LocalConfiguration.current.locales[0]
     val mine = book.personalRating?.score()
-    val average = book.communityRating?.averageScore()
+    val average = book.communityRating?.score()
     val count = book.communityRating?.let { "${NumberFormat.getIntegerInstance(locale).format(book.ratingsCount ?: 0)} ratings" }
     // The half-star bin that holds your rating.
     val yours = book.personalRating?.let { (it * 2).roundToInt() - 1 }?.takeIf { it in distribution.indices }
@@ -474,7 +474,7 @@ private fun Ratings(book: Book, openReviews: (() -> Unit)?, modifier: Modifier =
                 else Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     // Labels and values in separate columns keep the stars aligned.
                     Column { listOfNotNull(mine?.let { "You" }, average?.let { "Community" }).forEach { Text(it, style = MaterialTheme.typography.titleSmall, maxLines = 1, softWrap = false) } }
-                    Column { listOfNotNull(mine, average).forEach { Text("★$it", style = MaterialTheme.typography.titleSmall, maxLines = 1, softWrap = false) } }
+                    Column { listOfNotNull(book.personalRating, book.communityRating).forEach { Text(it.stars(), style = MaterialTheme.typography.titleSmall, maxLines = 1, softWrap = false) } }
                 }
                 count?.let { Text(it, style = MaterialTheme.typography.labelMedium, color = caption, maxLines = 1, softWrap = false) }
             }
