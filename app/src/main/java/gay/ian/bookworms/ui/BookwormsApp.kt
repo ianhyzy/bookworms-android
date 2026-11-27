@@ -384,6 +384,7 @@ fun BookwormsApp(repository: LibraryRepository, artwork: ArtworkRepository, hard
                                 StatusPanel(
                                     if (initializationFailed) "Your saved library could not be opened" else "Opening your library",
                                     if (initializationFailed) "Your saved books and accounts have been kept. Try opening the library again." else "Preparing local books and settings…",
+                                    hasAction = initializationFailed,
                                 )
                                 if (initializationFailed) Button(onClick = model::retryInitialization, enabled = !busy) {
                                     Text(if (busy) "Opening…" else "Retry opening library")

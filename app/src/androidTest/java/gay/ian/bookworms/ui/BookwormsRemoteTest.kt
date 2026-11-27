@@ -747,7 +747,8 @@ class BookwormsRemoteTest {
         // The filtered shelf is prepared off the main thread before it shows.
         compose.waitUntil(5_000) { compose.onAllNodesWithText("No books on your shelf match").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText("No books on your shelf match").assertIsDisplayed()
-        compose.onNodeWithText("Show all books").assertIsDisplayed()
+        // Focus enters at Show all books; the hint above it takes no focus, as on tvOS.
+        compose.waitUntil(5_000) { compose.onAllNodes(hasText("Show all books") and isFocused()).fetchSemanticsNodes().isNotEmpty() }
         press { pressBack() }
         compose.onNodeWithText("Back to shelf").assertIsDisplayed()
         compose.onNodeWithTag("detail-author").assertIsFocused()
@@ -947,7 +948,7 @@ class BookwormsRemoteTest {
         press { pressBack() }
         compose.onNodeWithTag("library-welcome").assertDoesNotExist()
         assertFalse(repository.state.value.preferences.welcomeCompleted)
-        // Back from the choices enters the empty shelf, never the drawer, and Down reaches View example profile.
+        // Back from the choices lands on the empty shelf's View example profile, never the drawer.
         awaitEmptyShelf()
     }
 
@@ -1170,10 +1171,10 @@ class BookwormsRemoteTest {
     }
 
     /** Android grants window focus separately from the first Compose content frame. */
-    /** Waits for focus to enter the empty shelf at its hint, then moves Down to View example profile. */
+    /** Waits for focus to enter the empty shelf at View example profile; its hint text takes no focus, as on tvOS. */
     private fun awaitEmptyShelf() {
-        compose.waitUntil(5_000) { compose.onAllNodes(hasText("Connect a source in Settings to explore your books.") and isFocused()).fetchSemanticsNodes().isNotEmpty() }
-        press { pressDPadDown() }
+        compose.waitUntil(5_000) { compose.onAllNodes(hasTestTag("view-example-profile") and isFocused()).fetchSemanticsNodes().isNotEmpty() }
+        press { pressDPadUp() }
         compose.onNodeWithTag("view-example-profile").assertIsFocused()
     }
 

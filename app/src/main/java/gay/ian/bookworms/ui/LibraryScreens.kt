@@ -79,11 +79,11 @@ internal fun ShelfScreen(
     open: (Book) -> Unit,
 ) {
     if (books.isEmpty()) {
-        StatusPanel(state.emptyShelfTitle(filter), state.emptyShelfHint())
+        StatusPanel(state.emptyShelfTitle(filter), state.emptyShelfHint(), hasAction = filter != null || state.offersExample)
         if (filter != null) Button(onClick = { onClearFilter(null) }, modifier = Modifier.testTag("clear-shelf-filter").semantics { contentDescription = "Clear filter: ${filter.name}" }) { Text("Show all books") }
         else if (state.offersExample) {
             Button(onClick = onShowExample, enabled = !openingExample, modifier = Modifier.testTag("view-example-profile")) { Text(stringResource(R.string.welcome_example_profile)) }
-            if (exampleFailed) FocusableParagraph(stringResource(R.string.example_profile_failed))
+            if (exampleFailed) FocusableParagraph(stringResource(R.string.example_profile_failed), focusable = false)
         }
         return
     }
@@ -674,25 +674,31 @@ private fun ReviewPreview(review: Review?, book: Book?, byline: Byline, state: L
 /**
  * Text that takes focus, so D-pad scrolling and TalkBack reach it. A soft platter, not an outline,
  * marks focus. With `maxLines`, the text ends in an ellipsis and `onOverflow` reports whether it
- * was cut short. Text about `book`, such as its description, is lettered as [BookText].
+ * was cut short. Text about `book`, such as its description, is lettered as [BookText]. Without
+ * `focusable`, for text beside a control that takes focus instead, as on tvOS, it keeps the same
+ * width and padding.
  */
 @Composable
 internal fun FocusableParagraph(
     text: String, modifier: Modifier = Modifier, style: TextStyle = MaterialTheme.typography.bodyLarge,
-    maxLines: Int = Int.MAX_VALUE, onOverflow: (Boolean) -> Unit = {}, book: Book? = null,
+    maxLines: Int = Int.MAX_VALUE, onOverflow: (Boolean) -> Unit = {}, book: Book? = null, focusable: Boolean = true,
 ) {
     var focused by remember { mutableStateOf(false) }
+    val focus = if (focusable) Modifier.background(LocalContentColor.current.copy(alpha = if (focused) .12f else 0f), RoundedCornerShape(10.dp))
+        .onFocusChanged { focused = it.isFocused }.focusable() else Modifier
     BookText(text, book, style = style, maxLines = maxLines, overflow = TextOverflow.Ellipsis, onTextLayout = { onOverflow(it.hasVisualOverflow) },
-        modifier = modifier.fillMaxWidth()
-            .background(LocalContentColor.current.copy(alpha = if (focused) .12f else 0f), RoundedCornerShape(10.dp))
-            .onFocusChanged { focused = it.isFocused }.focusable().padding(8.dp))
+        modifier = modifier.fillMaxWidth().then(focus).padding(8.dp))
 }
 
+/**
+ * A view's empty or loading state. Its body holds focus when the view has nothing else; with
+ * `hasAction`, a button below takes focus instead, as on tvOS.
+ */
 @Composable
-internal fun StatusPanel(title: String, body: String) {
+internal fun StatusPanel(title: String, body: String, hasAction: Boolean = false) {
     Column(Modifier.fillMaxWidth().padding(vertical = 36.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text(title, style = MaterialTheme.typography.headlineSmall)
-        FocusableParagraph(body)
+        FocusableParagraph(body, focusable = !hasAction)
     }
 }
 
