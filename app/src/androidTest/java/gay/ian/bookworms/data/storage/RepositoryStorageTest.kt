@@ -62,6 +62,13 @@ class RepositoryStorageTest {
         assertEquals(SourceFailure.Kind.AUTHENTICATION, (failure as SourceFailure).kind)
     }
 
+    @Test fun communityReviewsWithoutASavedLoginAskToConnect() = runBlocking {
+        repository.connectHardcover("fixture")
+        credentials.values.remove(Source.HARDCOVER)
+        val failure = runCatching { repository.communityReviews(repository.state.value.books.first()) }.exceptionOrNull()
+        assertTrue(failure is SourceFailure && failure.message!!.contains("to read community reviews"))
+    }
+
     @Test fun sampleSocialDataDoesNotPersistOrLeakIntoConnectedAccount() = runBlocking {
         assertTrue(repository.state.value.sample)
         assertEquals(SampleLibrary.reader.id, repository.state.value.preferences.readerId)

@@ -556,12 +556,16 @@ class DefaultLibraryRepository(
         if (Source.HARDCOVER !in book.sources) return@withContext emptyList()
         val signIn = SourceFailure(SourceFailure.Kind.AUTHENTICATION, "Connect Hardcover in Settings → Sources to read community reviews.")
         val config = state.configurations.firstOrNull { it.source == Source.HARDCOVER && it.enabled && !it.requiresVerification } ?: throw signIn
+        fun failed(failure: Exception) = SourceFailure((failure as? SourceFailure)?.kind ?: SourceFailure.Kind.NETWORK, safeMessage(failure, Source.HARDCOVER))
+        // A login that is missing or that Hardcover ended asks to connect, as a missing configuration does.
+        val token = try { secret(Source.HARDCOVER) } catch (cancelled: CancellationException) { throw cancelled }
+            catch (failure: Exception) { throw if ((failure as? SourceFailure)?.kind == SourceFailure.Kind.AUTHENTICATION) signIn else failed(failure) }
         val reviews = try {
             // The verified account's block list filters the reviews.
-            hardcover.reviews(secret(Source.HARDCOVER), book.id, config.accountId.toLong())
+            hardcover.reviews(token, book.id, config.accountId.toLong())
         }
         catch (cancelled: CancellationException) { throw cancelled }
-        catch (failure: Exception) { throw SourceFailure((failure as? SourceFailure)?.kind ?: SourceFailure.Kind.NETWORK, safeMessage(failure, Source.HARDCOVER)) }
+        catch (failure: Exception) { throw failed(failure) }
         // Reviews belong to the account that requested them, just like saved social data.
         mutations.withLock { if (generation != expected) throw signIn }
         reviews
