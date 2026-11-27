@@ -73,6 +73,7 @@ internal class FictionalLibraryReview(
         device.pressBack()
         compose.waitForIdle()
         compose.onNodeWithText("Back to shelf").remoteSelect()
+        captureDetailVariants()
 
         destination("Feed")
         compose.onNodeWithText("Reveal spoilers").focus()
@@ -154,6 +155,31 @@ internal class FictionalLibraryReview(
         finishCaptures("fictional")
     }
 
+    /**
+     * Details of a book read in print and on audio in two series, with its series list; of the
+     * current audiobook with its listening time; and of a book with no ratings or description.
+     * 29-series-popup already shows an unreleased book.
+     */
+    private fun captureDetailVariants() {
+        compose.onNodeWithContentDescription(PRINT_AND_AUDIO).remoteSelect()
+        capture("32-print-and-audio-details", hasTestTag("detail-fact-Format"))
+        compose.onNodeWithTag("detail-series").remoteSelect()
+        capture("33-series-list", hasTestTag("series-row-$GUIDES"))
+        device.pressBack()
+        compose.waitForIdle()
+        compose.onNodeWithText("Back to shelf").remoteSelect()
+
+        compose.onNodeWithContentDescription(CURRENT_READ).remoteSelect()
+        capture("34-audiobook-details", hasText("Length: 12 hr, 22 min"))
+        compose.onNodeWithText("Back to shelf").remoteSelect()
+
+        compose.onNodeWithContentDescription(UNRATED).remoteSelect()
+        compose.onNodeWithTag("rating-summary").assertDoesNotExist()
+        compose.onNodeWithText("About this book").assertDoesNotExist()
+        capture("35-no-ratings-details", hasTestTag("community-reviews"))
+        compose.onNodeWithText("Back to shelf").remoteSelect()
+    }
+
     private fun captureLargeTextScreens() {
         val previousPreferences = repository.state.value.preferences
         val previousScale = fontScale.floatValue
@@ -215,6 +241,12 @@ internal class FictionalLibraryReview(
         private const val FIRST_BOOK = "The Orchard at Night, Alex Rowan. Open details"
         /** Sample book 8, the current read that All books pins first. */
         private const val CURRENT_READ = "Winter in the Orchard, Alex Rowan. Open details"
+        /** Sample book 2, which the fixture makes a print and audio read in two series. */
+        private const val PRINT_AND_AUDIO = "A Field Guide to Elsewhere, Morgan Vale. Open details"
+        /** Sample book 3, which the fixture leaves with no ratings or description. */
+        private const val UNRATED = "The Last Lightkeeper, Sam River. Open details"
+        private const val GUIDES = 2L
+        private const val ATLASES = 3L
         private const val SPOILER_REVIEW = "The final chapter reveals why the orchard only blooms at night. A fictional spoiler used for this review."
         private const val MY_REVIEW = "Warm, thoughtful and beautifully paced. The town and its orchard stayed with me long after the last page. This is a fictional review."
     }
@@ -223,16 +255,26 @@ internal class FictionalLibraryReview(
         private val reader = Reader(42L, "morgan", "Morgan")
         private val alex = Reader(43L, "alex", "Alex")
         private val books = SampleLibrary.books.mapIndexed { index, book ->
-            if (index == 0) book.copy(genres = listOf("Fantasy", "Mystery", "Historical fiction", "Adventure", "Literary fiction"), communityRating = 4.23, ratingsCount = 1_240,
-                ratingDistribution = listOf(2, 5, 8, 12, 18, 105, 150, 260, 330, 350)) else book
+            when (index) {
+                0 -> book.copy(genres = listOf("Fantasy", "Mystery", "Historical fiction", "Adventure", "Literary fiction"), communityRating = 4.23, ratingsCount = 1_240,
+                    ratingDistribution = listOf(2, 5, 8, 12, 18, 105, 150, 260, 330, 350))
+                1 -> book.copy(format = "Both", seriesMemberships = listOf(
+                    SeriesMembership(ATLASES, "The Vale Atlases", 3.0, size = 4), SeriesMembership(GUIDES, "The Elsewhere Guides", 1.0, featured = true, size = 2)))
+                2 -> book.copy(personalRating = null, communityRating = null, ratingsCount = null, ratingDistribution = emptyList(), description = null)
+                else -> book
+            }
         }
+        /** Invented series for sample book 2, so details open the list of its series. */
+        private val guides = SeriesInfo(GUIDES, "The Elsewhere Guides", listOf(
+            SeriesInfo.SeriesBook(2, "A Field Guide to Elsewhere", 1.0, 2025), SeriesInfo.SeriesBook(302, "A Pocket Guide to Nowhere", 2.0, 2026)))
+        private val atlases = SeriesInfo(ATLASES, "The Vale Atlases", (1..4).map { SeriesInfo.SeriesBook(if (it == 3) 2L else 310L + it, if (it == 3) "A Field Guide to Elsewhere" else "Vale Atlas $it", it.toDouble(), 2020 + it) })
         /** Followed readers' copies never carry the owner's current-read status. */
         private val theirs = books.map { it.copy(isReading = false, progress = null, startedDate = null) }
         /** A fictional book two followed readers loved and the owner hasn't read, for Friends' Picks. */
         private val pick = Book(201, "The Lantern Archive", "Rae Linden", publicationYear = 2024, pageCount = 336, genres = listOf("Mystery"), communityRating = 4.1, isRead = true)
         override val state = MutableStateFlow(LibraryState(
             books = books,
-            series = mapOf(SampleLibrary.series.id to SampleLibrary.series),
+            series = listOf(SampleLibrary.series, guides, atlases).associateBy { it.id },
             sample = true,
             isLoading = false,
             preferences = Preferences(readerId = reader.id, appearance = Appearance.DARK, welcomeCompleted = true),

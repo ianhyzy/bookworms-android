@@ -109,7 +109,7 @@ internal class PrivateLibraryReview(
         }
         destination("My Shelf")
         awaitShelf(first)
-        captureSeries(first)
+        captureDetailVariants(first)
 
         updatePresentation(Appearance.LIGHT, 1f)
         focusShelf(first)
@@ -180,13 +180,55 @@ internal class PrivateLibraryReview(
         compose.onNodeWithText("Back to shelf").remoteSelect()
     }
 
-    /** Opens the series pop-up of the first shelf book in a series, moving to it with the D-pad because the row composes only visible covers. */
-    private fun captureSeries(first: Book?) {
+    /**
+     * Details variants from the first shelf book that has each: the series pop-up of a book in one
+     * series, the list of a book's series, a series pop-up with an unreleased book on the current
+     * book's page, a book read in print and on audio, an audiobook with a recorded length, and a
+     * book with no ratings or description.
+     */
+    private fun captureDetailVariants(first: Book?) {
+        val state = repository.state.value
+        val year = java.time.Year.now().value
+        captureShelfBook("private-14-series", "Private series pop-up", first, { state.shownSeries(it)?.let { shown -> shown.all.size == 1 && shown.opens } == true }) { book ->
+            compose.onNodeWithTag("detail-series").remoteSelect()
+            hasTestTag("series-book-${book.id}")
+        }
+        captureShelfBook("private-15-series-list", "Private series list", first, { (state.shownSeries(it)?.all?.size ?: 0) > 1 }) { book ->
+            compose.onNodeWithTag("detail-series").remoteSelect()
+            hasTestTag("series-row-${state.shownSeries(book)!!.membership.seriesId}")
+        }
+        // The pop-up starts on the current book's page of 14, so the unreleased book must share it.
+        fun unreleased(book: Book) = state.shownSeries(book)?.let { shown ->
+            shown.all.filter { shown.opens(it.seriesId) }.firstNotNullOfOrNull { membership ->
+                val books = shown.infos[membership.seriesId]?.books.orEmpty()
+                val page = books.indexOfFirst { it.id == book.id }.coerceAtLeast(0) / 14
+                books.withIndex().firstOrNull { (index, entry) -> (entry.releaseYear ?: 0) > year && index / 14 == page }?.let { membership.seriesId to it.value.id }
+            }?.takeIf { shown.opens }
+        }
+        captureShelfBook("private-16-series-unreleased", "Private series pop-up · unreleased book", first, { unreleased(it) != null }) { book ->
+            val (seriesId, entry) = unreleased(book)!!
+            compose.onNodeWithTag("detail-series").remoteSelect()
+            if (state.shownSeries(book)!!.all.size > 1) compose.onNodeWithTag("series-row-$seriesId").remoteSelect()
+            hasTestTag("series-book-$entry")
+        }
+        captureShelfBook("private-17-print-and-audio-details", "Private details · print and audio", first, { it.formatParts.size > 1 }) { hasTestTag("detail-fact-Format") }
+        captureShelfBook("private-18-audiobook-details", "Private details · audiobook length", first, { it.formatLabel == "Audiobook" && (it.audioSeconds ?: 0) > 0 }) { hasTestTag("detail-fact-Length") }
+        captureShelfBook("private-19-no-ratings-details", "Private details · no ratings or description", first,
+            { it.personalRating == null && it.communityRating == null && it.description.isNullOrBlank() }) { hasText("Back to shelf") }
+    }
+
+    /**
+     * Opens the details of the first shelf book that `matches`, moving to it with the D-pad because
+     * the row composes only visible covers, and captures the screen `show` opens there. A snapshot
+     * with no such book captures the shelf labeled unavailable, as the empty states do, so the
+     * sequence stays complete. Back then closes any dialog and the details.
+     */
+    private fun captureShelfBook(name: String, label: String, first: Book?, matches: (Book) -> Boolean, show: (Book) -> SemanticsMatcher) {
         val state = repository.state.value
         val shelf = LibraryRules.select(state.books, state.preferences)
-        val index = shelf.indexOfFirst { state.seriesOf(it)?.books.orEmpty().size > 1 }
+        val index = shelf.indexOfFirst(matches)
         if (first == null || index < 0) {
-            capture("private-14-series", "Private series unavailable · no shelf book in a series", shelfMatcher(first))
+            capture(name, "$label unavailable · no such shelf book", shelfMatcher(first))
             return
         }
         focusShelf(first)
@@ -194,11 +236,12 @@ internal class PrivateLibraryReview(
         compose.onNode(hasContentDescription(description(shelf[index])) and isFocused()).assertExists()
         device.pressDPadCenter()
         compose.waitForIdle()
-        compose.onNodeWithTag("detail-series").remoteSelect()
-        capture("private-14-series", "Private series pop-up", hasTestTag("series-book-${shelf[index].id}"))
-        device.pressBack()
-        compose.waitForIdle()
-        compose.onNodeWithText("Back to shelf").remoteSelect()
+        capture(name, label, show(shelf[index]))
+        // A series pop-up opened from the list takes three presses.
+        repeat(4) {
+            if (compose.onAllNodesWithText("Back to shelf").fetchSemanticsNodes().isNotEmpty()) { device.pressBack(); compose.waitForIdle() }
+        }
+        awaitShelf(first)
     }
 
     private fun assertSourceStatus(destination: Destination) {
