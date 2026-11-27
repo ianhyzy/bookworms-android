@@ -9,8 +9,6 @@
   "08-shared-reads.png",
   "09-written-review.png",
   "10-settings-sources.png",
-  "11-hardcover-qr.png",
-  "12-hardcover-entry.png",
   "14-settings-shelf.png",
   "15-settings-social.png",
   "16-settings-appearance.png",
@@ -21,7 +19,7 @@
   "23-large-text-drawer.png",
   "24-large-text-details.png",
   "25-large-text-settings.png",
-  "26-large-text-hardcover-qr.png",
+  "26-large-text-hardcover-link.png",
   "27-year-in-review.png",
   "28-friends-picks.png",
   "29-series-popup.png",
@@ -35,5 +33,13 @@
   "37-reconnect-sources.png",
   "38-feed-failed.png",
   "39-compare-no-readers.png",
-  "40-hardcover-link.png"
+  "40-hardcover-link.png",
+  "41-sources-after-disconnect.png",
+  "42-ambient-book-club.png",
+  "43-ambient-feed-spoiler.png",
+  "44-select-reader.png",
+  "45-welcome.png",
+  "46-example-shelf.png",
+  "47-example-settings.png",
+  "48-example-sign-in.png"
 ]

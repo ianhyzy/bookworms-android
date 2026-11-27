@@ -42,7 +42,7 @@ internal class PrivateLibraryReview(
             CompositionLocalProvider(
                 LocalAccessibilityPreferences provides AccessibilityPreferences(talkBack = false, animations = false),
                 LocalDensity provides Density(density.density, fontScale.floatValue),
-            ) { BookwormsApp(repository, artwork) }
+            ) { BookwormsApp(repository, artwork, FictionalHardcoverLink) }
         }
         val first = LibraryRules.select(fixture.books, repository.state.value.preferences).firstOrNull()
         awaitShelf(first)
@@ -311,7 +311,6 @@ private class PrivateFixtureRepository(fixture: PrivateReviewFixture) : LibraryR
             appearance = Appearance.DARK,
             enabledViews = BROWSING_VIEWS.toSet(),
         ),
-        sample = false,
         isLoading = false,
     ))
     override suspend fun initialize() = Unit
@@ -319,7 +318,7 @@ private class PrivateFixtureRepository(fixture: PrivateReviewFixture) : LibraryR
         if (manual) state.value = state.value.copy(message = "This private review is offline. Refresh the host fixture to load newer data.")
     }
     override suspend fun updatePreferences(preferences: Preferences) { state.value = state.value.copy(preferences = preferences.validated()) }
-    override suspend fun connectHardcover(token: String) = error("Private review cannot connect accounts")
+    override suspend fun connectHardcover(login: HardcoverLogin) = error("Private review cannot connect accounts")
     override suspend fun connectCwa(server: String, username: String, password: String) = error("Private review cannot connect accounts")
     override suspend fun setSourceEnabled(source: Source, enabled: Boolean) = Unit
     override suspend fun disconnect(source: Source) = Unit

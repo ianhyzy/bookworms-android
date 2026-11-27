@@ -50,6 +50,10 @@ The release build enables code and resource shrinking. Gradle signs it only when
 
 Follow [testing](TESTING.md) for the emulator matrix, real D-pad events, screen captures, Baseline Profile generation, and performance measurement. Profiles under `app/src/release/generated/baselineProfiles` are checked-in build inputs; regenerate them after material navigation or rendering changes. A successful build does not establish functional or physical-TV verification.
 
+## Example profile
+
+The owner's example profile is his real reading history, so it stays out of Git: `.gitignore` lists the repository-root `ExampleProfile/` folder. The app build copies `ExampleProfile/*.json` into the APK's assets under `ExampleProfile/` whenever the folder exists, and a build without `ExampleProfile/library-v1.json` doesn't offer **View example profile**. For a local build, export it with the Apple TV repository's script, `python3 -I scripts/export-example-profile.py --out ExampleProfile` in `tvos`, and copy that folder's `library-v1.json` and `cover-choices-v1.json` into this repository's `ExampleProfile/`. Android reads only those two files. Tests never read it; they use fictional profiles. Keep screenshots of it under the ignored `.local/`.
+
 ## Stable identifiers
 
 | Purpose | Identifier |
@@ -74,7 +78,7 @@ See [architecture](ARCHITECTURE.md) for module responsibilities and [privacy](PR
 - Use fixed read-only Hardcover queries and same-origin authenticated HTTPS requests for CWA. Account changes must invalidate stale responses, social caches, and protected artwork.
 - Focus movement, details, and ambient display consume prepared local artwork. Network requests and expensive decoding, sorting, and merging belong outside composable rendering and remote-input handlers.
 
-Automated tests use fictional libraries and fake network responses by default. Real source checks are separate, explicitly authorized read-only exercises through the normal credential UI or the [private preparation workflow](TESTING.md#private-library-review). Use [Hardcover setup](HARDCOVER_AUTHENTICATION.md) for the QR code, read scopes, and Google TV keyboard flow.
+Automated tests use fictional libraries and fake network responses by default. Real source checks are separate, explicitly authorized read-only exercises through the normal credential UI or the [private preparation workflow](TESTING.md#private-library-review). Use [Hardcover setup](HARDCOVER_AUTHENTICATION.md) for the sign-in card and read scopes.
 
 ## Work with a physical TV
 

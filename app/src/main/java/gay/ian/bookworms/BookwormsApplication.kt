@@ -6,6 +6,7 @@ import coil3.ImageLoader
 import coil3.SingletonImageLoader
 import gay.ian.bookworms.data.DefaultArtworkRepository
 import gay.ian.bookworms.data.DefaultLibraryRepository
+import gay.ian.bookworms.data.ExampleProfile
 import gay.ian.bookworms.data.HardcoverSession
 import gay.ian.bookworms.data.network.CwaClient
 import gay.ian.bookworms.data.network.HardcoverClient
@@ -41,5 +42,6 @@ class AppContainer(application: Application) {
         cwa = CwaClient(client),
         artwork = artwork,
         session = session,
+        exampleProfile = ExampleProfile.bundled(application.assets),
     )
 }

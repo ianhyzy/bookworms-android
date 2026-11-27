@@ -115,7 +115,7 @@ internal fun BookDetails(
     val seriesFocus = remember { FocusRequester() }
     val scope = rememberCoroutineScope()
     val hardcover = state.configurations.any { it.source == Source.HARDCOVER && it.enabled && !it.requiresVerification }
-    val offersReviews = state.sample || (Source.HARDCOVER in book.sources && hardcover)
+    val offersReviews = Source.HARDCOVER in book.sources && hardcover
     val openReviews = {
         if (reviews !is ReviewsState.Loading && reviews !is ReviewsState.Loaded) scope.launch {
             reviews = ReviewsState.Loading
@@ -186,10 +186,10 @@ internal fun BookDetails(
                 when (val current = reviews) {
                     ReviewsState.Idle -> Unit
                     ReviewsState.Loading -> item { Text("Loading reviews…", style = MaterialTheme.typography.bodyLarge) }
-                    is ReviewsState.Failed -> item { FocusableParagraph(current.message) }
+                    is ReviewsState.Failed -> item { Paragraph(current.message) }
                     is ReviewsState.Loaded -> {
                         item { Text("Reviews", style = MaterialTheme.typography.titleLarge, modifier = Modifier.semantics { heading() }) }
-                        if (current.reviews.isEmpty()) item { FocusableParagraph("No written reviews on Hardcover yet.") }
+                        if (current.reviews.isEmpty()) item { Paragraph("No written reviews on Hardcover yet.") }
                         items(current.reviews, key = { it.id }) { review -> ReviewCard(review, book, revealed, state, artwork) }
                     }
                 }
@@ -199,7 +199,7 @@ internal fun BookDetails(
                 }
                 if (description != null) {
                     item { Text("About this book", style = MaterialTheme.typography.titleLarge, modifier = Modifier.semantics { heading() }) }
-                    item { FocusableParagraph(description, Modifier.testTag("description-preview"), maxLines = 6, onOverflow = { truncated = it }, book = book) }
+                    item { Paragraph(description, Modifier.testTag("description-preview"), maxLines = 6, onOverflow = { truncated = it }, book = book) }
                     // The full text opens in its own dialog, so focus stays on Show more and returns there.
                     if (truncated) item {
                         Button(onClick = { reading = true }) { Text("Show more") }

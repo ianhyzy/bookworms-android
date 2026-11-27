@@ -5,6 +5,7 @@ import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import gay.ian.bookworms.data.DefaultLibraryRepository
+import gay.ian.bookworms.data.ExampleProfile
 import gay.ian.bookworms.data.HardcoverSession
 import gay.ian.bookworms.domain.*
 import kotlinx.coroutines.*
@@ -31,6 +32,10 @@ class RepositoryStorageTest {
     // Already offered Year in Review and Friends' Picks, so saving it does not add those views.
     private val shelfOnly = Preferences(enabledViews = setOf(Destination.SHELF), yearInReviewOffered = true, friendsPicksOffered = true)
     private val json = Json { encodeDefaults = true }
+    /** A fictional example profile, which the repository reads in place of the bundled one. */
+    private val example = ExampleProfile(listOf(Book(501, "The Moth Cartographer", "Wren Halloway", finishedDate = "2025-03-04", isRead = true)), emptyList())
+    /** Reads the example profile; replace it to fail or hold the read. */
+    private var readExample: suspend () -> ExampleProfile? = { example }
 
     @Before fun setup() = runBlocking {
         val context = ApplicationProvider.getApplicationContext<Context>()
@@ -42,14 +47,16 @@ class RepositoryStorageTest {
     }
     @After fun close() { database.close() }
     /** `exchange` spends a refresh token; by default every renewal fails as an ended login. */
-    private fun createRepository(exchange: suspend (String) -> HardcoverLogin = { throw SourceFailure(SourceFailure.Kind.AUTHENTICATION, "Fixture login ended") }) =
-        DefaultLibraryRepository(database, preferences, credentials, source,
+    private fun createRepository(
+        exampleProfile: (suspend () -> ExampleProfile?)? = { readExample() },
+        exchange: suspend (String) -> HardcoverLogin = { throw SourceFailure(SourceFailure.Kind.AUTHENTICATION, "Fixture login ended") },
+    ) = DefaultLibraryRepository(database, preferences, credentials, source,
             object : CwaGateway { override suspend fun library(server: String, username: String, password: String): List<Book> { cwaCalls++; return emptyList() } },
             artwork, now = { time }, session = HardcoverSession(credentials, exchange, now = { time },
-                revoke = { revoked += it }, scope = CoroutineScope(Dispatchers.Unconfined)))
+                revoke = { revoked += it }, scope = CoroutineScope(Dispatchers.Unconfined)), exampleProfile = exampleProfile)
 
     @Test fun communityReviewsCannotReturnAfterDisconnect() = runBlocking {
-        repository.connectHardcover("fixture")
+        repository.connectHardcover(HardcoverLogin("fixture"))
         val started = CompletableDeferred<Unit>()
         val release = CompletableDeferred<Unit>()
         source.beforeReviews = { started.complete(Unit); release.await() }
@@ -63,25 +70,72 @@ class RepositoryStorageTest {
     }
 
     @Test fun communityReviewsWithoutASavedLoginAskToConnect() = runBlocking {
-        repository.connectHardcover("fixture")
+        repository.connectHardcover(HardcoverLogin("fixture"))
         credentials.values.remove(Source.HARDCOVER)
         val failure = runCatching { repository.communityReviews(repository.state.value.books.first()) }.exceptionOrNull()
         assertTrue(failure is SourceFailure && failure.message!!.contains("to read community reviews"))
     }
 
-    @Test fun sampleSocialDataDoesNotPersistOrLeakIntoConnectedAccount() = runBlocking {
-        assertTrue(repository.state.value.sample)
-        assertEquals(SampleLibrary.reader.id, repository.state.value.preferences.readerId)
-        assertFalse(repository.state.value.social!!.activities.isEmpty())
+    @Test fun exampleProfileShowsInMemoryWithoutSocialDataUntilAConnectionEndsIt() = runBlocking {
+        assertTrue(repository.state.value.offersExample)
+        assertTrue(repository.state.value.books.isEmpty())
+        assertTrue(repository.showExample())
+        val shown = repository.state.value
+        assertTrue(shown.example)
+        assertFalse(shown.offersExample)
+        assertEquals(example.books, shown.books)
+        assertTrue(shown.preferences.welcomeCompleted)
+        assertNull(shown.social)
+        assertTrue(database.records().sources().isEmpty())
         assertNull(database.records().social())
-        repository.connectHardcover("fixture")
-        assertFalse(repository.state.value.sample)
-        assertNull(repository.state.value.social)
-        assertNull(repository.state.value.preferences.readerId)
-        assertEquals(0, source.socialCalls)
+        // It never syncs, and a second request changes nothing.
+        repository.refresh(manual = true)
+        assertFalse(repository.showExample())
+        assertEquals(0, source.libraryCalls + source.socialCalls)
+        repository.connectHardcover(HardcoverLogin("fixture"))
+        val connected = repository.state.value
+        assertFalse(connected.example)
+        assertFalse(connected.offersExample)
+        assertEquals(source.books, connected.books)
+        // Disconnecting offers the example again rather than restoring it.
+        repository.disconnect(Source.HARDCOVER)
+        assertFalse(repository.state.value.example)
+        assertTrue(repository.state.value.offersExample)
+        assertTrue(repository.state.value.books.isEmpty())
+    }
+
+    @Test fun exampleProfileThatCantBeReadDoesNotShow() = runBlocking {
+        readExample = { null }
+        assertFalse(repository.showExample())
+        assertFalse(repository.state.value.example)
+        assertTrue(repository.state.value.offersExample)
+    }
+
+    @Test fun buildsWithoutTheExampleProfileAndSavedSourcesDontOfferIt() = runBlocking {
+        val without = createRepository(exampleProfile = null).also { it.initialize() }
+        assertFalse(without.state.value.offersExample)
+        assertFalse(without.showExample())
+        // A saved source, even a turned-off one, rules the example out.
+        repository.connectHardcover(HardcoverLogin("fixture"))
+        repository.setSourceEnabled(Source.HARDCOVER, false)
+        assertFalse(repository.state.value.offersExample)
+        assertFalse(repository.showExample())
+    }
+
+    @Test fun aConnectionDuringTheExampleReadWins() = runBlocking {
+        val reading = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        readExample = { reading.complete(Unit); release.await(); example }
+        val shown = async(Dispatchers.IO) { repository.showExample() }
+        reading.await()
+        repository.connectHardcover(HardcoverLogin("fixture"))
+        release.complete(Unit)
+        assertFalse(shown.await())
+        assertFalse(repository.state.value.example)
+        assertEquals(source.books, repository.state.value.books)
     }
     @Test fun failedRefreshKeepsWholeSnapshotAndBacksOff() = runBlocking {
-        repository.connectHardcover("fixture")
+        repository.connectHardcover(HardcoverLogin("fixture"))
         val previous = repository.state.value.books
         time += DefaultLibraryRepository.FRESHNESS
         source.failure = SourceFailure(SourceFailure.Kind.RATE_LIMIT, "Do not display this request detail")
@@ -95,7 +149,7 @@ class RepositoryStorageTest {
         assertFalse(repository.state.value.message!!.contains("request detail"))
     }
     @Test fun foregroundFreshnessAndManualCooldownAreDifferent() = runBlocking {
-        repository.connectHardcover("fixture")
+        repository.connectHardcover(HardcoverLogin("fixture"))
         repository.refresh()
         assertEquals(1, source.libraryCalls)
         repository.refresh(manual = true)
@@ -103,7 +157,7 @@ class RepositoryStorageTest {
         assertEquals(2, source.libraryCalls)
     }
     @Test fun simultaneousRefreshesShareOneRequest() = runBlocking {
-        repository.connectHardcover("fixture")
+        repository.connectHardcover(HardcoverLogin("fixture"))
         time += DefaultLibraryRepository.FRESHNESS
         val started = CompletableDeferred<Unit>()
         val release = CompletableDeferred<Unit>()
@@ -119,7 +173,7 @@ class RepositoryStorageTest {
         assertEquals(2, source.libraryCalls)
     }
     @Test fun aReaderChangeDuringALibrarySyncKeepsTheSyncAndSyncsTheNewReader() = runBlocking {
-        repository.connectHardcover("fixture")
+        repository.connectHardcover(HardcoverLogin("fixture"))
         source.readers = listOf(Reader(8, "first"), Reader(9, "second"))
         val selection = shelfOnly.copy(enabledViews = setOf(Destination.SHELF, Destination.COMPARISON), readerId = 8)
         repository.updatePreferences(selection)
@@ -145,7 +199,7 @@ class RepositoryStorageTest {
         val started = CompletableDeferred<Unit>()
         val release = CompletableDeferred<Unit>()
         source.beforeRated = { reader -> if (reader == 8L && !started.isCompleted) { started.complete(Unit); release.await() } }
-        val connecting = async { runCatching { repository.connectHardcover("fixture") } }
+        val connecting = async { runCatching { repository.connectHardcover(HardcoverLogin("fixture")) } }
         started.await()
         repository.updatePreferences(selection.copy(readerId = 9))
         release.complete(Unit)
@@ -154,7 +208,7 @@ class RepositoryStorageTest {
         assertTrue(repository.state.value.social!!.readerBooks.containsKey(9))
     }
     @Test fun socialRequestThatRejectsTheLoginAsksToReconnect() = runBlocking {
-        repository.connectHardcover("fixture")
+        repository.connectHardcover(HardcoverLogin("fixture"))
         repository.updatePreferences(shelfOnly.copy(enabledViews = setOf(Destination.SHELF, Destination.FOLLOWING)))
         assertNotNull(repository.state.value.social)
         source.socialFailure = SourceFailure(SourceFailure.Kind.AUTHENTICATION, "private fixture detail")
@@ -163,7 +217,7 @@ class RepositoryStorageTest {
         assertTrue(repository.state.value.configurations.single().requiresVerification)
         assertNull(repository.state.value.social)
         assertFalse(repository.state.value.message!!.contains("private fixture detail"))
-        assertEquals("fixture", credentials.values[Source.HARDCOVER])
+        assertEquals(HardcoverLogin("fixture").encoded(), credentials.values[Source.HARDCOVER])
         // The source now skips syncs until the same account reconnects.
         val calls = source.libraryCalls
         time += DefaultLibraryRepository.FRESHNESS
@@ -171,7 +225,7 @@ class RepositoryStorageTest {
         assertEquals(calls, source.libraryCalls)
     }
     @Test fun disconnectCancelsOldRefreshWithoutRepopulatingAccount() = runBlocking {
-        repository.connectHardcover("fixture")
+        repository.connectHardcover(HardcoverLogin("fixture"))
         time += DefaultLibraryRepository.FRESHNESS
         val started = CompletableDeferred<Unit>()
         source.beforeLibrary = { started.complete(Unit); awaitCancellation() }
@@ -184,7 +238,7 @@ class RepositoryStorageTest {
         assertTrue(Source.HARDCOVER in artwork.invalidated)
     }
     @Test fun disconnectStopsABlockedSocialRequestAndTheRefreshQueuedBehindIt() = runBlocking {
-        repository.connectHardcover("fixture")
+        repository.connectHardcover(HardcoverLogin("fixture"))
         repository.updatePreferences(shelfOnly.copy(enabledViews = setOf(Destination.SHELF, Destination.COMPARISON), readerId = 8))
         val started = CompletableDeferred<Unit>()
         val stopped = CompletableDeferred<Unit>()
@@ -208,11 +262,45 @@ class RepositoryStorageTest {
         assertEquals(listOf("fixture-refresh-1"), revoked)
         assertTrue(Source.HARDCOVER in artwork.invalidated)
         assertTrue(repository.state.value.configurations.isEmpty())
-        // With no source left, the published state shows the sample library and its reader; the saved choice is cleared.
-        assertTrue(repository.state.value.sample)
+        // With no source left, the example profile is offered again; the saved reader is cleared.
+        assertTrue(repository.state.value.offersExample)
         assertNull(preferences.preferences.value.readerId)
     }
-    @Test fun linksTheTvNoLongerKeepsAreRevokedButPersonalTokensNeverAre() = runBlocking {
+    @Test fun syncsPassTheAccountsLastBooksSoTheirCoversStay() = runBlocking {
+        repository.connectHardcover(HardcoverLogin("fixture"))
+        assertEquals(listOf(emptyList<Book>()), source.previousLibraries)
+        time += DefaultLibraryRepository.FRESHNESS
+        repository.refresh()
+        assertEquals(source.books.map { it.id }, source.previousLibraries.last().map { it.id })
+        assertEquals(source.books.map { it.coverUrl }, source.previousLibraries.last().map { it.coverUrl })
+    }
+    @Test fun keptCoversStayWithTheirOwnAccount() = runBlocking {
+        // Another account replacing a saved one, whose snapshot is still there, starts without its covers, as on tvOS.
+        repository.connectHardcover(HardcoverLogin("fixture"))
+        source.reader = Reader(99, "another")
+        repository.connectHardcover(HardcoverLogin("fixture-another"))
+        assertEquals(emptyList<Book>(), source.previousLibraries.last())
+        // So does a connection that ends the example profile, whose covers are never the account's.
+        repository.disconnect(Source.HARDCOVER)
+        readExample = { ExampleProfile(listOf(Book(501, "The Moth Cartographer", coverUrl = "https://covers.test/moth.jpg", isRead = true)), emptyList()) }
+        assertTrue(repository.showExample())
+        repository.connectHardcover(HardcoverLogin("fixture"))
+        assertEquals(emptyList<Book>(), source.previousLibraries.last())
+    }
+    @Test fun endingTheExampleForgetsTheYearAndShelfFilterItsCoversFollowed() = runBlocking {
+        val newer = Book(1, "Fictional newer book", "Rae Linden", finishedDate = "2025-05-01", isRead = true)
+        val older = Book(2, "Fictional older book", "Wren Halloway", finishedDate = "2024-05-01", isRead = true)
+        source.books = listOf(newer, older)
+        repository.updatePreferences(shelfOnly.copy(enabledViews = setOf(Destination.SHELF, Destination.YEAR_IN_REVIEW), count = 1))
+        readExample = { ExampleProfile(listOf(Book(501, "The Moth Cartographer", "Wren Halloway", finishedDate = "2024-03-04", isRead = true)), emptyList()) }
+        assertTrue(repository.showExample())
+        repository.filterShelf(ShelfFilter.Author("Wren Halloway"))
+        repository.selectReviewYear(2024)
+        repository.connectHardcover(HardcoverLogin("fixture"))
+        // The one-book shelf and the latest year hold only the newer book; the example's author and year would add the older one.
+        assertEquals(listOf(newer.id), artwork.prepared.last().map { it.id }.filter { it in setOf(newer.id, older.id) })
+    }
+    @Test fun linksTheTvNoLongerKeepsAreRevoked() = runBlocking {
         repository.connectHardcover(HardcoverLogin("fixture-access-1", "fixture-refresh-1", time + 7 * DAY))
         assertTrue(revoked.isEmpty())
         // Reconnecting the same account replaces the saved link.
@@ -220,10 +308,6 @@ class RepositoryStorageTest {
         assertEquals(listOf("fixture-refresh-1"), revoked)
         repository.disconnect(Source.HARDCOVER)
         assertEquals(listOf("fixture-refresh-1", "fixture-refresh-2"), revoked)
-        // A personal access token may be used elsewhere, so neither replacing nor disconnecting it revokes anything.
-        repository.connectHardcover("fixture-personal-token")
-        repository.disconnect(Source.HARDCOVER)
-        assertEquals(2, revoked.size)
         // A link whose sync fails is never installed, so nothing keeps it.
         source.failure = SourceFailure(SourceFailure.Kind.NETWORK, "Fixture offline")
         try { repository.connectHardcover(HardcoverLogin("fixture-access-3", "fixture-refresh-3", time + 7 * DAY)); fail("Expected the connection to fail") }
@@ -270,7 +354,7 @@ class RepositoryStorageTest {
     }
 
     @Test fun vaultThatStaysUnreadableAsksToReconnectAndTheNewLoginReplacesIt() = runBlocking {
-        repository.connectHardcover("fixture")
+        repository.connectHardcover(HardcoverLogin("fixture"))
         credentials.readFailure = java.io.IOException("Fictional vault failure")
         time += DefaultLibraryRepository.FRESHNESS
         repository.refresh()
@@ -280,11 +364,11 @@ class RepositoryStorageTest {
         time += DefaultLibraryRepository.FAILURE_BACKOFF
         repository.refresh()
         assertTrue(repository.state.value.configurations.single().requiresVerification)
-        assertEquals("fixture", credentials.values[Source.HARDCOVER])
+        assertEquals(HardcoverLogin("fixture").encoded(), credentials.values[Source.HARDCOVER])
         // Reconnecting reads the old login for rollback; an unreadable one doesn't stop the new login.
-        repository.connectHardcover("same fixture")
+        repository.connectHardcover(HardcoverLogin("same fixture"))
         assertFalse(repository.state.value.configurations.single().requiresVerification)
-        assertEquals("same fixture", credentials.values[Source.HARDCOVER])
+        assertEquals(HardcoverLogin("same fixture").encoded(), credentials.values[Source.HARDCOVER])
         // The new login starts a new count, so one failed read doesn't ask again.
         credentials.readFailure = java.io.IOException("Fictional vault failure")
         time += DefaultLibraryRepository.FRESHNESS
@@ -292,7 +376,7 @@ class RepositoryStorageTest {
         assertFalse(repository.state.value.configurations.single().requiresVerification)
     }
     @Test fun socialSyncAsksToReconnectWhenTheVaultStaysUnreadable() = runBlocking {
-        repository.connectHardcover("fixture")
+        repository.connectHardcover(HardcoverLogin("fixture"))
         repository.updatePreferences(shelfOnly.copy(enabledViews = setOf(Destination.SHELF, Destination.FOLLOWING)))
         assertNotNull(repository.state.value.social)
         credentials.readFailure = java.io.IOException("Fictional vault failure")
@@ -304,7 +388,7 @@ class RepositoryStorageTest {
         repository.refresh(socialOnly = true)
         assertTrue(repository.state.value.configurations.single().requiresVerification)
         assertNull(repository.state.value.social)
-        assertEquals("fixture", credentials.values[Source.HARDCOVER])
+        assertEquals(HardcoverLogin("fixture").encoded(), credentials.values[Source.HARDCOVER])
     }
     @Test fun socialSyncAsksToReconnectWhenHardcoverEndedTheLogin() = runBlocking {
         val renewing = createRepository()
@@ -318,7 +402,7 @@ class RepositoryStorageTest {
         assertEquals(saved, credentials.values[Source.HARDCOVER])
     }
     @Test fun loginNeedingVerificationReconnectsOnlyItsOwnAccount() = runBlocking {
-        repository.connectHardcover("fixture")
+        repository.connectHardcover(HardcoverLogin("fixture"))
         // The saved login now belongs to another reader, so sync marks the source for verification.
         source.reader = Reader(99, "different")
         repository.refresh(manual = true)
@@ -332,22 +416,22 @@ class RepositoryStorageTest {
         assertTrue(repository.state.value.configurations.single().requiresVerification)
         source.reader = Reader(99, "different")
         // The sign-in shows the connection's own failure where the reader asked to connect.
-        val mismatch = try { repository.connectHardcover("different fixture"); null } catch (failure: SourceFailure) { failure }
+        val mismatch = try { repository.connectHardcover(HardcoverLogin("different fixture")); null } catch (failure: SourceFailure) { failure }
         assertTrue("Expected account mismatch", mismatch?.message.orEmpty().contains("different account"))
         assertEquals("7", repository.state.value.configurations.single().accountId)
         source.reader = Reader(7, "same")
-        repository.connectHardcover("same fixture")
+        repository.connectHardcover(HardcoverLogin("same fixture"))
         assertFalse(repository.state.value.configurations.single().requiresVerification)
     }
     @Test fun socialIsFetchedOnlyWhenEnabled() = runBlocking {
-        repository.connectHardcover("fixture")
+        repository.connectHardcover(HardcoverLogin("fixture"))
         assertEquals(0, source.socialCalls)
         repository.updatePreferences(shelfOnly.copy(enabledViews = setOf(Destination.SHELF, Destination.FOLLOWING)))
         assertEquals(2, source.socialCalls)
         assertNotNull(repository.state.value.social)
     }
     @Test fun changedAccountDuringRefreshRequiresReconnectAndSkipsSocial() = runBlocking {
-        repository.connectHardcover("fixture")
+        repository.connectHardcover(HardcoverLogin("fixture"))
         val before = repository.state.value.books
         source.reader = Reader(99, "unexpected")
         time += DefaultLibraryRepository.FRESHNESS
@@ -358,7 +442,7 @@ class RepositoryStorageTest {
         assertNull(repository.state.value.social)
     }
     @Test fun permissionRevocationDropsPreviouslyCachedSocialData() = runBlocking {
-        repository.connectHardcover("fixture")
+        repository.connectHardcover(HardcoverLogin("fixture"))
         repository.updatePreferences(shelfOnly.copy(enabledViews = setOf(Destination.SHELF, Destination.FOLLOWING)))
         assertNotNull(repository.state.value.social)
         source.socialFailure = SourceFailure(SourceFailure.Kind.PERMISSION, "private response detail")
@@ -372,24 +456,24 @@ class RepositoryStorageTest {
         assertNull(repository.state.value.social)
     }
     @Test fun failedReplacementPreservesPreviousAccountAndCredentials() = runBlocking {
-        repository.connectHardcover("fixture")
+        repository.connectHardcover(HardcoverLogin("fixture"))
         source.failure = SourceFailure(SourceFailure.Kind.AUTHENTICATION, "private fixture detail")
         source.reader = Reader(99, "replacement")
-        try { repository.connectHardcover("replacement fixture"); fail("Expected connection failure") }
+        try { repository.connectHardcover(HardcoverLogin("replacement fixture")); fail("Expected connection failure") }
         catch (failure: SourceFailure) { assertFalse(failure.message!!.contains("private fixture detail")) }
         assertEquals("7", repository.state.value.configurations.single().accountId)
-        assertEquals("fixture", credentials.read(Source.HARDCOVER))
+        assertEquals(HardcoverLogin("fixture").encoded(), credentials.read(Source.HARDCOVER))
     }
     @Test fun cancellationWhileReadingTheOldLoginStopsTheReplacement() = runBlocking {
-        repository.connectHardcover("fixture")
+        repository.connectHardcover(HardcoverLogin("fixture"))
         credentials.readFailure = CancellationException("Fictional cancellation")
-        try { repository.connectHardcover("same fixture"); fail("Expected cancellation") }
+        try { repository.connectHardcover(HardcoverLogin("same fixture")); fail("Expected cancellation") }
         catch (_: CancellationException) { }
-        assertEquals("fixture", credentials.values[Source.HARDCOVER])
+        assertEquals(HardcoverLogin("fixture").encoded(), credentials.values[Source.HARDCOVER])
         assertFalse(repository.state.value.configurations.single().requiresVerification)
     }
     @Test fun unfollowedReaderIsRemovedFromSelectionAndSocialSnapshots() = runBlocking {
-        repository.connectHardcover("fixture")
+        repository.connectHardcover(HardcoverLogin("fixture"))
         val selection = shelfOnly.copy(enabledViews = setOf(Destination.SHELF, Destination.COMPARISON), readerId = 8)
         repository.updatePreferences(selection)
         assertTrue(repository.state.value.social!!.readerBooks.containsKey(8))
@@ -401,7 +485,7 @@ class RepositoryStorageTest {
         assertTrue(repository.state.value.social!!.readerSyncedAt.isEmpty())
     }
     @Test fun comparisonViewsDefaultToTheFirstFollowedReader() = runBlocking {
-        repository.connectHardcover("fixture")
+        repository.connectHardcover(HardcoverLogin("fixture"))
         source.readers = listOf(Reader(8, "first"), Reader(9, "second"))
         repository.updatePreferences(shelfOnly.copy(enabledViews = setOf(Destination.SHELF, Destination.SHARED)))
         assertEquals(8L, repository.state.value.preferences.readerId)
@@ -409,7 +493,7 @@ class RepositoryStorageTest {
         assertTrue(repository.state.value.social!!.readerBooks.containsKey(8))
     }
     @Test fun ownerPhotoLoadsOnlyForTheVerifiedAccount() = runBlocking {
-        repository.connectHardcover("fixture")
+        repository.connectHardcover(HardcoverLogin("fixture"))
         repository.updatePreferences(shelfOnly.copy(enabledViews = setOf(Destination.SHELF, Destination.FOLLOWING)))
         assertEquals("https://images.test/owner.jpg", repository.state.value.owner?.avatarUrl)
         source.owner = Reader(99, "someone-else")
@@ -418,7 +502,7 @@ class RepositoryStorageTest {
         assertNull(repository.state.value.owner)
     }
     @Test fun theSavedProfileOutlivesARejectedLoginAndRelaunchUntilDisconnect() = runBlocking {
-        repository.connectHardcover("fixture")
+        repository.connectHardcover(HardcoverLogin("fixture"))
         repository.updatePreferences(shelfOnly.copy(enabledViews = setOf(Destination.SHELF, Destination.FOLLOWING)))
         source.failure = SourceFailure(SourceFailure.Kind.AUTHENTICATION, "private fixture detail")
         time += DefaultLibraryRepository.FRESHNESS
@@ -437,7 +521,7 @@ class RepositoryStorageTest {
         assertFalse(repository.state.value.hardcoverNeedsReconnect)
     }
     @Test fun readerSelectionCancelsOldResponseBeforePublishing() = runBlocking {
-        repository.connectHardcover("fixture")
+        repository.connectHardcover(HardcoverLogin("fixture"))
         source.readers = listOf(Reader(8, "old"), Reader(9, "new"))
         val started = CompletableDeferred<Unit>()
         source.beforeRated = { reader -> if (reader == 8L) { started.complete(Unit); awaitCancellation() } }
@@ -451,7 +535,7 @@ class RepositoryStorageTest {
         assertTrue(repository.state.value.social!!.readerBooks.containsKey(9))
     }
     @Test fun feedFailureDoesNotBlockComparisonLibraries() = runBlocking {
-        repository.connectHardcover("fixture")
+        repository.connectHardcover(HardcoverLogin("fixture"))
         source.activitiesFailure = SourceFailure(SourceFailure.Kind.NETWORK, "private fixture detail")
         repository.updatePreferences(Preferences(readerId = 8))
         val state = repository.state.value
@@ -468,7 +552,7 @@ class RepositoryStorageTest {
         assertEquals(listOf(7L, 8L), source.ratedCalls)
     }
     @Test fun deniedFeedDoesNotRemovePermittedComparisonData() = runBlocking {
-        repository.connectHardcover("fixture")
+        repository.connectHardcover(HardcoverLogin("fixture"))
         repository.updatePreferences(Preferences(readerId = 8))
         source.activitiesFailure = SourceFailure(SourceFailure.Kind.PERMISSION, "private fixture detail")
         time += DefaultLibraryRepository.FRESHNESS
@@ -483,7 +567,7 @@ class RepositoryStorageTest {
         assertFalse(state.socialLoadFailed)
     }
     @Test fun deniedReaderLibrarySavesAsEmptyWithoutAMessage() = runBlocking {
-        repository.connectHardcover("fixture")
+        repository.connectHardcover(HardcoverLogin("fixture"))
         repository.updatePreferences(Preferences(readerId = 8))
         assertFalse(repository.state.value.social!!.readerBooks[8]!!.isEmpty())
         source.ratedFailures[8] = SourceFailure(SourceFailure.Kind.PERMISSION, "private fixture detail")
@@ -501,7 +585,7 @@ class RepositoryStorageTest {
         assertEquals(calls, source.ratedCalls.size)
     }
     @Test fun friendsPicksSyncsUpToTenReadersAndTurningItOffPrunesThemWithoutADownload() = runBlocking {
-        repository.connectHardcover("fixture")
+        repository.connectHardcover(HardcoverLogin("fixture"))
         source.readers = (8L..19L).map { Reader(it, "reader$it") }
         val views = setOf(Destination.SHELF, Destination.COMPARISON, Destination.FRIENDS_PICKS)
         repository.updatePreferences(shelfOnly.copy(enabledViews = views, readerId = 8))
@@ -520,7 +604,7 @@ class RepositoryStorageTest {
         assertTrue(repository.state.value.social!!.readerSyncedAt.isEmpty())
     }
     @Test fun picksOnlyReaderKeepsHighRatingsAndComparisonDownloadsItsFullLibrary() = runBlocking {
-        repository.connectHardcover("fixture")
+        repository.connectHardcover(HardcoverLogin("fixture"))
         source.rated = listOf(
             RatedBook(Book(1, "Fictional loved book"), rating = 4.5, review = Review("A fictional review.")),
             RatedBook(Book(2, "Fictional middling book"), rating = 3.0),
@@ -538,7 +622,7 @@ class RepositoryStorageTest {
         assertTrue(full.pickOnlyReaders.isEmpty())
     }
     @Test fun pickReaderFailureClearsWhenThatReaderLeavesTheSyncedSet() = runBlocking {
-        repository.connectHardcover("fixture")
+        repository.connectHardcover(HardcoverLogin("fixture"))
         source.readers = listOf(Reader(8, "kept"), Reader(9, "unfollowed"))
         source.ratedFailures[9] = SourceFailure(SourceFailure.Kind.NETWORK, "private fixture detail")
         repository.updatePreferences(shelfOnly.copy(enabledViews = setOf(Destination.SHELF, Destination.FRIENDS_PICKS)))
@@ -550,7 +634,7 @@ class RepositoryStorageTest {
         assertTrue(repository.state.value.socialFailures.isEmpty())
     }
     @Test fun failedIgnoredShelfFailsTheOwnLibraryInsteadOfReadingAsEmpty() = runBlocking {
-        repository.connectHardcover("fixture")
+        repository.connectHardcover(HardcoverLogin("fixture"))
         source.ignoredFailure = SourceFailure(SourceFailure.Kind.NETWORK, "private fixture detail")
         repository.updatePreferences(shelfOnly.copy(enabledViews = setOf(Destination.SHELF, Destination.FRIENDS_PICKS)))
         // Reader 8 rated book 1 highly, but without the Ignored shelf no pick can show.
@@ -574,7 +658,7 @@ class RepositoryStorageTest {
     @Test fun failedSeriesRequestKeepsTheSameAccountsSeriesQuietly() = runBlocking {
         source.books = listOf(Book(1, "Fictional series book", isRead = true, seriesMemberships = listOf(SeriesMembership(5, "Fictional cycle", 1.0))))
         source.series = listOf(SeriesInfo(5, "Fictional cycle", listOf(SeriesInfo.SeriesBook(1, "Fictional series book", 1.0), SeriesInfo.SeriesBook(2, "Fictional sequel", 2.0))))
-        repository.connectHardcover("fixture")
+        repository.connectHardcover(HardcoverLogin("fixture"))
         assertEquals(setOf(5L), repository.state.value.series.keys)
         source.seriesFailure = SourceFailure(SourceFailure.Kind.NETWORK, "private fixture detail")
         time += DefaultLibraryRepository.FRESHNESS
@@ -586,11 +670,11 @@ class RepositoryStorageTest {
         assertEquals(source.series, restarted.state.value.series.values.toList())
         // Another account never inherits the previous account's series.
         source.reader = Reader(99, "another")
-        repository.connectHardcover("another fixture")
+        repository.connectHardcover(HardcoverLogin("another fixture"))
         assertTrue(repository.state.value.series.isEmpty())
     }
     @Test fun newReaderDoesNotInheritPreviousReadersFailureBackoff() = runBlocking {
-        repository.connectHardcover("fixture")
+        repository.connectHardcover(HardcoverLogin("fixture"))
         source.readers = listOf(Reader(8, "old"), Reader(9, "new"))
         source.ratedFailures[8] = SourceFailure(SourceFailure.Kind.NETWORK, "private fixture detail")
         val selection = shelfOnly.copy(enabledViews = setOf(Destination.SHELF, Destination.COMPARISON, Destination.SHARED), readerId = 8)
@@ -604,7 +688,7 @@ class RepositoryStorageTest {
         assertTrue(state.socialFailures.isEmpty())
     }
     @Test fun failedReaderRefreshPreservesCompleteSharedLibrary() = runBlocking {
-        repository.connectHardcover("fixture")
+        repository.connectHardcover(HardcoverLogin("fixture"))
         repository.updatePreferences(Preferences(readerId = 8))
         val before = repository.state.value.social!!.readerBooks[8]
         source.ratedFailures[8] = SourceFailure(SourceFailure.Kind.INVALID_DATA, "private fixture detail")
@@ -668,7 +752,7 @@ class RepositoryStorageTest {
         assertEquals(payload, database.records().social()!!.payload)
     }
     @Test fun largeLibraryAndSocialSnapshotsSurviveOfflineRestart() = runBlocking {
-        repository.connectHardcover("fixture")
+        repository.connectHardcover(HardcoverLogin("fixture"))
         val books = (1..320).map { Book(it.toLong(), "Fictional book $it", description = "Sample text. ".repeat(1_600), isRead = true) }
         val snapshot = SourceSnapshot(Source.HARDCOVER, "7", books, time)
         val row = database.records().sources().single()
@@ -700,7 +784,9 @@ class RepositoryStorageTest {
     private class FakeArtwork : ArtworkRepository {
         val invalidated = mutableListOf<Source>()
         var beforePrepare: suspend (List<SourceConfiguration>) -> Unit = {}
-        override suspend fun prepare(books: List<Book>, configurations: List<SourceConfiguration>) { beforePrepare(configurations) }
+        /** The books of each preparation, in order. */
+        val prepared = mutableListOf<List<Book>>()
+        override suspend fun prepare(books: List<Book>, configurations: List<SourceConfiguration>) { prepared += books; beforePrepare(configurations) }
         override fun cachedPath(book: Book, configurations: List<SourceConfiguration>): String? = null
         override suspend fun invalidate(source: Source) { invalidated += source }
     }
@@ -716,7 +802,7 @@ class RepositoryStorageTest {
         val ratedFailures = mutableMapOf<Long, Exception>()
         var readers = listOf(Reader(8, "reader"))
         var rated = listOf(RatedBook(Book(1, "Fictional shared book"), rating = 4.0))
-        var books = listOf(Book(1, "Fictional test book", isRead = true))
+        var books = listOf(Book(1, "Fictional test book", coverUrl = "https://covers.test/fictional.jpg", isRead = true))
         var series = emptyList<SeriesInfo>()
         var seriesFailure: Exception? = null
         var beforeReviews: suspend () -> Unit = {}
@@ -729,9 +815,12 @@ class RepositoryStorageTest {
         override suspend fun verify(token: String) = reader
         /** The token each library request used. */
         val libraryTokens = mutableListOf<String>()
-        override suspend fun library(token: String): List<Book> {
+        /** The previous books each library request passed, whose covers stay. */
+        val previousLibraries = mutableListOf<List<Book>>()
+        override suspend fun library(token: String, previous: List<Book>): List<Book> {
             libraryCalls++
             libraryTokens += token
+            previousLibraries += previous
             beforeLibrary()
             failure?.let { throw it }
             return books

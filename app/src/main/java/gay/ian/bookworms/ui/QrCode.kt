@@ -27,9 +27,6 @@ import kotlin.math.floor
 /** Hardcover's device-link page, where a reader enters the sign-in code. */
 internal const val HARDCOVER_LINK_PAGE = "https://hardcover.app/link"
 
-/** Hardcover's page for creating a personal access token. */
-internal const val HARDCOVER_API_PAGE = "https://hardcover.app/account/api"
-
 /** A reader's Hardcover profile, or `null` when `username` cannot be one: 1 to 40 letters, digits, `_`, `.`, or `-`. */
 internal fun hardcoverProfileUrl(username: String?) = username?.takeIf { USERNAME.matches(it) }?.let { "https://hardcover.app/@$it" }
 

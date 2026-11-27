@@ -104,8 +104,6 @@ class HardcoverSession(
     /**
      * Ends `refreshToken`'s login at Hardcover in [scope] without waiting. A failure, for example
      * offline, is ignored and not retried: the reader can still remove the TV on Hardcover's site.
-     * Only links have refresh tokens; a personal access token is never revoked, since the reader
-     * may use it elsewhere.
      */
     fun revokeLater(refreshToken: String) {
         scope.launch {

@@ -102,7 +102,9 @@ object PrivateHardcoverFixtureTool {
             val bytes = process.inputStream.use { readBounded(it, 8193) }
             try {
                 if (bytes.size > 8192) abort("INVALID_SECRET_LENGTH")
-                return HardcoverClient.normalizeToken(bytes.toString(Charsets.UTF_8))
+                // Hardcover's API page shows a personal access token after "Bearer ".
+                val token = bytes.toString(Charsets.UTF_8).trim().let { if (it.startsWith("bearer ", true)) it.substring(7).trim() else it }
+                return HardcoverClient.headerSafeToken(token) ?: abort("INVALID_SECRET")
             } finally { bytes.fill(0) }
         } finally {
             if (process.isAlive) process.destroyForcibly()
@@ -116,7 +118,7 @@ object PrivateHardcoverFixtureTool {
         val warnings = mutableListOf<String>()
         val client = HardcoverClient()
         val owner = client.verify(token)
-        val books = client.library(token)
+        val books = client.library(token, emptyList())
         val preparedAt = System.currentTimeMillis()
         println("Private Hardcover fixture: verified account and loaded ${books.size} library books.")
         // The drawer's photo and name, which the app saves with the account; only the verified account's profile is kept.

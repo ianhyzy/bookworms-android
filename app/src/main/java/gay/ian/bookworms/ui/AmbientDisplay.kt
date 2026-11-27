@@ -39,7 +39,7 @@ internal fun AmbientScreen(state: LibraryState, model: BookwormsViewModel, canSt
     Row(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(48.dp)) {
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(20.dp)) {
             Text("Ambient mode", style = MaterialTheme.typography.headlineMedium)
-            FocusableParagraph("Shows books from the views you choose here and changes them every minute. Press a direction, Select, or Back to return. Reviews with spoilers stay hidden, and TalkBack turns ambient mode off.")
+            Paragraph("Shows books from the views you choose here and changes them every minute. Press a direction, Select, or Back to return. TalkBack turns ambient mode off.")
             Button(onClick = start, enabled = canStart) {
                 Icon(Icons.Default.PlayArrow, contentDescription = null, Modifier.size(18.dp))
                 Spacer(Modifier.width(6.dp))
@@ -56,11 +56,11 @@ internal fun AmbientScreen(state: LibraryState, model: BookwormsViewModel, canSt
                     model.preferences { it.copy(ambientViews = if (included) it.ambientDestinations - view else it.ambientDestinations + view) }
                 }
             }
-            ChoiceRow("Switch views every", listOf(5, 10, 15), prefs.viewMinutes, { "$it minutes" }) { choice -> model.preferences { it.copy(viewMinutes = choice) } }
-            ChoiceRow("Stop after", listOf(30, 60, 120, 0), prefs.sessionMinutes, { if (it == 0) "Until stopped" else if (it < 60) "$it minutes" else "${it / 60} hour${if (it > 60) "s" else ""}" }) { choice -> model.preferences { it.copy(sessionMinutes = choice) } }
-            ToggleRow("Show my Hardcover profile QR code", prefs.showsProfileCode, note = when {
+            ChoiceRow("View interval", listOf(5, 10, 15), prefs.viewMinutes, { "$it minutes" }) { choice -> model.preferences { it.copy(viewMinutes = choice) } }
+            ChoiceRow("Session length", listOf(30, 60, 120, 0), prefs.sessionMinutes, { if (it == 0) "Until stopped" else if (it < 60) "$it minutes" else "${it / 60} hour${if (it > 60) "s" else ""}" }) { choice -> model.preferences { it.copy(sessionMinutes = choice) } }
+            ToggleRow("Show a QR code for my Hardcover profile", prefs.showsProfileCode, note = when {
                 hardcoverProfileUrl(state.owner?.username) != null -> "Guests can scan it to find you on Hardcover. It appears in ambient mode and the screensaver."
-                state.sample -> "Connect Hardcover to show your profile."
+                state.configurations.isEmpty() -> "Connect Hardcover to show your profile."
                 else -> "Appears after Bookworms loads your Hardcover profile, which needs Feed, Compare Shelves, Book Club, or Friends' Picks turned on."
             }) { model.preferences { it.copy(showsProfileCode = !it.showsProfileCode) } }
         }
@@ -82,7 +82,7 @@ internal fun AmbientDisplay(state: LibraryState, data: DisplayCollections, artwo
     // content change, instead of animating every frame. The screen is static between changes.
     val step = DRIFT_STEPS[minute % DRIFT_STEPS.size]
     val owner = state.owner?.username
-    val profile = if (state.preferences.showsProfileCode && !state.sample) hardcoverProfileUrl(owner) else null
+    val profile = if (state.preferences.showsProfileCode) hardcoverProfileUrl(owner) else null
     LaunchedEffect(Unit) { focus.requestFocus() }
     LaunchedEffect(started, state.preferences.sessionMinutes) {
         while (true) {
@@ -99,7 +99,6 @@ internal fun AmbientDisplay(state: LibraryState, data: DisplayCollections, artwo
         // The profile code takes a strip on the right, so it never covers a shelf or caption.
         Column(Modifier.fillMaxSize().padding(start = 48.dp, end = if (profile != null) 48.dp + PROFILE_CODE_SIZE + 32.dp else 48.dp, top = 32.dp, bottom = 32.dp)
             .offset { IntOffset(step.first.dp.roundToPx(), step.second.dp.roundToPx()) }, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            if (state.sample) Text("Fictional sample library", color = Color(0xFFBBAF9B), style = MaterialTheme.typography.labelMedium)
             when (destination) {
                 Destination.YEAR_IN_REVIEW -> data.years.firstOrNull()?.let { AmbientYear(it, state, artwork, minute, Modifier.weight(1f)) }
                 Destination.FOLLOWING -> {
@@ -112,7 +111,7 @@ internal fun AmbientDisplay(state: LibraryState, data: DisplayCollections, artwo
                                 Text(it.reader.name, color = Color(0xFFD9D0BF), style = MaterialTheme.typography.headlineSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 Text(it.summary, color = Color(0xFFD9D0BF), style = MaterialTheme.typography.bodyLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
                                 it.book?.let { book -> BookText(book.title, book, color = Color(0xFFD9D0BF), style = MaterialTheme.typography.titleLarge, maxLines = 2, overflow = TextOverflow.Ellipsis) }
-                                it.review?.let { review -> BookText(if (review.spoiler) "Review hidden because it contains spoilers" else review.text, it.book, color = Color(0xFFBBAF9B), style = MaterialTheme.typography.bodyMedium, maxLines = 3, overflow = TextOverflow.Ellipsis) }
+                                it.review?.let { review -> BookText(if (review.isHidden(state.revealsSpoilers(it.book))) SPOILER_TEXT else review.text, it.book, color = Color(0xFFBBAF9B), style = MaterialTheme.typography.bodyMedium, maxLines = 3, overflow = TextOverflow.Ellipsis) }
                             }
                         }
                     }
@@ -133,9 +132,9 @@ internal fun AmbientDisplay(state: LibraryState, data: DisplayCollections, artwo
                             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                                 BookText(it.book.title, it.book, color = Color(0xFFD9D0BF), style = MaterialTheme.typography.headlineSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
                                 Text(it.book.author, color = Color(0xFFBBAF9B), style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                                Text("You: ${it.mine.rating?.stars() ?: "Not rated"}", color = Color(0xFFD9D0BF))
-                                Text("${state.readerName() ?: "Reader"}: ${it.theirs.rating?.stars() ?: "Not rated"}", color = Color(0xFFD9D0BF), maxLines = 2, overflow = TextOverflow.Ellipsis)
-                                Text("Reviews remain hidden in display mode", color = Color(0xFFBBAF9B))
+                                val revealed = state.revealsSpoilers(it.book)
+                                AmbientReview("You", it.mine, it.book, revealed)
+                                AmbientReview(state.readerName() ?: "Reader", it.theirs, it.book, revealed)
                             }
                         }
                     }
@@ -170,6 +169,20 @@ internal fun AmbientDisplay(state: LibraryState, data: DisplayCollections, artwo
         // Dims everything beneath it, the covers and the white profile code included, which the
         // hand-picked text colors alone can't do.
         Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = .16f)))
+    }
+}
+
+/** One reader's rating and review of a Book Club book, as on tvOS; spoilers follow the spoiler setting. */
+@Composable
+private fun AmbientReview(name: String, read: RatedBook, book: Book, revealed: Boolean) {
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text("$name · ${read.rating?.stars() ?: "Not rated"}", color = Color(0xFFD9D0BF), maxLines = 1, overflow = TextOverflow.Ellipsis)
+        val review = read.review?.takeIf { it.text.isNotBlank() }
+        BookText(when {
+            review == null -> "No written review"
+            review.isHidden(revealed) -> SPOILER_TEXT
+            else -> review.text
+        }, book, color = Color(0xFFBBAF9B), style = MaterialTheme.typography.bodyMedium, maxLines = 5, overflow = TextOverflow.Ellipsis)
     }
 }
 
@@ -217,7 +230,8 @@ private fun OnThisDay(book: Book, year: Int, state: LibraryState, artwork: Artwo
             // Stars take the surrounding text color, which outside ambient mode can be dark.
             CompositionLocalProvider(LocalContentColor provides Color(0xFFD9D0BF)) {
                 Row(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text("You finished it", color = Color(0xFFBBAF9B), style = MaterialTheme.typography.bodyLarge)
+                    // The example profile's reading isn't the viewer's.
+                    Text(if (state.example) "Finished" else "You finished it", color = Color(0xFFBBAF9B), style = MaterialTheme.typography.bodyLarge)
                     book.personalRating?.let { StarRating(it, size = 22.dp) }
                 }
             }

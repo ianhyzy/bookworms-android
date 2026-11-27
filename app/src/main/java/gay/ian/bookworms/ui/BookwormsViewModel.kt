@@ -11,11 +11,13 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 /** Owns user operations without retaining activities or credential entry text. */
-class BookwormsViewModel(private val repository: LibraryRepository, private val linkGateway: HardcoverLinkGateway? = null) : ViewModel() {
+class BookwormsViewModel(private val repository: LibraryRepository, private val linkGateway: HardcoverLinkGateway) : ViewModel() {
     val library = repository.state
     private val mutableNotice = MutableStateFlow<String?>(null)
     /**
@@ -30,7 +32,6 @@ class BookwormsViewModel(private val repository: LibraryRepository, private val 
     private val mutableLink = MutableStateFlow<HardcoverLinkState?>(null)
     /** The visible device-link progress; the device code and approved token are never published. */
     val link = mutableLink.asStateFlow()
-    val canLink get() = linkGateway != null
     private var linkJob: Job? = null
     private val mutableReviewYear = MutableStateFlow<Int?>(null)
     /** The Year in Review year chosen this session; `null` shows the most recent year. */
@@ -50,12 +51,46 @@ class BookwormsViewModel(private val repository: LibraryRepository, private val 
         mutableFilterOrigin.value = origin
         action { repository.filterShelf(filter) }
     }
+    private val mutableOpeningExample = MutableStateFlow<ExampleEntry?>(null)
+    /** Where View example profile is loading the example, so that screen waits for its books. */
+    val openingExample = mutableOpeningExample.asStateFlow()
+    private val mutableExampleFailed = MutableStateFlow<ExampleEntry?>(null)
+    /**
+     * Where the latest View example profile couldn't open the profile. Only that screen says so, as
+     * tvOS's welcome and shelf each keep their own failure.
+     */
+    val exampleFailed = mutableExampleFailed.asStateFlow()
+    /**
+     * Shows the example profile; a connection that wins meanwhile doesn't count as a failure.
+     * `done` runs once when the read ends, whether or not the example shows.
+     */
+    fun showExample(entry: ExampleEntry, done: () -> Unit = {}) {
+        mutableExampleFailed.value = null
+        mutableOpeningExample.value = entry
+        action {
+            try { if (!repository.showExample() && library.value.books.isEmpty()) mutableExampleFailed.value = entry }
+            finally { mutableOpeningExample.value = null; done() }
+        }
+    }
     /** Loads community reviews on explicit request; failures surface as [SourceFailure]. */
     suspend fun communityReviews(book: Book) = repository.communityReviews(book)
     var displaying: Boolean = false
         private set
 
-    init { action { repository.initialize() } }
+    init {
+        action { repository.initialize() }
+        // The chosen year and shelf filter can name the example profile's books, so they go when it
+        // ends, as on tvOS; the repository forgets its own copies when it ends the example.
+        viewModelScope.launch {
+            library.map { it.example }.distinctUntilChanged().collect { shown ->
+                if (!shown) {
+                    mutableReviewYear.value = null
+                    mutableShelfFilter.value = null
+                    mutableFilterOrigin.value = null
+                }
+            }
+        }
+    }
 
     /** Starts the automatic sync, whose failures wait in Settings → Sources instead of a dialog. */
     fun foreground() { if (!displaying) action(reports = false) { repository.refresh() } }
@@ -74,29 +109,24 @@ class BookwormsViewModel(private val repository: LibraryRepository, private val 
     }
     fun enable(source: Source, enabled: Boolean) = action { repository.setSourceEnabled(source, enabled) }
     fun disconnect(source: Source) = action { repository.disconnect(source) }
-    fun hardcover(token: String, complete: () -> Unit) = exclusive {
-        repository.connectHardcover(token)
-        complete()
-    }
     /**
      * Requests a hardcover.app/link code and polls until the user approves, denies, or cancels.
-     * Expired codes are replaced automatically. Approval connects through the same verified path
-     * as a pasted token, as the one account operation in flight. Every failure, including one
-     * while connecting, ends on a status that offers a new code.
+     * Expired codes are replaced automatically. Approval connects the login as the one account
+     * operation in flight. Every failure, including one while connecting, ends on a status that
+     * offers a new code.
      */
     fun startHardcoverLink(complete: () -> Unit) {
-        val gateway = linkGateway ?: return
         linkJob?.cancel()
         linkJob = viewModelScope.launch {
             try {
                 while (true) {
                     mutableLink.value = HardcoverLinkState(null, "Requesting code…")
-                    val code = gateway.requestCode()
+                    val code = linkGateway.requestCode()
                     mutableLink.value = HardcoverLinkState(code.userCode, "Waiting for approval…", pageUrl = code.pageUrl)
                     var interval = code.intervalSeconds * 1000L
                     while (true) {
                         delay(interval)
-                        when (val outcome = gateway.poll(code.deviceCode)) {
+                        when (val outcome = linkGateway.poll(code.deviceCode)) {
                             LinkPoll.Pending -> continue
                             LinkPoll.SlowDown -> interval += 5_000
                             LinkPoll.Expired -> break
@@ -162,12 +192,15 @@ class BookwormsViewModel(private val repository: LibraryRepository, private val 
 
     companion object {
         private const val LINK_FAILED = "Hardcover could not be linked. Select New code to try again."
-        fun factory(repository: LibraryRepository, link: HardcoverLinkGateway?) = object : ViewModelProvider.Factory {
+        fun factory(repository: LibraryRepository, link: HardcoverLinkGateway) = object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
             override fun <T : ViewModel> create(modelClass: Class<T>): T = BookwormsViewModel(repository, link) as T
         }
     }
 }
+
+/** The screen whose View example profile opened the example: the welcome or the empty My Shelf. */
+enum class ExampleEntry { WELCOME, SHELF }
 
 /**
  * Device-link progress; `connecting` means Hardcover approved the link and the library is loading.

@@ -21,6 +21,14 @@ class LibraryStateTest {
         assertEquals(false, LibraryState().hardcoverNeedsReconnect)
     }
 
+    @Test fun `the example profile's drawer holds every view without social data, and the reader's choice returns after it`() {
+        val choice = Preferences(enabledViews = setOf(Destination.FOLLOWING), ambientViews = setOf(Destination.SHARED))
+        val example = LibraryState(preferences = choice, example = true)
+        assertEquals(EXAMPLE_VIEWS, example.drawerViews)
+        assertEquals(setOf(Destination.SHELF, Destination.YEAR_IN_REVIEW, Destination.SHARED), example.preparedViews)
+        assertEquals(listOf(Destination.FOLLOWING), example.copy(example = false).drawerViews)
+    }
+
     @Test fun `Random reader picks another followed reader, else the chosen one, and nobody once a sync empties the list`() {
         val chosen = Reader(8, "sky")
         val other = Reader(9, "rowan")

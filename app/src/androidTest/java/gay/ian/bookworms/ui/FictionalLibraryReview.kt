@@ -12,7 +12,6 @@ import androidx.compose.ui.unit.Density
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.UiDevice
 import gay.ian.bookworms.domain.*
-import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.MutableStateFlow
 import java.io.File
 
@@ -33,11 +32,6 @@ internal class FictionalLibraryReview(
         override suspend fun invalidate(source: Source) = Unit
     }
     private val fontScale = mutableFloatStateOf(1f)
-    /** A fictional device-link service that never approves its code, so the sign-in card stays on it. */
-    private val link = object : HardcoverLinkGateway {
-        override suspend fun requestCode() = LinkCode("fictional-device-code", "BOOK-WORM", 5)
-        override suspend fun poll(deviceCode: String): LinkPoll = awaitCancellation()
-    }
 
     fun capture() {
         startCaptures(InstrumentationRegistry.getArguments().getString("uiReviewRunId"), "Bookworms fictional fixture review")
@@ -50,7 +44,7 @@ internal class FictionalLibraryReview(
                 LocalAccessibilityPreferences provides AccessibilityPreferences(talkBack = false, animations = false),
                 LocalDensity provides Density(density.density, fontScale.floatValue),
             ) {
-                BookwormsApp(repository, artwork, link)
+                BookwormsApp(repository, artwork, FictionalHardcoverLink)
             }
         }
         compose.waitUntil { compose.onAllNodesWithContentDescription(FIRST_BOOK).fetchSemanticsNodes().isNotEmpty() }
@@ -96,6 +90,7 @@ internal class FictionalLibraryReview(
         compose.onNode(hasText("Morgan") and hasClickAction()).remoteSelect()
         capture("07-reader-picker", hasText("Choose a followed reader"))
         compose.onNodeWithText("Cancel").remoteSelect()
+        captureWithoutReader()
 
         destination("Book Club")
         compose.onNodeWithContentDescription(FIRST_BOOK).focus()
@@ -114,17 +109,18 @@ internal class FictionalLibraryReview(
 
         destination("Settings")
         settingsTab("Sources")
-        compose.onNodeWithText("Connect Hardcover").focus()
-        capture("10-settings-sources", hasText("Hardcover"))
+        compose.onNodeWithText("Disconnect Hardcover").focus()
+        capture("10-settings-sources", hasText("Disconnect Hardcover"))
+        // Disconnect acts at once and keeps focus on the account button, which now connects.
+        val connected = repository.state.value.configurations
+        compose.onNodeWithText("Disconnect Hardcover").remoteSelect()
+        compose.waitUntil(5_000) { compose.onAllNodes(hasText("Connect Hardcover") and isFocused()).fetchSemanticsNodes().isNotEmpty() }
+        capture("41-sources-after-disconnect", hasText("Connect Hardcover") and isFocused())
         compose.onNodeWithText("Connect Hardcover").remoteSelect()
         compose.waitUntil(5_000) { compose.onAllNodesWithText("BOOK-WORM").fetchSemanticsNodes().isNotEmpty() }
         capture("40-hardcover-link", hasText("BOOK-WORM"))
-        useAccessToken()
-        capture("11-hardcover-qr", hasTestTag("hardcover-create-help"))
-        compose.onNodeWithContentDescription("QR code: open hardcover.app/account/api on your phone").assertIsDisplayed()
-        compose.onNodeWithText("Enter token").remoteSelect()
-        capture("12-hardcover-entry", hasTestTag("hardcover-phone-help"))
         closeSignIn()
+        compose.runOnIdle { repository.state.value = repository.state.value.copy(configurations = connected) }
         settingsTab("Shelf")
         capture("14-settings-shelf", hasText("Books shown"))
         settingsTab("Views")
@@ -140,6 +136,8 @@ internal class FictionalLibraryReview(
         device.pressDPadCenter()
         compose.waitForIdle()
         compose.onNodeWithText("Back to shelf").assertDoesNotExist()
+        captureAmbientView(Destination.SHARED, "42-ambient-book-club", hasText("You · ", substring = true))
+        captureAmbientView(Destination.FOLLOWING, "43-ambient-feed-spoiler", hasText(SPOILER_TEXT))
         destination("My Shelf")
         compose.onNodeWithContentDescription(FIRST_BOOK).focus()
 
@@ -162,7 +160,54 @@ internal class FictionalLibraryReview(
 
         captureSyncStates()
         captureLargeTextScreens()
+        captureExampleProfile()
         finishCaptures("fictional")
+    }
+
+    /** The reader button with followed readers and none selected, on Compare Shelves. */
+    private fun captureWithoutReader() {
+        val previous = repository.state.value
+        compose.runOnIdle { repository.state.value = previous.copy(preferences = previous.preferences.copy(readerId = null)) }
+        capture("44-select-reader", hasText("Select reader"))
+        compose.runOnIdle { repository.state.value = previous }
+        compose.waitForIdle()
+    }
+
+    /** Ambient mode showing `view` alone, from the Ambient page, which it returns to. */
+    private fun captureAmbientView(view: Destination, name: String, expected: SemanticsMatcher) {
+        val previous = repository.state.value
+        compose.runOnIdle { repository.state.value = previous.copy(preferences = previous.preferences.copy(ambientViews = setOf(view))) }
+        compose.onNodeWithText("Start ambient mode").remoteSelect()
+        capture(name, expected)
+        device.pressDPadCenter()
+        compose.waitForIdle()
+        compose.runOnIdle { repository.state.value = previous }
+        compose.waitForIdle()
+    }
+
+    /**
+     * A fresh install without a source: the welcome, then a fictional example profile's shelf,
+     * Settings while it shows, and the sign-in its Connect Hardcover opens. It runs last, because
+     * it replaces the fixture's library.
+     */
+    private fun captureExampleProfile() {
+        destination("My Shelf")
+        compose.runOnIdle { repository.state.value = LibraryState(isLoading = false, offersExample = true, preferences = Preferences(appearance = Appearance.DARK)) }
+        compose.waitUntil(5_000) { compose.onAllNodesWithTag("library-welcome").fetchSemanticsNodes().isNotEmpty() }
+        capture("45-welcome", hasTestTag("welcome-example-profile"))
+        compose.onNodeWithTag("welcome-example-profile").remoteSelect()
+        compose.waitUntil(5_000) { compose.onAllNodesWithContentDescription(FIRST_BOOK).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithTag("library-welcome").assertDoesNotExist()
+        compose.onNodeWithContentDescription(FIRST_BOOK).focus()
+        capture("46-example-shelf", hasTestTag("example-label"))
+        destination("Settings")
+        settingsTab("Views")
+        capture("47-example-settings", hasText("Comparison limit"))
+        destination("My Shelf")
+        compose.onNodeWithTag("example-connect-hardcover").remoteSelect()
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("BOOK-WORM").fetchSemanticsNodes().isNotEmpty() }
+        capture("48-example-sign-in", hasText("BOOK-WORM"))
+        closeSignIn()
     }
 
     /** Writes a plain image of `color` to the cache, for fixture artwork; returns its path. */
@@ -182,7 +227,7 @@ internal class FictionalLibraryReview(
         val previous = repository.state.value
         try {
             compose.runOnIdle {
-                repository.state.value = previous.copy(sample = false, configurations = listOf(
+                repository.state.value = previous.copy(configurations = listOf(
                     SourceConfiguration(Source.HARDCOVER, OWNER.id.toString(), username = OWNER.username, requiresVerification = true, profile = OWNER)))
             }
             compose.waitForIdle()
@@ -237,10 +282,12 @@ internal class FictionalLibraryReview(
 
     private fun captureLargeTextScreens() {
         val previousPreferences = repository.state.value.preferences
+        val previousConfigurations = repository.state.value.configurations
         val previousScale = fontScale.floatValue
         try {
+            // No source, so Settings → Sources offers Connect Hardcover.
             compose.runOnIdle {
-                repository.state.value = repository.state.value.copy(preferences = previousPreferences.copy(appearance = Appearance.DARK))
+                repository.state.value = repository.state.value.copy(preferences = previousPreferences.copy(appearance = Appearance.DARK), configurations = emptyList())
                 fontScale.floatValue = 1.5f
             }
             compose.onNodeWithContentDescription(FIRST_BOOK).focus()
@@ -262,33 +309,22 @@ internal class FictionalLibraryReview(
             capture("25-large-text-settings", hasText("Connect Hardcover") and isFocused())
             compose.onNodeWithText("Connect Hardcover").remoteSelect()
             compose.waitUntil(5_000) { compose.onAllNodesWithText("BOOK-WORM").fetchSemanticsNodes().isNotEmpty() }
-            useAccessToken()
-            assertTextScale("Enter token", 1.5f)
-            compose.onNodeWithContentDescription("QR code: open hardcover.app/account/api on your phone").assertIsDisplayed()
-            capture("26-large-text-hardcover-qr", hasTestTag("hardcover-create-help"))
+            assertTextScale("New code", 1.5f)
+            compose.onNodeWithContentDescription("QR code that opens hardcover.app/link").assertIsDisplayed()
+            capture("26-large-text-hardcover-link", hasText("BOOK-WORM"))
             closeSignIn()
         } finally {
             // Scaling is local to this composition; no persistent device setting is changed.
             compose.runOnIdle {
                 fontScale.floatValue = previousScale
-                repository.state.value = repository.state.value.copy(preferences = previousPreferences)
+                repository.state.value = repository.state.value.copy(preferences = previousPreferences, configurations = previousConfigurations)
             }
             compose.waitForIdle()
         }
     }
 
-    /** Leaves the sign-in card for token entry as a reader does: the button row enters at New code, and Right reaches the token choice. */
-    private fun useAccessToken() {
-        compose.onNodeWithText("New code").focus()
-        device.pressDPadRight(); compose.waitForIdle()
-        compose.onNode(hasText("Use an access token instead") and isFocused()).assertExists()
-        device.pressDPadCenter(); compose.waitForIdle()
-    }
-
-    /** Token entry's Cancel returns to the sign-in card, and Back closes the card. */
+    /** Back closes the sign-in card. */
     private fun closeSignIn() {
-        compose.onNodeWithText("Cancel").remoteSelect()
-        compose.waitUntil(5_000) { compose.onAllNodesWithText("BOOK-WORM").fetchSemanticsNodes().isNotEmpty() }
         device.pressBack(); compose.waitForIdle()
         compose.onNodeWithText("Sign in to Hardcover").assertDoesNotExist()
     }
@@ -320,6 +356,8 @@ internal class FictionalLibraryReview(
         private const val UNRATED = "The Last Lightkeeper, Sam River. Open details"
         /** The invented signed-in reader whose saved profile the reconnect captures show. */
         private val OWNER = Reader(7L, "robinash", "Robin Ash", "https://images.test/fictional-owner.jpg")
+        /** The owner's working Hardcover login, without the saved profile that only the reconnect captures show. */
+        private val CONNECTED = SourceConfiguration(Source.HARDCOVER, OWNER.id.toString(), username = OWNER.username)
         private const val GUIDES = 2L
         private const val ATLASES = 3L
         private const val SPOILER_REVIEW = "The final chapter reveals why the orchard only blooms at night. A fictional spoiler used for this review."
@@ -350,7 +388,7 @@ internal class FictionalLibraryReview(
         override val state = MutableStateFlow(LibraryState(
             books = books,
             series = listOf(SampleLibrary.series, guides, atlases).associateBy { it.id },
-            sample = true,
+            configurations = listOf(CONNECTED),
             isLoading = false,
             preferences = Preferences(readerId = reader.id, appearance = Appearance.DARK, welcomeCompleted = true),
             social = SocialSnapshot(
@@ -372,9 +410,14 @@ internal class FictionalLibraryReview(
         override suspend fun initialize() = Unit
         override suspend fun refresh(manual: Boolean, socialOnly: Boolean) = Unit
         override suspend fun updatePreferences(preferences: Preferences) { state.value = state.value.copy(preferences = preferences.validated()) }
-        override suspend fun connectHardcover(token: String) = error("Capture fixtures never connect accounts")
+        override suspend fun connectHardcover(login: HardcoverLogin) = error("Capture fixtures never connect accounts")
         override suspend fun connectCwa(server: String, username: String, password: String) = error("Capture fixtures never connect accounts")
         override suspend fun setSourceEnabled(source: Source, enabled: Boolean) = Unit
-        override suspend fun disconnect(source: Source) = Unit
+        override suspend fun disconnect(source: Source) { state.value = state.value.copy(configurations = state.value.configurations.filter { it.source != source }) }
+        /** Shows the fixture's own fictional books as the example profile. */
+        override suspend fun showExample(): Boolean {
+            state.value = state.value.copy(books = books, series = listOf(SampleLibrary.series, guides, atlases).associateBy { it.id }, example = true, offersExample = false)
+            return true
+        }
     }
 }

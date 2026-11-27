@@ -79,7 +79,6 @@ private enum class SettingsSection(val title: String) { VIEWS("Views"), SHELF("S
  */
 @Composable
 internal fun SettingsScreen(state: LibraryState, model: BookwormsViewModel, busy: Boolean, onConnect: (Source) -> Unit) {
-    var disconnect by remember { mutableStateOf<Source?>(null) }
     var sectionName by rememberSaveable { mutableStateOf(SettingsSection.VIEWS.name) }
     val section = SettingsSection.valueOf(sectionName)
     val prefs = state.preferences
@@ -100,23 +99,23 @@ internal fun SettingsScreen(state: LibraryState, model: BookwormsViewModel, busy
                     prefs.drawerViews.size.let { shown ->
                         BROWSING_VIEWS.forEach { destination ->
                             val enabled = destination in prefs.enabledViews
-                            // The last visible view stays on.
-                            ToggleRow(destination.title(), enabled, enabled = !(enabled && shown == 1)) { model.preferences { it.copy(enabledViews = if (enabled) it.enabledViews - destination else it.enabledViews + destination) } }
+                            // The last visible view stays on. The example profile's drawer is fixed, so its choices would save unseen.
+                            ToggleRow(destination.title(), enabled, enabled = !state.example && !(enabled && shown == 1)) { model.preferences { it.copy(enabledViews = if (enabled) it.enabledViews - destination else it.enabledViews + destination) } }
                         }
                     }
                 }) {
                     SettingLabel("Spoilers", "Control review spoilers across views.")
                     ToggleRow("Show spoilers for read books", prefs.spoilersForRead) { model.preferences { it.copy(spoilersForRead = !it.spoilersForRead) } }
-                    Note(if (prefs.spoilersForRead) "Showing spoilers for books you have read on Hardcover. Ambient mode always hides them." else "Always hiding review spoilers. Select Reveal spoilers on a review to read it.")
+                    Note(if (prefs.spoilersForRead) "Automatically showing spoilers for books you have read on Hardcover." else "Always hiding review spoilers across all views.")
                     CountCard("Comparison limit", "Books per reader in Compare Shelves and Book Club. Choose the reader and order on each view.", prefs.comparisonCount) { value -> model.preferences { it.copy(comparisonCount = value) } }
                 }
                 SettingsSection.SHELF -> Columns({
-                    SettingLabel("Collection", "Choose which books appear. Read Books and All books lead with up to ${LibraryRules.READING_LIMIT} current reads; Read Books then shows read books.")
+                    SettingLabel("Collection", "Choose which books appear.")
                     // Only CWA marks books owned, so Owned is offered only when it would show something or is already chosen.
                     val owned = remember(state.books) { state.books.any { it.isOwned } }
                     val collections = gay.ian.bookworms.domain.Collection.entries.filter { it != gay.ian.bookworms.domain.Collection.OWNED || owned || prefs.collection == it }
                     ChoiceRow(null, collections, prefs.collection, { it.label() }) { choice -> model.preferences { it.copy(collection = choice) } }
-                    SettingLabel("Order", "Unknown dates, ratings, and lengths stay last in either order.")
+                    SettingLabel("Order", "Missing values stay last in either order.")
                     ChoiceRow(null, Sort.entries, prefs.sort, { it.label() }) { choice -> model.preferences { it.copy(sort = choice) } }
                     ToggleRow("Reverse order", prefs.reversed) { model.preferences { it.copy(reversed = !it.reversed) } }
                     SettingLabel("Progress bars", "How current reads show progress on My Shelf and in ambient mode.")
@@ -129,10 +128,10 @@ internal fun SettingsScreen(state: LibraryState, model: BookwormsViewModel, busy
                     }) { Text("Reset shelf choices") }
                 }
                 SettingsSection.SOURCES -> {
-                    Note(if (OFFERS_CWA) "One account per source. Libraries are read-only and combined on your shelf. The app refreshes when it opens if your library is more than a day old."
-                        else "Your library is read-only. The app refreshes when it opens if your library is more than a day old.")
-                    Columns({ SourcePanel(Source.HARDCOVER, state, busy, model, onConnect) { disconnect = it } }) {
-                        if (OFFERS_CWA) SourcePanel(Source.CWA, state, busy, model, onConnect) { disconnect = it }
+                    // As on tvOS, a sync starts when the app opens and the library is more than a day old.
+                    Note(if (OFFERS_CWA) "Combine enabled sources. Syncs automatically once a day." else "Syncs automatically once a day.")
+                    Columns({ SourcePanel(Source.HARDCOVER, state, busy, model, onConnect) }) {
+                        if (OFFERS_CWA) SourcePanel(Source.CWA, state, busy, model, onConnect)
                     }
                     // Unavailable while no enabled source has a working login, such as after Hardcover rejects it.
                     // A sync in progress leaves it enabled and ignores presses, so focus stays on the button
@@ -166,11 +165,11 @@ internal fun SettingsScreen(state: LibraryState, model: BookwormsViewModel, busy
             Spacer(Modifier.height(12.dp))
         }
     }
-    disconnect?.let { source -> ConfirmationDialog("Disconnect ${source.label()}?", "Remove this account's credentials, local snapshot, and protected artwork from this device.", "Disconnect", busy, { model.disconnect(source); disconnect = null }, { disconnect = null }) }
 }
 
+/** One source's account and controls. Disconnect acts at once, with no confirmation, as on tvOS. */
 @Composable
-private fun SourcePanel(source: Source, state: LibraryState, busy: Boolean, model: BookwormsViewModel, onConnect: (Source) -> Unit, onDisconnect: (Source) -> Unit) {
+private fun SourcePanel(source: Source, state: LibraryState, busy: Boolean, model: BookwormsViewModel, onConnect: (Source) -> Unit) {
     val config = state.configurations.firstOrNull { it.source == source }
     SettingsPanel {
         Text(source.label(), style = MaterialTheme.typography.titleMedium)
@@ -187,13 +186,13 @@ private fun SourcePanel(source: Source, state: LibraryState, busy: Boolean, mode
                 // login offers only Disconnect. A login needing verification also offers Disconnect, because only
                 // the same account can reconnect it.
                 val reconnect = config?.requiresVerification == true
-                Button(onClick = { if (config == null || reconnect) onConnect(source) else onDisconnect(source) }, enabled = !busy) {
+                Button(onClick = { if (config == null || reconnect) onConnect(source) else model.disconnect(source) }, enabled = !busy) {
                     Text(if (config == null) "Connect Hardcover" else if (reconnect) "Reconnect Hardcover" else "Disconnect Hardcover")
                 }
-                if (reconnect) Button(onClick = { onDisconnect(source) }, enabled = !busy) { Text("Disconnect Hardcover") }
+                if (reconnect) Button(onClick = { model.disconnect(source) }, enabled = !busy) { Text("Disconnect Hardcover") }
             } else {
                 Button(onClick = { onConnect(source) }, enabled = !busy) { Text(if (config == null) "Connect" else if (config.requiresVerification) "Verify account" else "Replace credentials") }
-                if (config != null) Button(onClick = { onDisconnect(source) }, enabled = !busy) { Text("Disconnect") }
+                if (config != null) Button(onClick = { model.disconnect(source) }, enabled = !busy) { Text("Disconnect") }
             }
         }
     }
@@ -404,20 +403,6 @@ internal fun <T> OptionDialog(title: String, options: List<T>, selected: T, labe
         }
     }
     LaunchedEffect(Unit) { initialFocus.requestFocus() }
-}
-
-@Composable
-internal fun ConfirmationDialog(title: String, text: String, confirmLabel: String, busy: Boolean, confirm: () -> Unit, dismiss: () -> Unit) {
-    val cancelFocus = remember { FocusRequester() }
-    TvDialog(dismiss = { if (!busy) dismiss() }) {
-        Text(title, style = MaterialTheme.typography.headlineSmall)
-        Text(text, style = MaterialTheme.typography.bodyLarge)
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Button(onClick = dismiss, enabled = !busy, modifier = Modifier.focusRequester(cancelFocus)) { Text("Cancel") }
-            Button(onClick = confirm, enabled = !busy) { Text(if (busy) "Working…" else confirmLabel) }
-        }
-    }
-    LaunchedEffect(Unit) { cancelFocus.requestFocus() }
 }
 
 @Composable

@@ -37,7 +37,7 @@ internal fun YearInReviewScreen(state: LibraryState, years: List<YearInReview>, 
     val review = years.firstOrNull { it.year == chosen } ?: years.firstOrNull()
     var picking by remember { mutableStateOf(false) }
     if (review == null) {
-        StatusPanel("Your year in books", if (state.isConnected || state.sample) "Books with a recorded finish date appear here, grouped by year."
+        StatusPanel("Your year in books", if (state.isConnected || state.example) "Books with a recorded finish date appear here, grouped by year."
             else "Connect Hardcover in Settings to see what you read each year.")
         return
     }

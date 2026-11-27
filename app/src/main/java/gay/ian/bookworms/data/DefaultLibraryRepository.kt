@@ -27,6 +27,8 @@ class DefaultLibraryRepository(
     private val now: () -> Long = System::currentTimeMillis,
     /** Supplies Hardcover access tokens. */
     private val session: HardcoverSession,
+    /** Reads the bundled example profile; `null` in builds without it, which then don't offer it. */
+    private val exampleProfile: (suspend () -> ExampleProfile?)? = null,
 ) : LibraryRepository {
     private val mutable = MutableStateFlow(LibraryState())
     override val state = mutable.asStateFlow()
@@ -51,6 +53,8 @@ class DefaultLibraryRepository(
     @Volatile private var preparation: Job? = null
     /** Series cover downloads after artwork preparation; guarded by [artworkAccounts]. */
     private var browsingJob: Job? = null
+    /** The example profile while it shows; only in memory, so it never syncs or saves. Guarded by [mutations]. */
+    private var shownExample: ExampleProfile? = null
     /** Counts account changes; work for an older account never saves its results. Guarded by [mutations]. */
     private var generation = 0L
     /** Counts changes to the reader or views that social syncs read; a social sync for older ones stops. Guarded by [mutations]. */
@@ -119,7 +123,8 @@ class DefaultLibraryRepository(
                         Source.HARDCOVER -> {
                             val reader = hardcover.verify(secret)
                             if (reader.id.toString() != config.accountId) throw AccountMismatch()
-                            hardcover.library(secret).let { it to series(secret, it, old?.takeIf { it.accountId == config.accountId }) }
+                            val kept = old?.takeIf { it.accountId == config.accountId }
+                            hardcover.library(secret, kept?.books.orEmpty()).let { it to series(secret, it, kept) }
                         }
                         Source.CWA -> cwa.library(config.server, config.username, secret) to null
                     }
@@ -369,20 +374,17 @@ class DefaultLibraryRepository(
         }
     }
 
-    override suspend fun connectHardcover(token: String) = connectHardcover(HardcoverLogin(token))
-
     override suspend fun connectHardcover(login: HardcoverLogin) = withContext(Dispatchers.IO) {
         initialize()
-        val trimmed = login.accessToken.trim().removePrefix("Bearer ").trim()
-        require(trimmed.isNotBlank() && trimmed.length <= 8192) { "Enter a valid Hardcover access token." }
+        val token = login.accessToken
         connect(Source.HARDCOVER) { expected ->
             var installed = false
             try {
-                val reader = hardcover.verify(trimmed)
+                val reader = hardcover.verify(token)
                 ensureSameAccount(Source.HARDCOVER, reader.id.toString())
-                val books = hardcover.library(trimmed)
                 val previous = mutable.value.snapshots.firstOrNull { it.source == Source.HARDCOVER && it.accountId == reader.id.toString() }
-                install(expected, SourceConfiguration(Source.HARDCOVER, reader.id.toString(), username = reader.username), books, login.copy(accessToken = trimmed).encoded(), series(trimmed, books, previous))
+                val books = hardcover.library(token, previous?.books.orEmpty())
+                install(expected, SourceConfiguration(Source.HARDCOVER, reader.id.toString(), username = reader.username), books, login.encoded(), series(token, books, previous))
                 installed = true
             } finally {
                 // A link the TV doesn't keep would otherwise stay on Hardcover's Authorized Apps page.
@@ -503,7 +505,7 @@ class DefaultLibraryRepository(
         }
     }
 
-    /** A saved Hardcover secret's refresh token; `null` for a personal access token or a login that can't be read. */
+    /** A saved Hardcover secret's refresh token; `null` for a login without one or one that can't be read. */
     private fun refreshTokenOf(saved: String?): String? =
         saved?.let { runCatching { HardcoverLogin.decode(it).refreshToken }.getOrNull() }
 
@@ -565,7 +567,6 @@ class DefaultLibraryRepository(
 
     override suspend fun communityReviews(book: Book): List<CommunityReview> = withContext(Dispatchers.IO) {
         val (expected, state) = mutations.withLock { generation to mutable.value }
-        if (state.sample) return@withContext SampleLibrary.reviews
         if (Source.HARDCOVER !in book.sources) return@withContext emptyList()
         val signIn = SourceFailure(SourceFailure.Kind.AUTHENTICATION, "Connect Hardcover in Settings → Sources to read community reviews.")
         val config = state.configurations.firstOrNull { it.source == Source.HARDCOVER && it.enabled && !it.requiresVerification } ?: throw signIn
@@ -602,12 +603,34 @@ class DefaultLibraryRepository(
             if (socialChanged) ++socialGeneration
             preferences.update(next)
             if (previous.readerId != next.readerId) socialFailures.keys.removeAll { it.startsWith("reader.") }
-            mutable.update { it.copy(preferences = if (it.sample) next.copy(readerId = SampleLibrary.reader.id) else next).withSocialFailures() }
+            mutable.update { it.copy(preferences = next).withSocialFailures() }
             socialChanged
         }
         if (socialChanged) socialPass?.cancel()
         prepareArtwork()
         if (socialChanged) refresh(socialOnly = true)
+    }
+
+    /**
+     * Shows the example profile, as tvOS's `showExample()`, when the state offers it. A connection
+     * that starts during the read wins, and the example then doesn't show. Showing it completes the
+     * welcome, as on tvOS. Returns whether it shows, after its covers are prepared.
+     */
+    override suspend fun showExample(): Boolean = withContext(Dispatchers.IO) {
+        initialize()
+        val load = exampleProfile ?: return@withContext false
+        val expected = mutations.withLock { generation.takeIf { mutable.value.offersExample } } ?: return@withContext false
+        val profile = load() ?: return@withContext false
+        val shown = mutations.withLock {
+            (generation == expected && dao.sources().isEmpty()).also { shows ->
+                if (!shows) return@also
+                shownExample = profile
+                preferences.update(preferences.preferences.value.copy(welcomeCompleted = true))
+                publish()
+            }
+        }
+        if (shown) prepareArtwork()
+        shown
     }
 
     /** What Friends' Picks reads from a followed reader's library: high ratings, without reviews. This bounds the saved row. */
@@ -619,26 +642,34 @@ class DefaultLibraryRepository(
         val configs = rows.map { json.decodeFromString<SourceConfiguration>(it.configuration) }
         val snapshots = rows.mapNotNull { it.snapshot?.let { encoded -> json.decodeFromString<SourceSnapshot>(encoded) } }
         val active = snapshots.filter { snapshot -> configs.any { it.source == snapshot.source && it.enabled && it.accountId == snapshot.accountId } }
-        val sample = configs.isEmpty()
-        val merged = if (sample) SampleLibrary.books else LibraryRules.merge(active)
+        // A saved source ends the example profile, whose books must never mix with a real library.
+        // The year and shelf filter chosen meanwhile can name its books, so they go with it, as on tvOS.
+        if (configs.isNotEmpty() && shownExample != null) {
+            shownExample = null
+            reviewYear = null
+            shelfFilter = null
+        }
+        val example = shownExample
+        val merged = example?.books ?: LibraryRules.merge(active)
         val owner = configs.firstOrNull { it.source == Source.HARDCOVER && it.enabled }?.accountId
-        val social = if (sample) SampleLibrary.social else dao.social()?.let { json.decodeFromString<SocialSnapshot>(it.payload) }?.takeIf { it.ownerId == owner }
-        val settings = preferences.preferences.value.let { if (sample) it.copy(readerId = SampleLibrary.reader.id) else it }
-        val series = if (sample) listOf(SampleLibrary.series) else active.filter { it.source == Source.HARDCOVER }.flatMap { it.series.orEmpty() }
+        // Without a source there is no owner, so the example profile shows no social data.
+        val social = dao.social()?.let { json.decodeFromString<SocialSnapshot>(it.payload) }?.takeIf { it.ownerId == owner }
+        val series = example?.series ?: active.filter { it.source == Source.HARDCOVER }.flatMap { it.series.orEmpty() }
         val bySeries = series.associateBy { it.id }
         // Equal values keep the published instances, so Compose keys compare by identity instead of
         // walking whole libraries on the main thread.
         val failed = rows.filter { it.failedAt != 0L }.mapNotNull { row -> Source.entries.firstOrNull { it.name == row.source } }.toSet()
-        mutable.update { it.copy(preferences = settings, configurations = configs, snapshots = snapshots,
+        mutable.update { it.copy(preferences = preferences.preferences.value, configurations = configs, snapshots = snapshots,
             books = if (merged == it.books) it.books else merged, social = if (social == it.social) it.social else social,
-            sample = sample, isLoading = false, series = if (bySeries == it.series) it.series else bySeries,
+            example = example != null, offersExample = exampleProfile != null && configs.isEmpty() && example == null,
+            isLoading = false, series = if (bySeries == it.series) it.series else bySeries,
             failedSources = failed).withSocialFailures() }
     }
 
     /**
      * Publishes `social`, the verified account's snapshot after a social sync step, with the
      * preferences and social failures; hold [mutations]. Saved libraries didn't change, so unlike
-     * [publish] this reads no rows. Social syncs run only for a connected account, never the sample library.
+     * [publish] this reads no rows. Social syncs run only for a connected account.
      */
     private fun publishSocial(social: SocialSnapshot?) = mutable.update {
         it.copy(preferences = preferences.preferences.value, social = if (social == it.social) it.social else social).withSocialFailures()
@@ -678,7 +709,7 @@ class DefaultLibraryRepository(
                 addAll((years.firstOrNull { it.year == reviewYear } ?: years.firstOrNull())?.shelf.orEmpty())
                 if (Destination.YEAR_IN_REVIEW in preferences.ambientDestinations) addAll(years.firstOrNull()?.shelf.orEmpty())
                 // Feed reads the social snapshot directly: its 20 newest events, each with a book.
-                if (Destination.FOLLOWING in preferences.activeViews) addAll(social?.activities.orEmpty().mapNotNull { it.book })
+                if (Destination.FOLLOWING in snapshot.preparedViews) addAll(social?.activities.orEmpty().mapNotNull { it.book })
             }
             // Photos for the readers the views name: the selected reader first, then each pick's first fans, feed authors, and other follows.
             val reader = preferences.readerId

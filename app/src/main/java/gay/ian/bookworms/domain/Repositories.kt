@@ -15,9 +15,8 @@ interface LibraryRepository {
      * implementations make the read and write atomic.
      */
     suspend fun updatePreferences(transform: (Preferences) -> Preferences) = updatePreferences(transform(state.value.preferences))
-    suspend fun connectHardcover(token: String)
     /** Connects a hardcover.app/link login, whose refresh token keeps the TV signed in. */
-    suspend fun connectHardcover(login: HardcoverLogin) = connectHardcover(login.accessToken)
+    suspend fun connectHardcover(login: HardcoverLogin)
     suspend fun connectCwa(server: String, username: String, password: String)
     suspend fun setSourceEnabled(source: Source, enabled: Boolean)
     suspend fun disconnect(source: Source)
@@ -30,6 +29,11 @@ interface LibraryRepository {
      * explicit request, never while browsing.
      */
     suspend fun communityReviews(book: Book): List<CommunityReview> = emptyList()
+    /**
+     * Shows the bundled example profile while [LibraryState.offersExample] allows it, until a
+     * source connects. Returns whether it shows; `false` when it can't be read.
+     */
+    suspend fun showExample(): Boolean = false
 }
 /** What details show when [LibraryRepository.communityReviews] fails for a reason other than a missing login, as on tvOS. */
 const val REVIEWS_FAILED = "Hardcover couldn't load reviews. Try again later."
@@ -70,7 +74,11 @@ interface ArtworkRepository {
 }
 interface HardcoverGateway {
     suspend fun verify(token: String): Reader
-    suspend fun library(token: String): List<Book>
+    /**
+     * The signed-in reader's library. `previous` holds the account's books from its last sync,
+     * whose covers stay unless a sharper copy of a low-quality cover arrives.
+     */
+    suspend fun library(token: String, previous: List<Book>): List<Book>
     /**
      * Readers `ownerId` follows, leaving out readers they blocked and readers whose profile
      * Hardcover withholds; a block-list failure fails the request.
@@ -109,23 +117,22 @@ class LinkCode(val deviceCode: String, val userCode: String, val intervalSeconds
 }
 
 /**
- * A saved Hardcover login. A hardcover.app/link login carries a refresh token and its access
- * token's expiry and issue time in epoch milliseconds; personal access tokens, and links saved
- * before Bookworms kept refresh tokens, carry none of them and need reconnecting once Hardcover
- * rejects them. A link saved before Bookworms kept the issue time lacks only [issuedAt].
+ * A saved hardcover.app/link login: its access token, and the refresh token and the access token's
+ * expiry and issue time in epoch milliseconds when Hardcover returned them. A login without a
+ * refresh token needs reconnecting once Hardcover rejects it.
  */
 @Serializable
 data class HardcoverLogin(val accessToken: String, val refreshToken: String? = null, val expiresAt: Long? = null, val issuedAt: Long? = null) {
     override fun toString() = "HardcoverLogin"
 
-    /** The vault form: JSON for a renewable login, otherwise the bare access token, as earlier versions saved it. */
-    fun encoded(): String = if (refreshToken == null && expiresAt == null) accessToken else json.encodeToString(this)
+    /** The vault form, JSON. */
+    fun encoded(): String = json.encodeToString(this)
 
     companion object {
         private val json = Json { ignoreUnknownKeys = true }
 
-        /** Reads [encoded] output; a saved login that cannot be read must be reconnected. */
-        fun decode(saved: String): HardcoverLogin = if (!saved.startsWith("{")) HardcoverLogin(saved) else
+        /** Reads [encoded] output. A saved login that isn't this JSON form must be signed in again. */
+        fun decode(saved: String): HardcoverLogin =
             runCatching { json.decodeFromString<HardcoverLogin>(saved) }.getOrElse {
                 throw SourceFailure(SourceFailure.Kind.AUTHENTICATION, SourceFailure.REJECTED_HARDCOVER_LOGIN)
             }

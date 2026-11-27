@@ -52,14 +52,17 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Density
 import androidx.tv.material3.*
 import coil3.compose.AsyncImage
+import gay.ian.bookworms.R
 import gay.ian.bookworms.domain.*
 import java.io.File
 import kotlin.math.roundToInt
@@ -72,33 +75,47 @@ import kotlin.math.roundToInt
 internal fun ShelfScreen(
     state: LibraryState, books: List<Book>, artwork: ArtworkRepository,
     filter: ShelfFilter? = null, entry: Book? = null, onClearFilter: (Book?) -> Unit = {},
+    openingExample: Boolean = false, exampleFailed: Boolean = false, onShowExample: () -> Unit = {}, onConnect: () -> Unit = {},
     open: (Book) -> Unit,
 ) {
     if (books.isEmpty()) {
-        StatusPanel(state.emptyShelfTitle(filter), state.emptyShelfHint())
+        StatusPanel(state.emptyShelfTitle(filter), state.emptyShelfHint(), hasAction = filter != null || state.offersExample)
         if (filter != null) Button(onClick = { onClearFilter(null) }, modifier = Modifier.testTag("clear-shelf-filter").semantics { contentDescription = "Clear filter: ${filter.name}" }) { Text("Show all books") }
+        else if (state.offersExample) {
+            Button(onClick = onShowExample, enabled = !openingExample, modifier = Modifier.testTag("view-example-profile")) { Text(stringResource(R.string.welcome_example_profile)) }
+            if (exampleFailed) Paragraph(stringResource(R.string.example_profile_failed), focusable = false)
+        }
         return
     }
     val start = remember { books.firstOrNull { it.isEntry(entry) } }
     var selectedId by rememberSaveable { mutableLongStateOf((start ?: books.first()).id) }
     val selected = books.firstOrNull { it.id == selectedId } ?: books.first()
-    val clearFocus = remember { FocusRequester() }
-    Column(Modifier.fillMaxSize()) {
+    val statusFocus = remember { FocusRequester() }
+    val shelfFocus = remember { FocusRequester() }
+    val hasStatus = filter != null || state.example
+    // The status row's buttons sit left of the first cover, so focus would enter there without this.
+    Column(Modifier.fillMaxSize().entryFocus(shelfFocus.takeIf { hasStatus })) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             Text("${state.preferences.collection.label()} · ${state.preferences.sort.label()}${if (state.preferences.reversed) " · Reversed" else ""}", style = MaterialTheme.typography.labelLarge)
             if (state.isPreparingArtwork) Text("Preparing covers…", style = MaterialTheme.typography.labelMedium)
         }
         Spacer(Modifier.height(12.dp))
-        BookShelf(books, state, artwork, onFocus = { selectedId = it.id }, open = open, modifier = Modifier.weight(1f),
-            downTo = clearFocus.takeIf { filter != null }, entryKey = start?.key())
+        BookShelf(books, state, artwork, onFocus = { selectedId = it.id }, open = open, modifier = Modifier.weight(1f).focusRequester(shelfFocus),
+            downTo = statusFocus.takeIf { hasStatus }, entryKey = start?.key())
         Spacer(Modifier.height(12.dp))
         BookCaption(selected, state, comparesCommunity = state.preferences.sort == Sort.HOT_TAKES)
-        if (filter != null) {
-            Spacer(Modifier.height(12.dp))
-            Button(onClick = { onClearFilter(selected) }, modifier = Modifier.focusRequester(clearFocus).testTag("clear-shelf-filter").semantics { contentDescription = "Clear filter: ${filter.name}" }) {
+        // The filter's clear button and the example profile's Connect Hardcover, below the caption as on tvOS.
+        // They start where the first cover does: a button further left would be the nearest focus
+        // target Left of that cover, which must lead to the drawer.
+        if (hasStatus) Row(Modifier.padding(start = 8.dp, top = 12.dp).focusRequester(statusFocus).focusGroup(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+            if (filter != null) Button(onClick = { onClearFilter(selected) }, modifier = Modifier.testTag("clear-shelf-filter").semantics { contentDescription = "Clear filter: ${filter.name}" }) {
                 Icon(Icons.Default.Close, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(8.dp))
                 Text(filter.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            // TalkBack skips the "Example profile" label, so the button names it.
+            if (state.example) Button(onClick = onConnect, modifier = Modifier.testTag("example-connect-hardcover").semantics { contentDescription = "Example profile: Connect Hardcover" }) {
+                Text("Connect Hardcover")
             }
         }
     }
@@ -324,10 +341,11 @@ internal fun BookArtwork(
                 // This is lettering on substitute cover artwork; accessible book text lives outside it.
                 val density = LocalDensity.current
                 CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale = 1f), LocalBookTextGround provides Color.hsv(hue, .36f, .46f)) {
-                    Column(Modifier.fillMaxSize().padding(12.dp * scale), verticalArrangement = Arrangement.SpaceBetween) {
-                        Text(book.author.uppercase(), color = Color.White.copy(alpha = .85f), fontSize = (12 * scale).sp, lineHeight = (16 * scale).sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                        BookText(book.title, book, color = Color.White, fontWeight = FontWeight.Bold, fontSize = (18 * scale).sp, lineHeight = (24 * scale).sp, maxLines = 4, overflow = TextOverflow.Ellipsis)
-                        Text(if (state.sample) "BOOKWORMS\nSAMPLE EDITION" else "COVER UNAVAILABLE", color = Color.White.copy(alpha = .75f), fontSize = (10 * scale).sp, lineHeight = (14 * scale).sp, maxLines = 2)
+                    // The Apple TV's placeholder lines: the title, the author, then the cover's status.
+                    Column(Modifier.fillMaxSize().padding(12.dp * scale), Arrangement.spacedBy(8.dp * scale, Alignment.CenterVertically), Alignment.CenterHorizontally) {
+                        BookText(book.title, book, color = Color.White, fontWeight = FontWeight.Bold, fontSize = (18 * scale).sp, lineHeight = (24 * scale).sp, maxLines = 4, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
+                        Text(book.author, color = Color.White.copy(alpha = .85f), fontSize = (13 * scale).sp, lineHeight = (17 * scale).sp, maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
+                        Text("Cover unavailable", color = Color.White.copy(alpha = .75f), fontSize = (11 * scale).sp, lineHeight = (15 * scale).sp, maxLines = 2, textAlign = TextAlign.Center)
                     }
                 }
             }
@@ -525,10 +543,10 @@ private fun OptionButton(label: String, busy: Boolean, onClick: () -> Unit) {
 /** Opens the reader picker; shows the selected reader's photo and name. */
 @Composable
 private fun ReaderButton(state: LibraryState, artwork: ArtworkRepository, onClick: () -> Unit) {
-    val label = state.selectedReader()?.let { "Reader: ${it.name}" } ?: "Choose reader"
+    val label = state.selectedReader()?.let { "Reader: ${it.name}" } ?: "Select reader"
     Button(onClick = onClick, modifier = Modifier.semantics { contentDescription = label }) {
         val reader = state.selectedReader()
-        if (reader == null) Text("Choose reader")
+        if (reader == null) Text("Select reader")
         else ReaderLabel(reader.name, reader, state, artwork, MaterialTheme.typography.labelLarge)
     }
 }
@@ -654,27 +672,33 @@ private fun ReviewPreview(review: Review?, book: Book?, byline: Byline, state: L
 }
 
 /**
- * Text that takes focus, so D-pad scrolling and TalkBack reach it. A soft platter, not an outline,
- * marks focus. With `maxLines`, the text ends in an ellipsis and `onOverflow` reports whether it
- * was cut short. Text about `book`, such as its description, is lettered as [BookText].
+ * A full-width paragraph. By default it takes focus, so D-pad scrolling and TalkBack reach it, and
+ * a soft platter, not an outline, marks focus. Without `focusable`, for text beside a control that
+ * takes focus instead, as on tvOS, it keeps the same width and padding. With `maxLines`, the text
+ * ends in an ellipsis and `onOverflow` reports whether it was cut short. Text about `book`, such as
+ * its description, is lettered as [BookText].
  */
 @Composable
-internal fun FocusableParagraph(
+internal fun Paragraph(
     text: String, modifier: Modifier = Modifier, style: TextStyle = MaterialTheme.typography.bodyLarge,
-    maxLines: Int = Int.MAX_VALUE, onOverflow: (Boolean) -> Unit = {}, book: Book? = null,
+    maxLines: Int = Int.MAX_VALUE, onOverflow: (Boolean) -> Unit = {}, book: Book? = null, focusable: Boolean = true,
 ) {
     var focused by remember { mutableStateOf(false) }
+    val focus = if (focusable) Modifier.background(LocalContentColor.current.copy(alpha = if (focused) .12f else 0f), RoundedCornerShape(10.dp))
+        .onFocusChanged { focused = it.isFocused }.focusable() else Modifier
     BookText(text, book, style = style, maxLines = maxLines, overflow = TextOverflow.Ellipsis, onTextLayout = { onOverflow(it.hasVisualOverflow) },
-        modifier = modifier.fillMaxWidth()
-            .background(LocalContentColor.current.copy(alpha = if (focused) .12f else 0f), RoundedCornerShape(10.dp))
-            .onFocusChanged { focused = it.isFocused }.focusable().padding(8.dp))
+        modifier = modifier.fillMaxWidth().then(focus).padding(8.dp))
 }
 
+/**
+ * A view's empty or loading state. Its body holds focus when the view has nothing else; with
+ * `hasAction`, a button below takes focus instead, as on tvOS.
+ */
 @Composable
-internal fun StatusPanel(title: String, body: String) {
+internal fun StatusPanel(title: String, body: String, hasAction: Boolean = false) {
     Column(Modifier.fillMaxWidth().padding(vertical = 36.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text(title, style = MaterialTheme.typography.headlineSmall)
-        FocusableParagraph(body)
+        Paragraph(body, focusable = !hasAction)
     }
 }
 
@@ -782,8 +806,8 @@ internal fun Double.score(): String = java.text.NumberFormat.getNumberInstance()
 internal fun Double.stars(): String = "★${score()}"
 /** An average rating to one decimal, such as "4.0", in the reader's locale. */
 internal fun Double.averageScore(): String = String.format(java.util.Locale.getDefault(), "%.1f", this)
-internal fun gay.ian.bookworms.domain.Collection.label() = when (this) { gay.ian.bookworms.domain.Collection.READ -> "Read Books"; gay.ian.bookworms.domain.Collection.OWNED -> "Owned"; gay.ian.bookworms.domain.Collection.ALL -> "All books" }
+internal fun gay.ian.bookworms.domain.Collection.label() = when (this) { gay.ian.bookworms.domain.Collection.READ -> "Read books"; gay.ian.bookworms.domain.Collection.OWNED -> "Owned books"; gay.ian.bookworms.domain.Collection.ALL -> "All books" }
 internal fun ComparisonOrder.label() = when (this) { ComparisonOrder.RATING -> "Top rated · All time"; ComparisonOrder.RECENT -> "Recently read" }
 internal fun SharedSort.label() = when (this) { SharedSort.AGREEMENT -> "Rating agreement"; SharedSort.DISAGREEMENT -> "Rating disagreement" }
-internal fun Sort.label() = when (this) { Sort.DATE_READ -> "Date read"; Sort.RATING -> "Rating"; Sort.YEAR -> "Publication year"; Sort.TITLE -> "Title"; Sort.AUTHOR -> "Author"; Sort.LENGTH -> "Length"; Sort.HOT_TAKES -> "Hot takes" }
+internal fun Sort.label() = when (this) { Sort.DATE_READ -> "Date read"; Sort.RATING -> "Your rating"; Sort.YEAR -> "Publication year"; Sort.TITLE -> "Title"; Sort.AUTHOR -> "Author"; Sort.LENGTH -> "Length"; Sort.HOT_TAKES -> "Hot takes" }
 internal fun ProgressStyle.label() = when (this) { ProgressStyle.HIDDEN -> "Don't show"; ProgressStyle.HORIZONTAL -> "Horizontal"; ProgressStyle.VERTICAL -> "Vertical" }
