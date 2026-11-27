@@ -4,7 +4,7 @@ import gay.ian.bookworms.domain.*
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
-/** The empty, loading, couldn't-load, and connect sentences Feed, the comparison views, and My Shelf share with tvOS. */
+/** The empty, loading, couldn't-load, and connect sentences Feed, the comparison views, Friends' Picks, and My Shelf share with tvOS. */
 class EmptyStateTextTest {
     private val hardcover = SourceConfiguration(Source.HARDCOVER, "7")
     private val connected = LibraryState(configurations = listOf(hardcover), isLoading = false)
@@ -33,6 +33,11 @@ class EmptyStateTextTest {
         assertEquals("No books with ratings from both readers are available.", chosen.emptySharedMessage())
         assertEquals("Loading books…", chosen.copy(isRefreshing = true).emptySharedMessage())
         assertEquals("Follow readers on Hardcover to compare your books with theirs.", connected.copy(social = SocialSnapshot("7", followingSyncedAt = 1)).emptySharedMessage())
+    }
+
+    @Test fun `Friends' Picks says it is loading or which books appear`() {
+        assertEquals("Books that people you follow rated 4 stars or higher, and you haven't read, appear here.", connected.emptyPicksMessage())
+        assertEquals("Loading your friends' libraries…", connected.copy(isRefreshing = true).emptyPicksMessage())
     }
 
     @Test fun `My Shelf explains an empty shelf as tvOS does`() {

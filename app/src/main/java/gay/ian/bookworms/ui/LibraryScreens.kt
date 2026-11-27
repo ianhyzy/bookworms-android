@@ -604,8 +604,7 @@ internal fun FriendsPicksScreen(state: LibraryState, picks: List<FriendPick>, ar
     val selected = picks.firstOrNull { it.book.id == selectedId } ?: picks.firstOrNull()
     Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         if (selected == null) {
-            SocialEmpty(state, "Friends' picks", "Books that people you follow rated ${LibraryRules.PICK_MINIMUM_RATING.score()} stars or higher, and you haven't read, appear here.",
-                loading = "Loading your friends' libraries…")
+            StatusPanel("Friends' picks", state.emptyPicksMessage())
         } else {
             val books = remember(picks) { picks.map { it.book } }
             val byId = remember(picks) { picks.associateBy { it.book.id } }
@@ -720,6 +719,11 @@ internal fun LibraryState.noReaderMessage() = when {
     else -> "Connect Hardcover with social read permissions in Settings to compare your books with people you follow."
 }
 
+/** What Friends' Picks shows without picks, as on tvOS: loading while a sync runs, otherwise which books appear here. */
+internal fun LibraryState.emptyPicksMessage() =
+    if (isRefreshing) "Loading your friends' libraries…"
+    else "Books that people you follow rated ${LibraryRules.PICK_MINIMUM_RATING.score()} stars or higher, and you haven't read, appear here."
+
 /** What Book Club shows without shared books; a chosen reader's library can still be downloading. */
 internal fun LibraryState.emptySharedMessage() = when {
     selectedReader() == null -> noReaderMessage()
@@ -727,17 +731,6 @@ internal fun LibraryState.emptySharedMessage() = when {
     else -> "No books with ratings from both readers are available."
 }
 
-@Composable
-private fun SocialEmpty(state: LibraryState, title: String, message: String, loading: String = "Loading your reading activity…") {
-    val hardcover = state.configurations.firstOrNull { it.source == Source.HARDCOVER }
-    val explanation = when {
-        state.isRefreshing -> loading
-        hardcover != null && !hardcover.enabled -> "Hardcover is disabled. Enable it in Settings → Sources to show your reading activity."
-        hardcover?.requiresVerification == true -> "Select Reconnect Hardcover in Settings → Sources to load reading activity."
-        else -> message
-    }
-    StatusPanel(title, explanation)
-}
 /** Social books carry another reader's metadata; detail labels always describe this account. */
 internal fun LibraryState.bookWithOwnReadingMetadata(book: Book): Book {
     // Only Hardcover books are shared, so a book from another source has no reading metadata here.
