@@ -26,6 +26,12 @@ import gay.ian.bookworms.domain.Book
 import gay.ian.bookworms.domain.Source
 import kotlin.math.floor
 
+/** Hardcover's device-link page, where a reader enters the sign-in code. */
+internal const val HARDCOVER_LINK_PAGE = "https://hardcover.app/link"
+
+/** Hardcover's page for creating a personal access token. */
+internal const val HARDCOVER_API_PAGE = "https://hardcover.app/account/api"
+
 /** Hardcover's permanent page for a book, which survives slug changes and merges. */
 internal fun hardcoverBookUrl(book: Book) = "https://hardcover.app/id/books/${book.id}"
 

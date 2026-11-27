@@ -342,7 +342,7 @@ internal fun BookArtwork(
 
 /** The Feed view: followed readers' activity four cards per screen, with complete titles. Focus first enters at `entry`'s card. */
 @Composable
-internal fun FollowingScreen(state: LibraryState, artwork: ArtworkRepository, model: BookwormsViewModel, entry: Book? = null, open: (Book) -> Unit) {
+internal fun FollowingScreen(state: LibraryState, artwork: ArtworkRepository, entry: Book? = null, open: (Book) -> Unit) {
     val activities = state.social?.activities.orEmpty().take(20)
     val start = remember { activities.indexOfFirst { it.book?.isEntry(entry) == true } }
     val entryCover = remember { FocusRequester() }

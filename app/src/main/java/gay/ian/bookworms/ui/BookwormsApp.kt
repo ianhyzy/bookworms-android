@@ -366,7 +366,7 @@ fun BookwormsApp(repository: LibraryRepository, artwork: ArtworkRepository, hard
                             Destination.YEAR_IN_REVIEW -> YearInReviewScreen(state, data.years, artwork, model, shelfChange?.entry) { details = it }
                             Destination.SHELF -> if (shelfReady) ShelfScreen(state, data.shelf, artwork, data.shelfFilter, shelfChange?.entry,
                                 onClearFilter = { model.filterShelf(null); shelfChange = ShelfChange(null, it) }) { details = it }
-                            Destination.FOLLOWING -> FollowingScreen(state, artwork, model, shelfChange?.entry) { details = it }
+                            Destination.FOLLOWING -> FollowingScreen(state, artwork, shelfChange?.entry) { details = it }
                             Destination.COMPARISON -> ComparisonScreen(state, data, artwork, model, shelfChange?.entry) { details = it }
                             Destination.SHARED -> SharedScreen(state, data.shared, artwork, model, shelfChange?.entry, sorting = data.preferences?.sharedSort != state.preferences.sharedSort) { details = it }
                             Destination.FRIENDS_PICKS -> FriendsPicksScreen(state, data.picks, artwork, shelfChange?.entry) { details = it }

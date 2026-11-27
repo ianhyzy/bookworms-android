@@ -2,7 +2,6 @@
 
 package gay.ian.bookworms.ui
 
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.focusable
@@ -17,7 +16,6 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
@@ -205,13 +203,9 @@ private fun HardcoverLinkContent(
                     .padding(12.dp)
                     .testTag("hardcover-token-qr")
             ) {
-                // A prefilled page saves typing the code; the bundled code opens the plain link page.
+                // A prefilled page saves typing the code; until Hardcover offers one, the code opens the plain link page.
                 link?.pageUrl?.let { QrCode(it, stringResource(R.string.hardcover_link_code_qr_description), Modifier.size(200.dp)) }
-                    ?: Image(
-                        painterResource(R.drawable.hardcover_link_qr),
-                        contentDescription = stringResource(R.string.hardcover_link_qr_description),
-                        modifier = Modifier.size(200.dp),
-                    )
+                    ?: QrCode(HARDCOVER_LINK_PAGE, stringResource(R.string.hardcover_link_qr_description), Modifier.size(200.dp))
             }
         }
         LaunchedEffect(Unit) { initialFocus.requestFocus() }
@@ -227,7 +221,7 @@ private fun HardcoverTokenContent(
     onCancel: () -> Unit,
 ) {
     var enteringToken by remember { mutableStateOf(false) }
-    // Secrets never enter saved instance state, URLs, or the QR resource.
+    // Secrets never enter saved instance state, URLs, or QR codes.
     var token by remember { mutableStateOf("") }
     var visible by remember { mutableStateOf(false) }
     val initialFocus = remember { FocusRequester() }
@@ -236,11 +230,7 @@ private fun HardcoverTokenContent(
     if (!enteringToken) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(24.dp)) {
             Column(Modifier.width(180.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Image(
-                    painterResource(R.drawable.hardcover_api_qr),
-                    contentDescription = stringResource(R.string.hardcover_qr_description),
-                    modifier = Modifier.size(180.dp),
-                )
+                QrCode(HARDCOVER_API_PAGE, stringResource(R.string.hardcover_qr_description), Modifier.size(180.dp))
                 Text(stringResource(R.string.hardcover_api_address), style = MaterialTheme.typography.bodyMedium)
             }
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {

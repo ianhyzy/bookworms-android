@@ -514,7 +514,6 @@ private fun SeriesPopup(series: SeriesInfo, current: Book, state: LibraryState, 
     val pager = rememberPagerState(series.books.indexOfFirst { it.id == current.id }.coerceAtLeast(0) / (columns * 2)) { pages.size }
     val initialFocus = remember { FocusRequester() }
     var focusPlaced by remember { mutableStateOf(false) }
-    fun read(book: Book?) = book != null && !book.isReading && (book.isRead || book.finishedDate != null)
     Dialog(onDismissRequest = dismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurface, LocalDensity provides density) {
             val caption = LocalContentColor.current.copy(alpha = .72f)
@@ -522,7 +521,7 @@ private fun SeriesPopup(series: SeriesInfo, current: Book, state: LibraryState, 
                 .padding(horizontal = 30.dp, vertical = 20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Column(Modifier.padding(horizontal = 36.dp)) {
                     Text(series.name, style = MaterialTheme.typography.headlineSmall, modifier = Modifier.semantics { heading() })
-                    Text("${series.books.count { read(owned[it.id]) }} of ${series.books.size} read", style = MaterialTheme.typography.titleMedium, color = caption)
+                    Text("${series.books.count { owned[it.id]?.isFinished == true }} of ${series.books.size} read", style = MaterialTheme.typography.titleMedium, color = caption)
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, contentDescription = null, tint = if (pager.currentPage > 0) caption else Color.Transparent)
@@ -540,7 +539,7 @@ private fun SeriesPopup(series: SeriesInfo, current: Book, state: LibraryState, 
                                                 onClick = { mine?.let(open) }, onFocus = {}, columnWidth = 72.dp, onShelf = false,
                                                 description = "$position, ${entry.title}${if (mine == null) ", not in your library" else ""}",
                                                 modifier = Modifier.testTag("series-book-${entry.id}")
-                                                    .then(if (isCurrent || read(mine)) Modifier else Modifier.graphicsLayer { alpha = .4f; compositingStrategy = CompositingStrategy.ModulateAlpha })
+                                                    .then(if (isCurrent || mine?.isFinished == true) Modifier else Modifier.graphicsLayer { alpha = .4f; compositingStrategy = CompositingStrategy.ModulateAlpha })
                                                     .then(if (isCurrent) Modifier.focusRequester(initialFocus) else Modifier))
                                             // The pager composes covers as it lays out, so the current one takes focus when it first appears.
                                             if (isCurrent) LaunchedEffect(Unit) { if (!focusPlaced) { focusPlaced = true; initialFocus.requestFocus() } }

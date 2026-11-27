@@ -252,7 +252,7 @@ class UiReviewCaptureTest : ReviewSession() {
             series = mapOf(SampleLibrary.series.id to SampleLibrary.series),
             sample = true,
             isLoading = false,
-            preferences = Preferences(readerId = reader.id, appearance = Appearance.DARK, signInOffered = true),
+            preferences = Preferences(readerId = reader.id, appearance = Appearance.DARK, welcomeCompleted = true),
             requests = listOf(RequestRecord("Hardcover", "Fictional fixture loaded", 12, 0)),
             social = SocialSnapshot(
                 ownerId = "7",

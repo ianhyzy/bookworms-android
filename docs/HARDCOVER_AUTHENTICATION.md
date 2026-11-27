@@ -52,11 +52,6 @@ The on-screen TV keyboard remains available for manual entry. **Setup instructio
 
 See Google’s [Android instructions](https://support.google.com/googletv/answer/11136134?hl=en) and [iPhone instructions](https://support.google.com/googletv/answer/11136134?co=GENIE.Platform%3DiOS&hl=en). Real phone-keyboard paste and couch-distance QR scanning require physical-device verification; emulator tests exercise the sign-in card with a fictional device-link service, the token instructions, native field, and remote navigation only. JVM tests cover the device-link requests, every polling state, and token renewal against a local mock server, and the renewal rules against a fake vault; instrumented repository tests cover a sync that renews a login, finds it ended, or can't reach Hardcover to renew it, with a fake token exchange; approving a real code and renewing a real login need a manual check with a Hardcover account.
 
-## QR resources
+## QR codes
 
-`app/src/main/res/drawable/hardcover_link_qr.xml` (hardcover.app/link) and `hardcover_api_qr.xml` (hardcover.app/account/api) are bundled, opaque black-and-white vectors with a four-module quiet zone. They render offline without an image request. QR codes with changing content, such as the prefilled link page, use the app's ZXing encoder (`QrCode.kt`). Regenerate or check them from this Android repository:
-
-```sh
-uv run scripts/generate-hardcover-qr.py
-uv run scripts/generate-hardcover-qr.py --check
-```
+The sign-in card's codes for hardcover.app/link and hardcover.app/account/api, and the prefilled link page, render on the device with the app's ZXing encoder (`QrCode.kt`): black modules on white with a four-module quiet zone, with no image request.
