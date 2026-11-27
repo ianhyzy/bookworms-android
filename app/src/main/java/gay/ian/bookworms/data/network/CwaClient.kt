@@ -22,7 +22,6 @@ import org.xml.sax.helpers.DefaultHandler
 import java.io.IOException
 import java.io.StringReader
 import java.security.MessageDigest
-import java.util.concurrent.TimeUnit
 import java.util.concurrent.ConcurrentHashMap
 import javax.xml.parsers.SAXParserFactory
 import kotlin.coroutines.coroutineContext
@@ -32,15 +31,14 @@ class CwaClient(
     client: OkHttpClient = OkHttpClient(),
     private val onRequest: (RequestRecord) -> Unit = {},
 ) : CwaGateway {
-    private val http = client.newBuilder().followRedirects(false).followSslRedirects(false)
-        .callTimeout(30, TimeUnit.SECONDS).build()
+    private val http = client.noRedirects()
     private val retryAt = ConcurrentHashMap<String, Long>()
 
     override suspend fun library(server: String, username: String, password: String): List<Book> = withContext(Dispatchers.IO) {
         val canonical = canonicalServer(server)
         val base = canonical.toHttpUrl()
         if (username.isBlank() || ':' in username || username.any { it.isISOControl() } || password.isEmpty())
-            throw problem(SourceFailure.Kind.INVALID_INPUT, "Enter a CWA username and password. The username cannot contain a colon.")
+            throw SourceFailure(SourceFailure.Kind.INVALID_INPUT, "Enter a CWA username and password. The username cannot contain a colon.")
         val authorization = Credentials.basic(username, password, Charsets.UTF_8)
         var next: HttpUrl? = (canonical + "/opds/new").toHttpUrl()
         val visited = hashSetOf<String>()
@@ -67,7 +65,7 @@ class CwaClient(
             if (!safeWithinBase(base, url) || !redirected.add(url.toString())) throw unsafe()
             coroutineContext.ensureActive()
             if (System.currentTimeMillis() < (retryAt[base.toString()] ?: 0L))
-                throw problem(SourceFailure.Kind.RATE_LIMIT, "CWA is limiting requests. Retry later.")
+                throw SourceFailure(SourceFailure.Kind.RATE_LIMIT, "CWA is limiting requests. Retry later.")
             val request = Request.Builder().url(url).header("Authorization", authorization)
                 .header("Accept", "application/atom+xml, application/xml")
                 .header("User-Agent", "Bookworms/1.0 (read-only OPDS client)").build()
@@ -76,38 +74,36 @@ class CwaClient(
                 http.newCall(request).awaitResponse().use { response ->
                     onRequest(RequestRecord("CWA", response.code.toString(), System.currentTimeMillis() - started, started))
                     when (response.code) {
-                        401 -> throw problem(SourceFailure.Kind.AUTHENTICATION, "CWA rejected the login. Use a local CWA account with OPDS access.")
-                        403 -> throw problem(SourceFailure.Kind.PERMISSION, "CWA denied catalog access. Check OPDS permissions.")
-                        404 -> throw problem(SourceFailure.Kind.INVALID_INPUT, "The OPDS catalog was not found. Check the CWA address and OPDS settings.")
+                        401 -> throw SourceFailure(SourceFailure.Kind.AUTHENTICATION, "CWA rejected the login. Use a local CWA account with OPDS access.")
+                        403 -> throw SourceFailure(SourceFailure.Kind.PERMISSION, "CWA denied catalog access. Check OPDS permissions.")
+                        404 -> throw SourceFailure(SourceFailure.Kind.INVALID_INPUT, "The OPDS catalog was not found. Check the CWA address and OPDS settings.")
                         429 -> {
                             retryAt[base.toString()] = System.currentTimeMillis() + retryDelayMillis(response.header("Retry-After"), System.currentTimeMillis())
-                            throw problem(SourceFailure.Kind.RATE_LIMIT, "CWA is limiting requests. Retry later.")
+                            throw SourceFailure(SourceFailure.Kind.RATE_LIMIT, "CWA is limiting requests. Retry later.")
                         }
-                        301, 302, 303, 307, 308 -> {
-                            url = response.header("Location")?.let(url::resolve) ?: throw unsafe()
-                            if (!safeWithinBase(base, url)) throw unsafe()
-                        }
+                        // The next pass checks the target before it sends credentials there.
+                        301, 302, 303, 307, 308 -> url = response.header("Location")?.let(url::resolve) ?: throw unsafe()
                         200 -> return Page(response.boundedBody(20_000_000), url)
-                        else -> throw problem(SourceFailure.Kind.NETWORK, "CWA could not complete the request (HTTP ${response.code}).")
+                        else -> throw SourceFailure(SourceFailure.Kind.NETWORK, "CWA could not complete the request (HTTP ${response.code}).")
                     }
                 }
             } catch (_: IOException) {
                 coroutineContext.ensureActive()
                 onRequest(RequestRecord("CWA", "NETWORK", System.currentTimeMillis() - started, started))
-                throw problem(SourceFailure.Kind.NETWORK, "CWA could not be reached. Check your connection.")
+                throw SourceFailure(SourceFailure.Kind.NETWORK, "CWA could not be reached. Check your connection.")
             }
         }
-        throw unsafe()
+        throw SourceFailure(SourceFailure.Kind.INVALID_DATA, "CWA redirected too many times. Check the server address.")
     }
 
     companion object {
         fun canonicalServer(server: String): String {
             val url = server.trim().toHttpUrlOrNull() ?: throw invalidServer()
-            if (!url.isHttps || url.username.isNotEmpty() || url.password.isNotEmpty() || url.query != null || url.fragment != null)
+            if (!url.isSafeHttps() || url.query != null || url.fragment != null)
                 throw invalidServer()
             return url.toString().trimEnd('/')
         }
-        fun sameOrigin(a: HttpUrl, b: HttpUrl): Boolean = a.isHttps && b.isHttps && a.host == b.host && a.port == b.port && b.username.isEmpty() && b.password.isEmpty()
+        fun sameOrigin(a: HttpUrl, b: HttpUrl): Boolean = a.isHttps && b.isSafeHttps() && a.host == b.host && a.port == b.port
         fun safeWithinBase(base: HttpUrl, target: HttpUrl): Boolean {
             val path = base.encodedPath.trimEnd('/')
             return sameOrigin(base, target) && (path.isEmpty() || target.encodedPath == path || target.encodedPath.startsWith("$path/"))
@@ -116,7 +112,7 @@ class CwaClient(
             val digest = MessageDigest.getInstance("SHA-256").digest("cwa:${canonicalServer(server)}:$identifier".toByteArray(Charsets.UTF_8))
             return digest.take(6).fold(0L) { value, byte -> (value shl 8) or (byte.toLong() and 255L) } + 1_000_000_000_000_000L
         }
-        private fun invalidServer() = problem(SourceFailure.Kind.INVALID_INPUT, "Enter an HTTPS server address without credentials, a query, or a fragment.")
+        private fun invalidServer() = SourceFailure(SourceFailure.Kind.INVALID_INPUT, "Enter an HTTPS server address without credentials, a query, or a fragment.")
     }
 }
 
@@ -212,7 +208,6 @@ private class FeedHandler(private val page: HttpUrl, private val base: HttpUrl) 
     }
 }
 
-private fun problem(kind: SourceFailure.Kind, message: String) = SourceFailure(kind, message)
-private fun unsafe() = problem(SourceFailure.Kind.INVALID_DATA, "The catalog linked outside its HTTPS server or base path. The request was stopped to protect your login.")
-private fun incomplete() = problem(SourceFailure.Kind.INVALID_DATA, "The catalog could not be loaded completely. Saved books are unchanged.")
-private fun invalidFeed() = problem(SourceFailure.Kind.INVALID_DATA, "The server did not return a valid OPDS book catalog. Check the address and OPDS access.")
+private fun unsafe() = SourceFailure(SourceFailure.Kind.INVALID_DATA, "The catalog linked outside its HTTPS server or base path. The request was stopped to protect your login.")
+private fun incomplete() = SourceFailure(SourceFailure.Kind.INVALID_DATA, "The catalog could not be loaded completely. Saved books are unchanged.")
+private fun invalidFeed() = SourceFailure(SourceFailure.Kind.INVALID_DATA, "The server did not return a valid OPDS book catalog. Check the address and OPDS access.")

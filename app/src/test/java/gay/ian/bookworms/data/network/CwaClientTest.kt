@@ -3,12 +3,9 @@ package gay.ian.bookworms.data.network
 import gay.ian.bookworms.domain.Source
 import gay.ian.bookworms.domain.SourceFailure
 import kotlinx.coroutines.runBlocking
-import okhttp3.OkHttpClient
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
-import okhttp3.tls.HandshakeCertificates
-import okhttp3.tls.HeldCertificate
 import org.junit.After
 import org.junit.Assert.*
 import org.junit.Before
@@ -18,15 +15,12 @@ class CwaClientTest {
     private lateinit var server: MockWebServer
     private lateinit var client: CwaClient
     @Before fun setup() {
-        val certificate = HeldCertificate.Builder().addSubjectAlternativeName("localhost").addSubjectAlternativeName("127.0.0.1").build()
-        val serverCertificates = HandshakeCertificates.Builder().heldCertificate(certificate).build()
-        val clientCertificates = HandshakeCertificates.Builder().addTrustedCertificate(certificate.certificate).build()
-        server = MockWebServer().apply { useHttps(serverCertificates.sslSocketFactory(), false); start() }
-        client = CwaClient(OkHttpClient.Builder().sslSocketFactory(clientCertificates.sslSocketFactory(), clientCertificates.trustManager).build())
+        val (https, transport) = httpsMockServer()
+        server = https
+        client = CwaClient(transport)
     }
     @After fun cleanup() { server.shutdown() }
-    /** The server by loopback IP, which its certificate names; the server's own URL can name the machine instead. */
-    private fun url(path: String = "/") = "https://127.0.0.1:${server.port}$path"
+    private fun url(path: String = "/") = server.httpsUrl(path)
     private fun feed(entries: String, extra: String = "") = """<?xml version="1.0" encoding="UTF-8"?><feed xmlns="http://www.w3.org/2005/Atom">$extra$entries</feed>"""
     private fun entry(id: Int, extra: String = "") = """<entry><id>urn:book:$id</id><title>Book $id</title><author><name>Reader Writer</name></author><link rel="http://opds-spec.org/acquisition" href="/download/$id"/>$extra</entry>"""
     private fun enqueue(xml: String) { server.enqueue(MockResponse().setHeader("Content-Type", "application/atom+xml").setBody(xml)) }
@@ -112,8 +106,15 @@ class CwaClientTest {
         }
         assertEquals(1, server.requestCount)
     }
-    @Test fun `stable CWA IDs normalize equivalent URLs and retain Long range`() {
+    @Test fun `stable CWA IDs normalize equivalent URLs and stay above Hardcover's ID range`() {
         assertEquals(CwaClient.bookId("https://EXAMPLE.test:443/books/", "one"), CwaClient.bookId("https://example.test/books", "one"))
         assertNotEquals(CwaClient.bookId("https://example.test", "one"), CwaClient.bookId("https://example.test", "two"))
+        // 48 bits of digest above 10^18 stays below Long.MAX_VALUE, so no ID overflows to a negative number.
+        assertTrue(CwaClient.bookId("https://example.test", "one") >= 1_000_000_000_000_000L)
+    }
+    @Test fun `a redirect loop that never ends stops without leaving the server`() = runBlocking {
+        repeat(6) { server.enqueue(MockResponse().setResponseCode(302).setHeader("Location", "/opds/hop$it")) }
+        expectFailure(SourceFailure.Kind.INVALID_DATA) { client.library(url("/"), "fixture", "secret") }
+        assertEquals(6, server.requestCount)
     }
 }

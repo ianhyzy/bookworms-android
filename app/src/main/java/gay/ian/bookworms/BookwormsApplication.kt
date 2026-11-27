@@ -39,7 +39,7 @@ class AppContainer(application: Application) {
         database = BookwormsDatabase.create(application),
         preferences = DataStorePreferencesRepository(application),
         credentials = credentials,
-        hardcover = HardcoverClient(client, { requestSink?.invoke(it) }, renew = session::renew),
+        hardcover = HardcoverClient(client, { requestSink?.invoke(it) }, latest = session::latest, renew = session::renew),
         cwa = CwaClient(client, { requestSink?.invoke(it) }),
         artwork = artwork,
         session = session,

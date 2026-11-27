@@ -7,20 +7,18 @@ import gay.ian.bookworms.domain.LinkPoll
 import gay.ian.bookworms.domain.SourceFailure
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.intOrNull
-import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.longOrNull
 import okhttp3.FormBody
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.IOException
-import java.util.concurrent.TimeUnit
 
 /**
  * Requests and polls Hardcover device codes and renews the logins they approve. Responses are
@@ -33,11 +31,8 @@ class HardcoverLinkClient(
     base: String = "https://api.hardcover.app",
     private val now: () -> Long = System::currentTimeMillis,
 ) : HardcoverLinkGateway {
-    private val http = client.newBuilder().followRedirects(false).followSslRedirects(false)
-        .callTimeout(30, TimeUnit.SECONDS).build()
-    private val base = base.toHttpUrlOrNull()?.takeIf {
-        it.isHttps || it.host in setOf("localhost", "127.0.0.1", "::1")
-    } ?: throw IllegalArgumentException("Hardcover requires HTTPS.")
+    private val http = client.noRedirects()
+    private val base = hardcoverUrl(base)
     private val json = Json { ignoreUnknownKeys = true }
 
     override suspend fun requestCode(): LinkCode {
@@ -46,10 +41,10 @@ class HardcoverLinkClient(
         val device = body?.string("device_code")
         val user = body?.string("user_code")
         if (device.isNullOrBlank() || user.isNullOrBlank() || user.length > 32) throw invalid()
-        val interval = body["interval"]?.jsonPrimitive?.intOrNull ?: 5
+        val interval = (body["interval"] as? JsonPrimitive)?.intOrNull ?: 5
         // Only a page on Hardcover's own site becomes a QR code, and only one short enough to scan from the couch.
         val page = body.string("verification_uri_complete")?.toHttpUrlOrNull()
-            ?.takeIf { it.isHttps && it.host == "hardcover.app" && it.username.isEmpty() && it.password.isEmpty() }?.toString()?.takeIf { it.length <= 256 }
+            ?.takeIf { it.isSafeHttps() && it.host == "hardcover.app" }?.toString()?.takeIf { it.length <= 256 }
         return LinkCode(device, user, interval.coerceIn(1, 60), page)
     }
 
@@ -76,9 +71,8 @@ class HardcoverLinkClient(
      * token expired, was revoked, or was spent, so the reader reconnects. Other replies, such as
      * other 4xx statuses, rate limits, server errors, other OAuth errors such as `invalid_client`
      * that say nothing about the token, bodies that aren't OAuth errors, and unreachable networks
-     * fail with [SourceFailure.Kind.NETWORK], or
-     * [SourceFailure.Kind.INVALID_DATA] for an `error` that isn't text, and keep the login for the
-     * next sync. The Apple TV, iPhone, and Mac apps apply the same rule.
+     * fail with [SourceFailure.Kind.NETWORK], or [SourceFailure.Kind.INVALID_DATA] for an `error`
+     * that isn't text or a token that isn't header-safe, and keep the login for the next sync. The Apple TV, iPhone, and Mac apps apply the same rule.
      */
     suspend fun refresh(refreshToken: String): HardcoverLogin {
         val form = FormBody.Builder().add("grant_type", "refresh_token")
@@ -101,20 +95,28 @@ class HardcoverLinkClient(
         if (status != 200) throw SourceFailure(SourceFailure.Kind.NETWORK, "Hardcover could not end the login (HTTP $status).")
     }
 
-    /** A token response as a login; a response without a new refresh token keeps `previousRefreshToken`, as RFC 6749 allows. */
+    /**
+     * A token response as a login; a response without a new refresh token keeps `previousRefreshToken`,
+     * as RFC 6749 allows. Hardcover issued the tokens, so one that can't go in a header is invalid data.
+     */
     private fun login(body: JsonObject?, previousRefreshToken: String?): HardcoverLogin {
-        val token = body?.string("access_token")?.takeIf { it.isNotBlank() } ?: throw invalid()
-        val refresh = body.string("refresh_token")?.takeIf { it.isNotBlank() }?.let(HardcoverClient::normalizeToken) ?: previousRefreshToken
+        val token = body?.string("access_token")?.takeIf { it.isNotBlank() }?.let(::headerSafe) ?: throw invalid()
+        val refresh = body.string("refresh_token")?.takeIf { it.isNotBlank() }?.let(::headerSafe) ?: previousRefreshToken
         val lifetime = (body["expires_in"] as? JsonPrimitive)?.longOrNull?.takeIf { it > 0 }
-        return HardcoverLogin(HardcoverClient.normalizeToken(token), refresh, lifetime?.let { now() + it.coerceAtMost(MAX_LIFETIME_SECONDS) * 1000 })
+        return HardcoverLogin(token, refresh, lifetime?.let { now() + it.coerceAtMost(MAX_LIFETIME_SECONDS) * 1000 })
     }
+
+    private fun headerSafe(token: String) = HardcoverClient.headerSafeToken(token) ?: throw invalid()
 
     private suspend fun post(path: String, form: FormBody): Pair<Int, JsonObject?> = withContext(Dispatchers.IO) {
         val request = Request.Builder().url(base.newBuilder().addPathSegments(path).build()).post(form)
-            .header("User-Agent", "Bookworms/1.0 (read-only Android TV client)").build()
+            .header("User-Agent", HARDCOVER_USER_AGENT).build()
         try {
             http.newCall(request).awaitResponse().use { response ->
-                val body = runCatching { json.parseToJsonElement(response.boundedBody(64_000)).jsonObject }.getOrNull()
+                // A connection that drops while the body is read throws IOException, an unreachable network below.
+                val text = response.boundedBody(64_000)
+                // Replies that aren't JSON objects, such as an HTML error page, have no OAuth fields.
+                val body = try { json.parseToJsonElement(text) as? JsonObject } catch (_: SerializationException) { null }
                 response.code to body
             }
         } catch (_: IOException) {

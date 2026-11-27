@@ -37,8 +37,18 @@ class HardcoverSession(
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
 ) {
     private val lock = Mutex()
-    /** The access token the latest renewal replaced, so a request that began with it gets the new one. Guarded by [lock]. */
-    private var replaced: String? = null
+    /**
+     * The access token the latest renewal replaced and its replacement. A request that began with the
+     * replaced token gets the new one, from [latest] before it is sent or from [renew] once rejected.
+     * Written only while holding [lock].
+     */
+    @Volatile private var renewal: Pair<String, String>? = null
+
+    /**
+     * The token to send in place of `token`: the latest renewal's replacement when it replaced
+     * `token`, so the rest of a sync skips a token Hardcover already rejected. Reads memory only.
+     */
+    fun latest(token: String): String = renewal?.takeIf { it.first == token }?.second ?: token
 
     /**
      * The saved access token, renewed first when it expires within [RENEW_MARGIN]; `null` without a
@@ -65,7 +75,7 @@ class HardcoverSession(
     suspend fun renew(rejected: String): String? = lock.withLock {
         val (saved, login) = load() ?: return@withLock null
         when {
-            login.accessToken != rejected -> login.accessToken.takeIf { rejected == replaced }
+            login.accessToken != rejected -> login.accessToken.takeIf { rejected == renewal?.first }
             login.refreshToken == null -> null
             else -> renew(saved, login)
         }
@@ -86,7 +96,7 @@ class HardcoverSession(
             next.refreshToken?.takeIf { it != login.refreshToken }?.let(::revokeLater)
             return@withContext null
         }
-        replaced = login.accessToken
+        renewal = login.accessToken to next.accessToken
         next.accessToken
     }
 

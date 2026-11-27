@@ -16,6 +16,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.*
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
@@ -23,7 +24,6 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.IOException
-import java.util.concurrent.TimeUnit
 import kotlin.coroutines.coroutineContext
 import kotlin.math.abs
 import kotlin.random.Random
@@ -41,23 +41,23 @@ class HardcoverClient(
     /** The TV's language as an ISO 639-1 code; other editions' covers are considered only in it. */
     private val language: String = Locale.getDefault().toLanguageTag().substringBefore('-').lowercase().ifBlank { "en" },
     /**
+     * The token to send in place of `token`: the replacement when a renewal already replaced it, so
+     * later requests of a sync skip a token Hardcover rejected. `HardcoverSession.latest` owns that record.
+     */
+    private val latest: (token: String) -> String = { it },
+    /**
      * Called when Hardcover rejects a token: HTTP 401, a GraphQL `invalid-jwt` or `invalid-headers`
      * error, which Hasura sends with HTTP 200, or no account for the token. Returns a renewed token
      * to retry the request with once, or `null` to fail with [SourceFailure.Kind.AUTHENTICATION].
      */
     private val renew: suspend (rejected: String) -> String? = { null },
 ) : HardcoverGateway {
-    private val http = client.newBuilder().followRedirects(false).followSslRedirects(false)
-        .callTimeout(30, TimeUnit.SECONDS).build()
-    private val endpoint = endpoint.toHttpUrlOrNull()?.takeIf {
-        it.isHttps || it.host in setOf("localhost", "127.0.0.1", "::1")
-    } ?: throw IllegalArgumentException("Hardcover requires HTTPS.")
+    private val http = client.noRedirects()
+    private val endpoint = hardcoverUrl(endpoint)
     private val json = Json { ignoreUnknownKeys = true }
     private val mutex = Mutex()
     private var retryAt = 0L
     private var nextRequestAt = 0L
-    /** The last token [renew] replaced and its replacement, so later requests of the same sync skip the rejected token. */
-    @Volatile private var renewal: Pair<String, String>? = null
 
     override suspend fun verify(token: String): Reader {
         // Hasura can treat a token it no longer accepts as an anonymous request with no account.
@@ -200,13 +200,12 @@ class HardcoverClient(
             if (rows.size > 100) throw invalid()
             rows.forEach { value ->
                 val row = value.requiredObject()
-                val id = if (field == "followed_users") row.requiredObject("followed_user").requiredLong("id") else row.requiredLong("id")
-                if (!seen.add(id)) throw failure(SourceFailure.Kind.INVALID_DATA, "The library changed while loading. Refresh again to obtain a complete snapshot.")
+                if (!seen.add(row.requiredLong("id"))) throw SourceFailure(SourceFailure.Kind.INVALID_DATA, "The library changed while loading. Refresh again to obtain a complete snapshot.")
                 consume(row)
             }
             if (rows.size < 100) return
         }
-        throw failure(SourceFailure.Kind.INVALID_DATA, "The library exceeded the supported pagination limit. Saved books are unchanged.")
+        throw SourceFailure(SourceFailure.Kind.INVALID_DATA, "The library exceeded the supported pagination limit. Saved books are unchanged.")
     }
 
     /** A failure that may pass: `waitMillis` is the rate limit's wait, or `null` to use [retryDelaysMillis]. */
@@ -221,7 +220,7 @@ class HardcoverClient(
      */
     private suspend fun request(query: String, variables: JsonObject, token: String, check: (JsonObject) -> Unit = {}): JsonObject {
         var attempt = 0
-        var current = renewal?.takeIf { it.first == token }?.second ?: token
+        var current = latest(token)
         var renewed = false
         while (true) {
             try { return requestOnce(query, variables, current).also(check) }
@@ -234,7 +233,6 @@ class HardcoverClient(
                 if (rejected.kind != SourceFailure.Kind.AUTHENTICATION || renewed) throw rejected
                 renewed = true
                 current = renew(current)?.takeIf { it != current } ?: throw rejected
-                renewal = token to current
             }
         }
     }
@@ -243,38 +241,38 @@ class HardcoverClient(
         val validated = normalizeToken(token)
         mutex.withLock {
             var now = System.currentTimeMillis()
-            if (now < retryAt) throw failure(SourceFailure.Kind.RATE_LIMIT, "Hardcover is limiting requests. Retry later.")
+            if (now < retryAt) throw SourceFailure(SourceFailure.Kind.RATE_LIMIT, "Hardcover is limiting requests. Retry later.")
             delay((nextRequestAt - now).coerceAtLeast(0))
             now = System.currentTimeMillis()
             nextRequestAt = now + pacingMillis.coerceAtLeast(0)
             coroutineContext.ensureActive()
             val body = buildJsonObject { put("query", query); put("variables", variables) }.toString().toRequestBody("application/json".toMediaType())
             val request = Request.Builder().url(endpoint).post(body).header("Authorization", "Bearer $validated")
-                .header("User-Agent", "Bookworms/1.0 (read-only Android TV client)").build()
+                .header("User-Agent", HARDCOVER_USER_AGENT).build()
             try {
                 http.newCall(request).awaitResponse().use { response ->
                     onRequest(RequestRecord("Hardcover", response.code.toString(), System.currentTimeMillis() - now, now))
                     when (response.code) {
-                        401 -> throw failure(SourceFailure.Kind.AUTHENTICATION, "Hardcover rejected this login. Reconnect Hardcover in Settings → Sources.")
-                        403 -> throw failure(SourceFailure.Kind.PERMISSION, "Hardcover denied access. Check read:me:content, read:library, and read:catalog:data permissions.")
+                        401 -> throw SourceFailure(SourceFailure.Kind.AUTHENTICATION, "Hardcover rejected this login. Reconnect Hardcover in Settings → Sources.")
+                        403 -> throw SourceFailure(SourceFailure.Kind.PERMISSION, "Hardcover denied access. Check the token permissions.")
                         429 -> {
                             val wait = retryDelayMillis(response.header("Retry-After"), System.currentTimeMillis())
                             retryAt = System.currentTimeMillis() + wait
-                            val limited = failure(SourceFailure.Kind.RATE_LIMIT, "Hardcover is limiting requests. Retry later.")
+                            val limited = SourceFailure(SourceFailure.Kind.RATE_LIMIT, "Hardcover is limiting requests. Retry later.")
                             if (wait <= 30_000) throw Transient(limited, wait) else throw limited
                         }
                     }
-                    if (response.code in 500..599) throw Transient(failure(SourceFailure.Kind.NETWORK, "Hardcover could not complete the request (HTTP ${response.code})."))
-                    if (response.code != 200) throw failure(SourceFailure.Kind.NETWORK, "Hardcover could not complete the request (HTTP ${response.code}).")
-                    val envelope = try { json.parseToJsonElement(response.boundedBody(8_000_000)).requiredObject() }
-                        catch (error: SourceFailure) { throw error }
-                        catch (_: Exception) { throw invalid() }
+                    if (response.code in 500..599) throw Transient(SourceFailure(SourceFailure.Kind.NETWORK, "Hardcover could not complete the request (HTTP ${response.code})."))
+                    if (response.code != 200) throw SourceFailure(SourceFailure.Kind.NETWORK, "Hardcover could not complete the request (HTTP ${response.code}).")
+                    // A connection that drops while the body is read throws IOException, which retries below.
+                    val text = response.boundedBody(8_000_000)
+                    val envelope = (try { json.parseToJsonElement(text) } catch (_: SerializationException) { throw invalid() }).requiredObject()
                     val errors = envelope.array("errors")
                     if (!errors.isNullOrEmpty()) {
                         if (errors.any { (it as? JsonObject)?.obj("extensions")?.string("code") in REJECTED_TOKEN_CODES })
-                            throw failure(SourceFailure.Kind.AUTHENTICATION, "Hardcover rejected this login. Reconnect Hardcover in Settings → Sources.")
+                            throw SourceFailure(SourceFailure.Kind.AUTHENTICATION, "Hardcover rejected this login. Reconnect Hardcover in Settings → Sources.")
                         val permission = errors.any { error -> error.requiredObject().string("message").orEmpty().let { it.contains("permission", true) || it.contains("scope", true) || it.contains("not found in type", true) } }
-                        throw failure(if (permission) SourceFailure.Kind.PERMISSION else SourceFailure.Kind.INVALID_DATA,
+                        throw SourceFailure(if (permission) SourceFailure.Kind.PERMISSION else SourceFailure.Kind.INVALID_DATA,
                             if (permission) "Hardcover denied a read operation. Check the token permissions." else "Hardcover did not return a complete result. Saved books are unchanged.")
                     }
                     envelope.requiredObject("data")
@@ -282,22 +280,25 @@ class HardcoverClient(
             } catch (_: IOException) {
                 coroutineContext.ensureActive()
                 onRequest(RequestRecord("Hardcover", "NETWORK", System.currentTimeMillis() - now, now))
-                throw Transient(failure(SourceFailure.Kind.NETWORK, "Hardcover could not be reached. Check your connection."))
+                throw Transient(SourceFailure(SourceFailure.Kind.NETWORK, "Hardcover could not be reached. Check your connection."))
             }
         }
     }
 
     companion object {
-        fun normalizeToken(input: String): String {
+        /** A token the reader entered, without an optional `Bearer` prefix; header-unsafe input fails with [SourceFailure.Kind.INVALID_INPUT]. */
+        fun normalizeToken(input: String): String =
+            headerSafeToken(input) ?: throw SourceFailure(SourceFailure.Kind.INVALID_INPUT, "Enter a valid Hardcover access token.")
+
+        /** `input` without an optional `Bearer` prefix, or `null` when it can't go in an Authorization header. */
+        fun headerSafeToken(input: String): String? {
             val token = input.trim().let { if (it.startsWith("bearer ", true)) it.substring(7).trim() else it }
             // Device-link OAuth tokens have no fixed prefix, so only header-unsafe input is rejected.
-            if (token.isEmpty() || token.any { it.isWhitespace() || it.isISOControl() } || token.length > 8192)
-                throw failure(SourceFailure.Kind.INVALID_INPUT, "Enter a valid Hardcover access token.")
-            return token
+            return token.takeUnless { it.isEmpty() || it.any { c -> c.isWhitespace() || c.isISOControl() } || it.length > 8192 }
         }
         /** Hasura's GraphQL error codes for a token it doesn't accept. */
         private val REJECTED_TOKEN_CODES = setOf("invalid-jwt", "invalid-headers")
-        private fun unverified() = failure(SourceFailure.Kind.AUTHENTICATION, "Hardcover could not verify this account.")
+        private fun unverified() = SourceFailure(SourceFailure.Kind.AUTHENTICATION, "Hardcover could not verify this account.")
         private fun requireIdentity(id: Long) { if (id <= 0) throw invalid() }
         private fun reader(row: JsonObject): Reader = Reader(row.requiredLong("id"), row.string("username") ?: "Reader", row.string("name")?.takeIf { it.isNotBlank() } ?: row.string("username") ?: "Reader", safeImage(row.obj("image")))
         private fun book(row: JsonObject): Book {
@@ -447,7 +448,7 @@ class HardcoverClient(
             return height > 0 && width.toDouble() / height in 0.5..0.82
         }
 
-        private fun safeImage(image: JsonObject?) = image?.string("url")?.toHttpUrlOrNull()?.takeIf { it.isHttps && it.username.isEmpty() && it.password.isEmpty() }?.toString()
+        private fun safeImage(image: JsonObject?) = image?.string("url")?.toHttpUrlOrNull()?.takeIf { it.isSafeHttps() }?.toString()
         private val ACCOUNT = "query ShelfAccount { me { id } }"
         private val OWNER = "query SocialOwner { me { id username name image { url } } }"
         private val LIBRARY = """
@@ -495,10 +496,11 @@ class HardcoverClient(
               }
             }
         """.trimIndent()
+        /** Selects the follow's own `id`, the order column, so pagination can detect a list that changes while loading. */
         private val FOLLOWING = """
             query SocialFollowing(${ '$' }user: Int!, ${ '$' }offset: Int!) {
               followed_users(where: {user_id: {_eq: ${ '$' }user}}, order_by: {id: asc}, limit: 100, offset: ${ '$' }offset) {
-                followed_user { id username name image { url } }
+                id followed_user { id username name image { url } }
               }
             }
         """.trimIndent()
@@ -538,8 +540,7 @@ class HardcoverClient(
     }
 }
 
-private fun failure(kind: SourceFailure.Kind, message: String) = SourceFailure(kind, message)
-private fun invalid() = failure(SourceFailure.Kind.INVALID_DATA, "Hardcover returned an incomplete or invalid result. Saved books are unchanged.")
+private fun invalid() = SourceFailure(SourceFailure.Kind.INVALID_DATA, "Hardcover returned an incomplete or invalid result. Saved books are unchanged.")
 private fun JsonElement.requiredObject(): JsonObject = this as? JsonObject ?: throw invalid()
 private fun JsonObject.requiredObject(key: String) = this[key]?.requiredObject() ?: throw invalid()
 private fun JsonObject.obj(key: String) = this[key] as? JsonObject
@@ -567,8 +568,3 @@ private fun JsonElement?.plainText(depth: Int = 0): String? {
         else -> null
     }
 }
-internal fun cleanReview(raw: String?): String? = raw?.take(30_000)?.replace(Regex("(?is)<(script|style)[^>]*>.*?</\\1>"), "")
-    ?.replace(Regex("(?i)<br\\s*/?>|</p>|</div>"), "\n")?.replace(Regex("<[^>]+>"), "")
-    ?.replace(Regex("!?\\[([^\\]]*)\\]\\([^)]*\\)"), "$1")
-    ?.replace("&#39;", "'")?.replace("&nbsp;", " ")?.replace("&amp;", "&")?.replace("&lt;", "<")?.replace("&gt;", ">")?.replace("&quot;", "\"")
-    ?.trim()?.takeIf { it.isNotBlank() }
