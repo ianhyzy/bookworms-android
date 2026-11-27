@@ -304,7 +304,7 @@ class DefaultLibraryRepository(
             "activities", social.activitiesSyncedAt, feedViews,
             denied = { it.copy(activities = emptyList(), activitiesSyncedAt = 0) },
         ) {
-            val activities = hardcover.activities(token, config.accountId.toLong())
+            val activities = hardcover.activities(token, social.following.map { it.id })
             persist(social.copy(activities = activities, activitiesSyncedAt = now(), syncedAt = now()))
         }) return
         if ((comparisonViews + pickViews).isNotEmpty() && !load(

@@ -86,7 +86,7 @@ class HardcoverClient(
         val blocked = blockedReaders(token, ownerId)
         val readers = linkedMapOf<Long, Reader>()
         pages(FOLLOWING, ownerId, token, field = "followed_users") { row ->
-            val profile = reader(row.requiredObject("followed_user"))
+            val profile = row.obj("followed_user")?.let(::profile) ?: return@pages
             if (profile.id !in blocked) readers[profile.id] = profile
         }
         return readers.values.sortedWith(compareBy<Reader> { it.name.lowercase() }.thenBy { it.id })
@@ -104,14 +104,14 @@ class HardcoverClient(
     }
 
     /** Reads the latest 100 events per group of up to 200 readers, so keeping one event per book rarely leaves fewer than 20. */
-    override suspend fun activities(token: String, ownerId: Long): List<Activity> {
-        val users = following(token, ownerId).map { it.id }
+    override suspend fun activities(token: String, readers: List<Long>): List<Activity> {
         val activities = linkedMapOf<Long, Activity>()
-        users.chunked(200).forEach { chunk ->
+        readers.chunked(200).forEach { chunk ->
             coroutineContext.ensureActive()
             val data = request(FEED, buildJsonObject { put("users", JsonArray(chunk.map { JsonPrimitive(it) })); put("language", language) }, token)
             data.requiredArray("activities").forEach { value ->
                 val row = value.requiredObject()
+                val reader = row.obj("user")?.let(::profile) ?: return@forEach
                 val payload = row["data"]
                 val status = payload.findValue("statusId")?.primitiveInt() ?: payload.findValue("status_id")?.primitiveInt()
                 val progress = payload.findValue("progress")?.primitiveDouble()?.takeIf { it in 0.0..100.0 }
@@ -131,7 +131,7 @@ class HardcoverClient(
                     val covers = coverUrls(null, source.obj("image"), others = source.array("editions").orEmpty().mapNotNull { (it as? JsonObject)?.obj("image") })
                     book(source).copy(coverUrl = covers.first, alternateCoverUrl = covers.second)
                 }
-                val activity = Activity(row.requiredLong("id"), reader(row.requiredObject("user")), feedBook, summary,
+                val activity = Activity(row.requiredLong("id"), reader, feedBook, summary,
                     row.string("created_at").orEmpty(), payload.findValue("rating")?.primitiveDouble()?.takeIf { it in 0.0..5.0 },
                     row.int("likes_count")?.coerceAtLeast(0), cleanReview(reviewText)?.let { Review(it, spoiler) })
                 activities[activity.id] = activity
@@ -174,7 +174,7 @@ class HardcoverClient(
     override suspend fun reviews(token: String, bookId: Long, ownerId: Long): List<CommunityReview> {
         requireIdentity(bookId)
         val blocked = blockedReaders(token, ownerId)
-        // Private accounts can return a null or partial profile; show those reviews anonymously.
+        // A review whose profile Hardcover withholds, or returns only in part, shows anonymously.
         val anonymous = Reader(0, "reader", "Hardcover reader")
         // Excluding blocked readers in the query keeps them from taking any of the 50 places.
         val variables = buildJsonObject { put("book", bookId); put("blocked", JsonArray(blocked.sorted().map { JsonPrimitive(it) })) }
@@ -186,7 +186,7 @@ class HardcoverClient(
             // also covers a blocked reviewer the query filter missed, such as one with a null `user_id`.
             val reviewer = row.long("user_id") ?: row.obj("user")?.long("id")
             if (reviewer != null && reviewer in blocked) return@mapNotNull null
-            val reader = runCatching { row.obj("user")?.let(::reader) }.getOrNull() ?: anonymous
+            val reader = runCatching { row.obj("user")?.let(::profile) }.getOrNull() ?: anonymous
             CommunityReview(id, reader, row.double("rating")?.takeIf { it in 0.0..5.0 }, text, row.boolean("review_has_spoilers") ?: true, row.int("likes_count")?.coerceAtLeast(0) ?: 0)
         }
     }
@@ -297,6 +297,11 @@ class HardcoverClient(
         private val REJECTED_TOKEN_CODES = setOf("invalid-jwt", "invalid-headers")
         private fun unverified() = SourceFailure(SourceFailure.Kind.AUTHENTICATION, "Hardcover could not verify this account.")
         private fun requireIdentity(id: Long) { if (id <= 0) throw invalid() }
+        /**
+         * A profile a social query returned, or `null` when Hardcover withholds it, as it can for
+         * private accounts: a profile without a username. Following and the feed leave those readers out.
+         */
+        private fun profile(row: JsonObject): Reader? = row.string("username")?.takeIf { it.isNotBlank() }?.let { reader(row) }
         private fun reader(row: JsonObject): Reader = Reader(row.requiredLong("id"), row.string("username") ?: "Reader", row.string("name")?.takeIf { it.isNotBlank() } ?: row.string("username") ?: "Reader", safeImage(row.obj("image")))
         private fun book(row: JsonObject): Book {
             val authors = row.array("cached_contributors").orEmpty().map { it.requiredObject() }

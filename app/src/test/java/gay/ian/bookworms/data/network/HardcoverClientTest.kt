@@ -117,9 +117,7 @@ class HardcoverClientTest {
         expectFailure(SourceFailure.Kind.INVALID_DATA) { client.following(token, 1) }
         server.enqueue(MockResponse().setResponseCode(403))
         expectFailure(SourceFailure.Kind.PERMISSION) { client.reviews(token, 42, 1) }
-        server.enqueue(MockResponse().setResponseCode(403))
-        expectFailure(SourceFailure.Kind.PERMISSION) { client.activities(token, 1) }
-        assertEquals(3, server.requestCount)
+        assertEquals(2, server.requestCount)
     }
     @Test fun `social library requests device language editions and preserves review likes`() = runBlocking {
         val localized = HardcoverClient(transport, endpoint = endpoint(), pacingMillis = 0, language = "fr")
@@ -437,12 +435,10 @@ class HardcoverClientTest {
         assertEquals(1, server.requestCount)
     }
     @Test fun `feed reads status review and conservatively hides unknown spoilers`() = runBlocking {
-        noBlocks()
-        enqueue("""{"followed_users":[{"id":502,"followed_user":{"id":2,"username":"friend"}}]}""")
         enqueue("""{"activities":[{"id":5,"created_at":"2026-09-01","event":"UserBookActivity","likes_count":3,
           "user":{"id":2,"username":"friend"},"book":{"id":10,"title":"Ten"},
           "data":{"userBook":{"statusId":2,"progress":35,"rating":4.5,"review":"<p>A good book</p>"}}}]}""")
-        val activity = client.activities(token, 1).single()
+        val activity = client.activities(token, listOf(2L)).single()
         assertEquals("Reading progress: 35%", activity.summary)
         assertEquals(3, activity.likes)
         assertEquals(4.5, activity.rating)
@@ -451,17 +447,14 @@ class HardcoverClientTest {
     }
     @Test fun `feed books carry catalog details and edition covers from a fixed document`() = runBlocking {
         val localized = HardcoverClient(transport, endpoint = endpoint(), pacingMillis = 0, language = "fr")
-        noBlocks()
-        enqueue("""{"followed_users":[{"id":502,"followed_user":{"id":2,"username":"friend"}}]}""")
         enqueue("""{"activities":[{"id":5,"created_at":"2026-09-01","event":"RatingActivity","user":{"id":2,"username":"friend"},"data":{"rating":4},
           "book":{"id":10,"title":"Ten","release_year":2024,"rating":4.2,"ratings_count":12,"ratings_distribution":[{"rating":4,"count":12}],
             "cached_tags":{"Genre":[{"tag":"Fiction","count":9},{"tag":"Fantasy","count":5}]},
             "editions":[{"image":{"url":"https://images.test/edition.jpg","width":600,"height":900}}]}}]}""")
-        val book = localized.activities(token, 1).single().book!!
+        val book = localized.activities(token, listOf(2L)).single().book!!
         assertEquals(listOf<Any?>(2024, 4.2, 12, listOf("Fantasy")), listOf(book.publicationYear, book.communityRating, book.ratingsCount, book.genres))
         assertEquals(12, book.ratingDistribution[7])
         assertEquals("https://images.test/edition.jpg", book.coverUrl)
-        repeat(2) { server.takeRequest() }
         val feed = body()
         assertEquals("fr", feed["variables"]!!.jsonObject["language"]!!.jsonPrimitive.content)
         val query = feed["query"]!!.jsonPrimitive.content
@@ -469,21 +462,27 @@ class HardcoverClientTest {
         assertFalse(query.contains("mutation"))
     }
     @Test fun `feed keeps the newest event per book and leaves out events without a book`() = runBlocking {
-        noBlocks()
-        enqueue("""{"followed_users":[{"id":502,"followed_user":{"id":2,"username":"friend"}}]}""")
         fun event(id: Int, date: String, book: Int?) = "{\"id\":$id,\"created_at\":\"$date\",\"event\":\"RatingActivity\",\"user\":{\"id\":2,\"username\":\"friend\"}," +
             "\"data\":{\"rating\":5},\"book\":" + (book?.let { "{\"id\":$it,\"title\":\"Book $it\"}" } ?: "null") + "}"
         val events = listOf(event(1, "2026-09-01", 10), event(2, "2026-09-03", 10), event(3, "2026-09-05", null), event(4, "2026-09-03", 11)) +
             (5..30).map { event(it, "2026-01-01", it + 100) }
         enqueue("{\"activities\":[" + events.joinToString(",") + "]}")
         // Ties order by ID; the limit of 20 applies after older events for the same book are dropped.
-        assertEquals(listOf(4L, 2L) + (30L downTo 13L), client.activities(token, 1).map { it.id })
+        assertEquals(listOf(4L, 2L) + (30L downTo 13L), client.activities(token, listOf(2L)).map { it.id })
     }
-    @Test fun `empty follow list does not issue feed query`() = runBlocking {
+    @Test fun `no followed readers issue no feed query`() = runBlocking {
+        assertTrue(client.activities(token, emptyList()).isEmpty())
+        assertEquals(0, server.requestCount)
+    }
+    @Test fun `readers and feed events whose profile Hardcover withholds are left out`() = runBlocking {
         noBlocks()
-        enqueue("""{"followed_users":[]}""")
-        assertTrue(client.activities(token, 1).isEmpty())
-        assertEquals(2, server.requestCount)
+        enqueue("""{"followed_users":[{"id":501,"followed_user":null},{"id":502,"followed_user":{"id":2,"username":"friend"}},
+          {"id":503,"followed_user":{"id":3,"username":null,"name":"Private Reader"}},{"id":504,"followed_user":{"id":4,"username":" "}}]}""")
+        assertEquals(listOf(2L), client.following(token, 1).map { it.id })
+        enqueue("""{"activities":[{"id":5,"created_at":"2026-09-02","event":"RatingActivity","user":null,"data":{"rating":4},"book":{"id":10,"title":"Ten"}},
+          {"id":6,"created_at":"2026-09-01","event":"RatingActivity","user":{"id":3,"name":"Private Reader"},"data":{"rating":4},"book":{"id":11,"title":"Eleven"}},
+          {"id":7,"created_at":"2026-08-01","event":"RatingActivity","user":{"id":2,"username":"friend"},"data":{"rating":4},"book":{"id":12,"title":"Twelve"}}]}""")
+        assertEquals(listOf(7L), client.activities(token, listOf(2L, 3L)).map { it.id })
     }
     @Test fun `social library retains full rated collection and review spoiler flag`() = runBlocking {
         enqueue("""{"user_books":[{"id":1,"rating":5,"review":"<p>Hello &amp; goodbye.</p>","review_has_spoilers":false,"last_read_date":"2026-01-01","book":{"id":4,"title":"Four"}}]}""")
@@ -527,18 +526,13 @@ class HardcoverClientTest {
         expectFailure(SourceFailure.Kind.INVALID_DATA) { client.ratedBooks(token, 1) }
     }
     @Test fun `large following list retains newest activities from every feed chunk`() = runBlocking {
-        fun followers(ids: IntRange) = "{\"followed_users\":[" + ids.joinToString(",") { "{\"id\":$it,\"followed_user\":{\"id\":$it,\"username\":\"reader$it\"}}" } + "]}"
-        noBlocks()
-        enqueue(followers(1..100))
-        enqueue(followers(101..200))
-        enqueue(followers(201..201))
         fun event(id: Int, date: String) = "{\"id\":$id,\"created_at\":\"$date\",\"event\":\"RatingActivity\",\"user\":{\"id\":$id,\"username\":\"reader$id\"},\"data\":{\"rating\":5},\"book\":{\"id\":$id,\"title\":\"Book $id\"}}"
         enqueue("{\"activities\":[" + (1..20).joinToString(",") { event(it, "2026-01-01") } + "]}")
         enqueue("{\"activities\":[" + event(201, "2026-09-01") + "]}")
-        val activities = client.activities(token, 999)
+        val activities = client.activities(token, (1L..201L).toList())
         assertEquals(20, activities.size)
         assertEquals(201L, activities.first().id)
-        assertEquals(6, server.requestCount)
+        assertEquals(2, server.requestCount)
     }
     @Test fun `reviews are bounded inert text without image or link markup`() {
         assertEquals("A link and image", cleanReview("A [link](https://example.test) and ![image](https://example.test/private.jpg)<script>ignored()</script>"))

@@ -66,12 +66,19 @@ interface ArtworkRepository {
 interface HardcoverGateway {
     suspend fun verify(token: String): Reader
     suspend fun library(token: String): List<Book>
-    /** Readers `ownerId` follows, leaving out readers they blocked; a block-list failure fails the request. */
+    /**
+     * Readers `ownerId` follows, leaving out readers they blocked and readers whose profile
+     * Hardcover withholds; a block-list failure fails the request.
+     */
     suspend fun following(token: String, ownerId: Long): List<Reader>
     /** The signed-in reader's public profile, for their name and photo; `null` when unavailable. */
     suspend fun owner(token: String): Reader?
-    /** The newest feed event per book from followed readers, newest first; events without a book are left out. */
-    suspend fun activities(token: String, ownerId: Long): List<Activity>
+    /**
+     * The newest feed event per book from `readers`, newest first. Callers pass [following]'s
+     * readers, which already leave out blocked readers. Events without a book, and events whose
+     * reader's profile Hardcover withholds, are left out.
+     */
+    suspend fun activities(token: String, readers: List<Long>): List<Activity>
     suspend fun ratedBooks(token: String, readerId: Long): List<RatedBook>
     /** IDs of the books on `ownerId`'s Ignored shelf, which Friends' Picks never recommends. */
     suspend fun ignoredBooks(token: String, ownerId: Long): Set<Long>

@@ -663,7 +663,7 @@ class RepositoryStorageTest {
         var owner: Reader? = Reader(7, "fictional", avatarUrl = "https://images.test/owner.jpg")
         override suspend fun owner(token: String): Reader? = owner
         override suspend fun following(token: String, ownerId: Long): List<Reader> { socialCalls++; socialFailure?.let { throw it }; return readers }
-        override suspend fun activities(token: String, ownerId: Long): List<Activity> {
+        override suspend fun activities(token: String, readers: List<Long>): List<Activity> {
             socialCalls++; activitiesCalls++
             activitiesFailure?.let { throw it }
             return emptyList()
