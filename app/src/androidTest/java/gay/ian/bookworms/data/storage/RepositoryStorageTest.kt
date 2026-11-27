@@ -331,10 +331,10 @@ class RepositoryStorageTest {
         assertEquals(before, source.libraryCalls)
         assertTrue(repository.state.value.configurations.single().requiresVerification)
         source.reader = Reader(99, "different")
-        try { repository.connectHardcover("different fixture"); fail("Expected account mismatch") }
-        catch (_: SourceFailure) { }
+        // The sign-in shows the connection's own failure where the reader asked to connect.
+        val mismatch = try { repository.connectHardcover("different fixture"); null } catch (failure: SourceFailure) { failure }
+        assertTrue("Expected account mismatch", mismatch?.message.orEmpty().contains("different account"))
         assertEquals("7", repository.state.value.configurations.single().accountId)
-        assertTrue(repository.state.value.message!!.contains("different account"))
         source.reader = Reader(7, "same")
         repository.connectHardcover("same fixture")
         assertFalse(repository.state.value.configurations.single().requiresVerification)
