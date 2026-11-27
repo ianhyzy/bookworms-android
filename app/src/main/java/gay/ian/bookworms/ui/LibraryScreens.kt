@@ -753,7 +753,7 @@ internal fun Double.score(): String = java.text.NumberFormat.getNumberInstance()
 internal fun Double.stars(): String = "★${score()}"
 /** An average rating to one decimal, such as "4.0", in the reader's locale. */
 internal fun Double.averageScore(): String = String.format(java.util.Locale.getDefault(), "%.1f", this)
-internal fun gay.ian.bookworms.domain.Collection.label() = when (this) { gay.ian.bookworms.domain.Collection.READ -> "Default"; gay.ian.bookworms.domain.Collection.OWNED -> "Owned"; gay.ian.bookworms.domain.Collection.ALL -> "All books" }
+internal fun gay.ian.bookworms.domain.Collection.label() = when (this) { gay.ian.bookworms.domain.Collection.READ -> "Read Books"; gay.ian.bookworms.domain.Collection.OWNED -> "Owned"; gay.ian.bookworms.domain.Collection.ALL -> "All books" }
 internal fun ComparisonOrder.label() = when (this) { ComparisonOrder.RATING -> "Top rated · All time"; ComparisonOrder.RECENT -> "Recently read" }
 internal fun SharedSort.label() = when (this) { SharedSort.AGREEMENT -> "Rating agreement"; SharedSort.DISAGREEMENT -> "Rating disagreement" }
 internal fun Sort.label() = when (this) { Sort.DATE_READ -> "Date read"; Sort.RATING -> "Rating"; Sort.YEAR -> "Publication year"; Sort.TITLE -> "Title"; Sort.AUTHOR -> "Author"; Sort.LENGTH -> "Length"; Sort.HOT_TAKES -> "Hot takes" }

@@ -50,7 +50,7 @@ object LibraryRules {
         return merged.values.sortedWith(compareByDescending<Book> { it.finishedDate ?: "" }.thenByDescending { it.id })
     }
 
-    /** The most current reads that lead the Default and All books collections. */
+    /** The most current reads that lead the Read Books and All books collections. */
     const val READING_LIMIT = 3
 
     /**

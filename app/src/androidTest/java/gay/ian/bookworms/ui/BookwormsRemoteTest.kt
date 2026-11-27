@@ -887,7 +887,7 @@ class BookwormsRemoteTest {
         // Nothing is owned, so My Shelf opens empty rather than on a cover.
         launch(ready = hasText("No books in this collection"))
         openSettingsSection("Shelf")
-        val chips = listOf("Default", "Owned", "All books")
+        val chips = listOf("Read Books", "Owned", "All books")
         reachFocusWithDpad(chips.map { hasText(it) }.reduce { any, next -> any or next } and isFocused())
         val focused = chips.single { runCatching { compose.onNode(hasText(it) and isFocused()).assertExists() }.isSuccess }
         repeat(chips.lastIndex - chips.indexOf(focused)) { press { pressDPadRight() } }

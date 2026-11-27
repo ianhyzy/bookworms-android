@@ -15,7 +15,7 @@ import kotlin.math.abs
 
 @Serializable enum class Source { HARDCOVER, CWA }
 /**
- * Shelf collections. [READ] is the Default collection: up to [LibraryRules.READING_LIMIT] current reads,
+ * Shelf collections. [READ] is the Read Books collection: up to [LibraryRules.READING_LIMIT] current reads,
  * then read books. It keeps the serialized name `READ` so saved preferences decode.
  */
 @Serializable enum class Collection { READ, OWNED, ALL }

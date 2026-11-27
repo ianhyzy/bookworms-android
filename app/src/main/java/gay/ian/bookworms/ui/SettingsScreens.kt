@@ -109,7 +109,7 @@ internal fun SettingsScreen(state: LibraryState, model: BookwormsViewModel, busy
                     CountCard("Comparison limit", "Books per reader in Compare Shelves and Book Club. Choose the reader and order on each view.", prefs.comparisonCount) { value -> model.preferences { it.copy(comparisonCount = value) } }
                 }
                 SettingsSection.SHELF -> Columns({
-                    SettingLabel("Collection", "Choose which books appear. Default and All books lead with up to ${LibraryRules.READING_LIMIT} current reads; Default then shows read books.")
+                    SettingLabel("Collection", "Choose which books appear. Read Books and All books lead with up to ${LibraryRules.READING_LIMIT} current reads; Read Books then shows read books.")
                     // Only CWA marks books owned, so Owned is offered only when it would show something or is already chosen.
                     val owned = remember(state.books) { state.books.any { it.isOwned } }
                     val collections = gay.ian.bookworms.domain.Collection.entries.filter { it != gay.ian.bookworms.domain.Collection.OWNED || owned || prefs.collection == it }
