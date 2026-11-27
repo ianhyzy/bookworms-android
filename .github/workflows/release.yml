@@ -74,16 +74,10 @@ jobs:
           cp "$apk" "$RUNNER_TEMP/bookworms-$TAG.apk"
       - name: Publish the release
         run: |
-          {
-            echo "To install Bookworms on your Android TV or Google TV, paste this prompt into an AI agent on your computer, such as Claude Code:"
-            echo
-            echo '```text'
-            cat docs/install-prompt.txt
-            echo '```'
-            echo
-          } > "$RUNNER_TEMP/notes.md"
+          # The install prompt lives only in the README, so the notes link to it.
           gh release create "$TAG" "$RUNNER_TEMP/bookworms-$TAG.apk" --verify-tag --latest \
-            --title "Bookworms $TAG" --notes-file "$RUNNER_TEMP/notes.md" --generate-notes
+            --title "Bookworms $TAG" --generate-notes \
+            --notes "To install Bookworms on your Android TV or Google TV, paste the install prompt from the [README]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY#readme) into an AI agent on your computer, such as Claude Code."
       - name: Remove the signing key and example profile
         if: always()
         run: rm -f "$RUNNER_TEMP/release.p12" ExampleProfile/*.json

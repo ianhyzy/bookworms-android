@@ -53,7 +53,7 @@ Never publish the draft. Delete the exported folder when the upload finishes. A 
 ## Check the release
 
 1. Watch the run with `gh run watch` and read any failed step's log.
-2. Open the [latest release](https://github.com/ianhyzy/bookworms-android/releases/latest). Confirm that it is marked latest, has one `bookworms-vX.Y.Z.apk`, and shows the install prompt.
+2. Open the [latest release](https://github.com/ianhyzy/bookworms-android/releases/latest). Confirm that it is marked latest, has one `bookworms-vX.Y.Z.apk`, and links to the README's install prompt.
 3. Download the APK and compare its certificate with the fingerprint that the setup script printed:
 
    ```sh
@@ -62,4 +62,4 @@ Never publish the draft. Delete the exported folder when the upload finishes. A 
 
 4. Install it over an earlier GitHub release on a TV with `adb install -r`, and confirm that the saved sources and library remain.
 
-The install prompt also appears in `README.md`; when you change [install-prompt.txt](install-prompt.txt), tell the owner so that he can update his copy.
+The install prompt lives only in `README.md`, which is the owner's text, and each release's notes link to it. Propose changes to the prompt to him rather than editing it.

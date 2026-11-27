@@ -47,9 +47,9 @@ Use fictional fixtures for automated failure and interruption scenarios. Do not 
 
 ## Distribution gates
 
-- Confirm that the release workflow published the APK, marked the release latest, and included the install prompt. See [check the release](RELEASING.md#check-the-release).
+- Confirm that the release workflow published the APK, marked the release latest, and linked its notes to the install prompt. See [check the release](RELEASING.md#check-the-release).
 - Recheck Google's [TV app quality requirements](https://developer.android.com/docs/quality-guidelines/tv-app-quality) that apply to a sideloaded app, including target SDK, native ABIs, 16 KB support, launcher icon and banner, and device compatibility.
-- Install the published APK with the [install prompt](install-prompt.txt) on a TV with no earlier copy, and with `adb install -r` over the previous GitHub release.
+- Install the published APK with the README's [install prompt](../README.md) on a TV with no earlier copy, and with `adb install -r` over the previous GitHub release.
 - Confirm that the example profile in the APK is the intended one, because every reader can see it.
 
 ## Record and retain evidence
