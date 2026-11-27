@@ -47,7 +47,7 @@ Join the Google group with the Google account that the TV uses, then open the [o
 
 Keep `android.software.leanback` required and the touchscreen optional in the manifest. Use the dedicated Android TV track; a default or mobile track doesn't become a TV release. If Play reports that the Leanback feature can't be required, the release is on the wrong track: return to the Android TV track and add the uploaded bundle from the library. Never broaden the manifest to phones to get past a track problem; Google's [track documentation](https://developers.google.com/android-publisher/tracks) describes form-factor tracks.
 
-The TV quality guidelines ask for the app's name in the launch banner (TV-BN), and Bookworms' banner has none, to match the Apple TV icon; if Play's TV review rejects it for that, the banner needs the owner's decision before the next upload. The store listing's text and artwork live in Play Console. The launcher icon's layers in `design/icon/layers` are the source for new listing art in the 3D style.
+The store listing's text and artwork live in Play Console. The launcher icon's layers in `design/icon/layers` are the source for new listing art in the 3D style.
 
 ## Native debug symbols
 
