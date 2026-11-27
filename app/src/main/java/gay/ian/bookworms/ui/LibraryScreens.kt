@@ -746,8 +746,8 @@ internal fun Modifier.restoringFocusGroup(target: FocusRequester?) = composed {
 internal fun LibraryState.selectedReader() = social?.following?.firstOrNull { it.id == preferences.readerId }
 internal fun LibraryState.readerName() = selectedReader()?.name
 internal fun Book.key() = "${sources.sortedBy { it.name }.joinToString { it.name }}:$id"
-/** A rating with at most one decimal, such as "4.5" or "4", in the same locale as [averageScore]. */
-internal fun Double.score(): String = averageScore().removeSuffix(".0")
+/** A rating with at most one decimal in the reader's locale, such as "4.5" or "4", as on the Apple apps. */
+internal fun Double.score(): String = java.text.NumberFormat.getNumberInstance().apply { maximumFractionDigits = 1 }.format(this)
 /** A rating as every view writes it: a star, then [score], such as "★4.5" or "★4", as on the Apple apps. */
 internal fun Double.stars(): String = "★${score()}"
 /** An average rating to one decimal, such as "4.0", in the same locale as [score]. */

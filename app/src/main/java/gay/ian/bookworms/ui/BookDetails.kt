@@ -46,7 +46,6 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
@@ -442,10 +441,9 @@ private fun Ratings(book: Book, openReviews: (() -> Unit)?, modifier: Modifier =
             List(10) { book.ratingDistribution.getOrElse(it) { 0 } }
         }
     }
-    val locale = LocalConfiguration.current.locales[0]
     val mine = book.personalRating?.score()
     val average = book.communityRating?.score()
-    val count = book.communityRating?.let { "${NumberFormat.getIntegerInstance(locale).format(book.ratingsCount ?: 0)} ratings" }
+    val count = book.communityRating?.let { "${NumberFormat.getIntegerInstance().format(book.ratingsCount ?: 0)} ratings" }
     // The half-star bin that holds your rating.
     val yours = book.personalRating?.let { (it * 2).roundToInt() - 1 }?.takeIf { it in distribution.indices }
     val summary = buildString {
