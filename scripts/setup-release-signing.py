@@ -29,12 +29,15 @@ KEYSTORE_SECRET = 'BOOKWORMS_RELEASE_KEYSTORE_BASE64'
 PASSWORD_SECRET = 'BOOKWORMS_RELEASE_KEYSTORE_PASSWORD'
 
 
-def run(command, stdin=None, env=None, check=True):
-    """Runs a command with captured output, so nothing it prints reaches the terminal."""
+def run(command, stdin=None, env=None, allow=None, hint=None):
+    """Runs a command with captured output, so nothing it prints reaches the terminal.
+
+    A failure stops the script unless `allow` accepts the command's error text; `hint` follows the
+    error. The commands here never echo a password, so their error text is safe to show.
+    """
     result = subprocess.run(command, input=stdin, env=env, capture_output=True, text=True)
-    if check and result.returncode:
-        # The commands here never echo a password, so their error text is safe to show.
-        sys.exit(f'{Path(command[0]).name} failed:\n{result.stderr.strip()}')
+    if result.returncode and not (allow and allow(result.stderr)):
+        sys.exit(f'{Path(command[0]).name} failed:\n{result.stderr.strip()}' + (f'\n{hint}' if hint else ''))
     return result
 
 
@@ -44,14 +47,10 @@ def existing_secrets(repo):
 
 
 def item_exists(op, vault):
-    """Whether the key's item exists. Any other failure, such as a declined 1Password prompt or two
-    items with the item's title, stops the script rather than reading as a missing item."""
-    result = run([op, 'item', 'get', ITEM, '--vault', vault, '--format', 'json'], check=False)
-    if result.returncode == 0:
-        return True
-    if "isn't an item" in result.stderr:
-        return False
-    sys.exit(f'op failed:\n{result.stderr.strip()}')
+    """Whether the key's item exists. Any failure but a missing item, such as a declined 1Password
+    prompt or two items with the item's title, stops the script."""
+    return run([op, 'item', 'get', ITEM, '--vault', vault, '--format', 'json'],
+               allow=lambda error: "isn't an item" in error).returncode == 0
 
 
 def main(argv=None):
@@ -104,11 +103,9 @@ def main(argv=None):
 
         encoded = base64.b64encode(keystore.read_bytes()).decode()
         for name, value in ((KEYSTORE_SECRET, encoded), (PASSWORD_SECRET, password)):
-            result = run(['gh', 'secret', 'set', name, '--repo', args.repo], stdin=value, check=False)
-            if result.returncode:
-                # The secrets may now disagree, and the saved item makes a plain rerun refuse.
-                sys.exit(f'gh secret set {name} failed:\n{result.stderr.strip()}\n'
-                         'The key is saved in 1Password. Run this script again with --replace.')
+            # A failure can leave the secrets disagreeing, and the saved item makes a plain rerun refuse.
+            run(['gh', 'secret', 'set', name, '--repo', args.repo], stdin=value,
+                hint='The key is saved in 1Password. Run this script again with --replace.')
 
     print(f'Saved the release key to 1Password ("{ITEM}" in {args.vault}) and set '
           f'{KEYSTORE_SECRET} and {PASSWORD_SECRET} on {args.repo}.')

@@ -27,9 +27,8 @@ releases/
 *.sqlite3-*
 bookworms-backup*.json
 
-# The owner's private example profile (docs/RELEASING.md). The placeholder keeps the folder.
-ExampleProfile/*
-!ExampleProfile/.gitkeep
+# The owner's private example profile (docs/RELEASING.md).
+ExampleProfile/
 
 # Credentials and signing material. Keep example configuration explicit.
 .env
