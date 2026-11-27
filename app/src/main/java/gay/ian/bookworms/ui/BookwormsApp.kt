@@ -405,7 +405,7 @@ fun BookwormsApp(repository: LibraryRepository, artwork: ArtworkRepository, hard
                             }
                         }
                     }
-                    if (state.example) ExampleLabel(Modifier.align(Alignment.TopCenter))
+                    if (state.example) ExampleLabel(Modifier.align(Alignment.TopEnd))
                   }
                 }
                 }
@@ -432,7 +432,7 @@ fun BookwormsApp(repository: LibraryRepository, artwork: ArtworkRepository, hard
                     dismiss = ::closeDetails,
                     focusedFilter = filterReturn?.takeIf { it.first == book }?.second,
                 )
-                if (state.example) ExampleLabel(Modifier.align(Alignment.TopCenter))
+                if (state.example) ExampleLabel(Modifier.align(Alignment.TopEnd))
             }
             if (showWelcome) {
                 LibraryWelcomeDialog(
@@ -461,14 +461,16 @@ fun BookwormsApp(repository: LibraryRepository, artwork: ArtworkRepository, hard
 }
 
 /**
- * Names the example profile at the top of the screen, level with a view's title, as on tvOS. It
+ * Names the example profile at the top of the screen, as tvOS does. Android's views and details
+ * start at the top margin, with Settings' tabs and a book's title across its middle, so the label
+ * sits in the margin at the right, above every view's content, rather than level with a title. It
  * takes no focus, and TalkBack skips it: My Shelf's Connect Hardcover names the example instead.
  */
 @Composable
 private fun ExampleLabel(modifier: Modifier) {
-    Text("Example profile", color = Color.White, style = MaterialTheme.typography.labelLarge, maxLines = 1,
-        modifier = modifier.padding(top = 26.dp).background(Color.Black.copy(alpha = .55f), CircleShape)
-            .padding(horizontal = 16.dp, vertical = 6.dp).testTag("example-label").clearAndSetSemantics { })
+    Text("Example profile", color = Color.White, style = MaterialTheme.typography.labelMedium, maxLines = 1,
+        modifier = modifier.padding(top = 6.dp, end = 40.dp).background(Color.Black.copy(alpha = .55f), CircleShape)
+            .padding(horizontal = 12.dp, vertical = 4.dp).testTag("example-label").clearAndSetSemantics { })
 }
 
 /** What the open drawer names: the saved Hardcover profile, and whether its login needs reconnecting. */
