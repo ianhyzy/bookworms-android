@@ -677,9 +677,12 @@ class DefaultLibraryRepository(
 
     /** Publishes the saved libraries, social data, and preferences; hold [mutations]. */
     private suspend fun publish() {
-        val rows = dao.sources()
-        val configs = rows.map { json.decodeFromString<SourceConfiguration>(it.configuration) }
-        val snapshots = rows.mapNotNull { it.snapshot?.let { encoded -> json.decodeFromString<SourceSnapshot>(encoded) } }
+        // Each saved source with its configuration and snapshot, decoded once.
+        val saved = dao.sources().map { row ->
+            Triple(row, json.decodeFromString<SourceConfiguration>(row.configuration), row.snapshot?.let { json.decodeFromString<SourceSnapshot>(it) })
+        }
+        val configs = saved.map { it.second }
+        val snapshots = saved.mapNotNull { it.third }
         val active = snapshots.filter { snapshot -> configs.any { it.source == snapshot.source && it.enabled && it.accountId == snapshot.accountId } }
         // A saved source ends the example profile, whose books must never mix with a real library.
         // The year and shelf filter chosen meanwhile can name its books, so they go with it, as on tvOS.
@@ -697,9 +700,9 @@ class DefaultLibraryRepository(
         val bySeries = series.associateBy { it.id }
         // Equal values keep the published instances, so Compose keys compare by identity instead of
         // walking whole libraries on the main thread.
-        val failed = rows.filter { it.failedAt != 0L }.mapNotNull { row -> Source.entries.firstOrNull { it.name == row.source } }.toSet()
-        val nextSyncs = rows.zip(configs).filter { (_, config) -> config.enabled && !config.requiresVerification }
-            .mapNotNull { (row, config) -> nextSync(row, snapshots.firstOrNull { it.source == config.source })?.let { config.source to it } }.toMap()
+        val failed = saved.filter { (row) -> row.failedAt != 0L }.map { (_, config) -> config.source }.toSet()
+        val nextSyncs = saved.filter { (_, config) -> config.enabled && !config.requiresVerification }
+            .mapNotNull { (row, config, snapshot) -> nextSync(row, snapshot)?.let { config.source to it } }.toMap()
         mutable.update { it.copy(preferences = preferences.preferences.value, configurations = configs, snapshots = snapshots,
             books = if (merged == it.books) it.books else merged, social = if (social == it.social) it.social else social,
             example = example != null, offersExample = exampleProfile != null && configs.isEmpty() && example == null,

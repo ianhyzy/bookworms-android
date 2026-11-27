@@ -43,7 +43,8 @@ class BookwormsBaselineProfile {
     @Test fun openViewsFromTheDrawer() = rule.collect(packageName = BOOKWORMS) {
         pressHome()
         launchBookworms()
-        // The example profile's drawer has no social views, so these open on their empty states.
+        // The example profile's drawer has no social views, so this journey opens them without a
+        // library, on their empty states.
         // Each view's default order labels its option button, followed by a menu arrow.
         openView("Compare Shelves", By.textStartsWith("Top rated · All time"))
         openView("Book Club", By.textStartsWith("Rating agreement"))

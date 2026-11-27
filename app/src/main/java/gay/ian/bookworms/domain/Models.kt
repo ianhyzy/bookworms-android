@@ -40,7 +40,9 @@ enum class DateStyle(val label: String, pattern: String) {
     private val formatter = DateTimeFormatter.ofPattern(pattern, Locale.US)
 
     /** Formats an ISO date or timestamp prefix; unparseable values are returned unchanged. */
-    fun format(value: String): String = isoDate(value)?.let(formatter::format) ?: value
+    fun format(value: String): String = isoDate(value)?.let { format(it) } ?: value
+
+    fun format(date: LocalDate): String = formatter.format(date)
 }
 
 /** The calendar date a `yyyy-MM-dd` date or timestamp starts with, or `null` when it starts with no valid date. */

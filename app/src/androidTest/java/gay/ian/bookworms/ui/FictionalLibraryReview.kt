@@ -361,8 +361,11 @@ internal class FictionalLibraryReview(
         private val OWNER = Reader(7L, "robinash", "Robin Ash", "https://images.test/fictional-owner.jpg")
         /** The owner's working Hardcover login, without the saved profile that only the reconnect captures show. */
         private val CONNECTED = SourceConfiguration(Source.HARDCOVER, OWNER.id.toString(), username = OWNER.username)
-        /** When the connected source next syncs on its own: 18 September 2026, 3:30 p.m. UTC. */
-        private const val NEXT_SYNC = 1_789_745_400_000L
+        /**
+         * When the connected source next syncs on its own: 18 September 2036, 3:30 p.m. UTC. Sources
+         * hides a time the TV's clock has passed, so this one stays ahead of the emulator's clock.
+         */
+        private const val NEXT_SYNC = 2_105_364_600_000L
         private const val GUIDES = 2L
         private const val ATLASES = 3L
         private const val SPOILER_REVIEW = "The final chapter reveals why the orchard only blooms at night. A fictional spoiler used for this review."

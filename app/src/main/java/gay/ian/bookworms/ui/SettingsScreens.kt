@@ -4,6 +4,7 @@ package gay.ian.bookworms.ui
 
 import android.content.pm.PackageManager
 import android.os.Build
+import android.text.format.DateFormat
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.ui.platform.LocalContext
@@ -63,6 +64,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.tv.material3.*
 import gay.ian.bookworms.domain.*
+import java.util.Date
 
 /**
  * Offers Calibre Web Automated in Settings. Off while the published privacy policy names Hardcover
@@ -189,18 +191,18 @@ private fun SourcePanel(source: Source, state: LibraryState, busy: Boolean, mode
             if (source == Source.HARDCOVER) {
                 // One account button that keeps its slot, so focus stays on it as its label changes. A working
                 // login offers only Disconnect.
-                val reconnect = config?.requiresVerification == true
-                Button(onClick = { if (config == null || reconnect) onConnect(source) else model.disconnect(source) }, enabled = !busy) {
-                    Text(if (config == null) "Connect Hardcover" else if (reconnect) "Reconnect Hardcover" else "Disconnect Hardcover")
+                Button(onClick = { if (config == null || rejected) onConnect(source) else model.disconnect(source) }, enabled = !busy) {
+                    Text(if (config == null) "Connect Hardcover" else if (rejected) "Reconnect Hardcover" else "Disconnect Hardcover")
                 }
-                if (reconnect) Button(onClick = { model.disconnect(source) }, enabled = !busy) { Text("Disconnect Hardcover") }
+                if (rejected) Button(onClick = { model.disconnect(source) }, enabled = !busy) { Text("Disconnect Hardcover") }
             } else {
                 Button(onClick = { onConnect(source) }, enabled = !busy) { Text(if (config == null) "Connect CWA" else "Update CWA login") }
                 if (config != null) Button(onClick = { model.disconnect(source) }, enabled = !busy) { Text("Disconnect CWA") }
             }
         }
-        // The status, first of a rejected login, then of the next automatic sync, as tvOS's `sourceStatus`.
-        val next = state.nextSyncs[source]
+        // The status, first of a rejected login, then of the next automatic sync until its time passes, as
+        // tvOS's `sourceStatus`. The time is published once, so the clock decides whether it is still ahead.
+        val next = state.nextSyncs[source]?.takeIf { it > System.currentTimeMillis() }
         if (rejected) Text(SourceFailure.REJECTED_HARDCOVER_LOGIN, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary)
         else if (next != null) Note(nextCheck(next, state.preferences.dateStyle))
         // A rejected login fails social syncs too; its status covers both.
@@ -212,10 +214,7 @@ private fun SourcePanel(source: Source, state: LibraryState, busy: Boolean, mode
 @Composable
 private fun nextCheck(at: Long, dateStyle: DateStyle): String {
     val context = LocalContext.current
-    return remember(at, dateStyle) {
-        val date = java.time.Instant.ofEpochMilli(at).atZone(java.time.ZoneId.systemDefault()).toLocalDate()
-        "Next check: ${dateStyle.format(date.toString())} · ${android.text.format.DateFormat.getTimeFormat(context).format(java.util.Date(at))}"
-    }
+    return remember(at, dateStyle) { "Next check: ${dateStyle.format(currentDate(at))} · ${DateFormat.getTimeFormat(context).format(Date(at))}" }
 }
 
 /** Lays out a section in two equal columns to use widescreen space. */
