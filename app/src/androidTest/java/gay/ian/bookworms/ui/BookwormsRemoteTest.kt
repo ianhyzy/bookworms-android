@@ -374,21 +374,46 @@ class BookwormsRemoteTest {
         launch()
         compose.onNodeWithContentDescription("Year in Review").remoteSelect()
         compose.onNodeWithText("2026 in books").assertIsDisplayed()
-        // The sample library's 2026 shelf starts with Small Wonders; one reread also finished in 2025.
+        // The 2026 shelf starts with Small Wonders. The Last Lightkeeper, its fifth book, was also
+        // reread in 2025, where it's the third book, so a shelf that kept its focus would return there.
         compose.onNodeWithContentDescription("Small Wonders, Jamie Brook. Open details").performSemanticsAction(SemanticsActions.RequestFocus)
-        compose.onNodeWithContentDescription("Small Wonders, Jamie Brook. Open details").assertIsFocused()
-        repeat(3) { press { pressDPadRight() } }
-        assertNotEquals("Small Wonders, Jamie Brook. Open details", focusedCover())
+        repeat(4) { press { pressDPadRight() } }
+        compose.onNodeWithContentDescription(lightkeeper).assertIsFocused()
+        enterTheYear2025()
+    }
+
+    @Test fun switchingYearsAfterEnteringAtABookStartsTheNewYearAtItsFirstBook() {
+        launch()
+        compose.onNodeWithContentDescription("Year in Review").remoteSelect()
+        compose.onNodeWithContentDescription("Small Wonders, Jamie Brook. Open details").performSemanticsAction(SemanticsActions.RequestFocus)
+        repeat(4) { press { pressDPadRight() } }
+        press { pressDPadCenter() }
+        compose.onNodeWithText("Back to shelf").assertIsFocused()
+        press { pressDPadRight() }
+        compose.onNodeWithTag("detail-author").assertIsFocused()
+        pressWithoutDrawerFocus({ pressDPadCenter() }) { compose.onAllNodesWithTag("clear-shelf-filter").fetchSemanticsNodes().isNotEmpty() }
+        awaitFocus(lightkeeper)
+        // Back reopens the details over Year in Review, and closing them enters the view at the book.
+        pressWithoutDrawerFocus({ pressBack() }) { compose.onAllNodesWithTag("book-details").fetchSemanticsNodes().isNotEmpty() }
+        pressWithoutDrawerFocus({ pressBack() }) { compose.onAllNodesWithTag("book-details").fetchSemanticsNodes().isEmpty() }
+        awaitFocus(lightkeeper)
+        compose.onNodeWithText("2026 in books").assertIsDisplayed()
+        // 2025's shelf also holds the entry book, but starts at its own first book.
+        enterTheYear2025()
+    }
+
+    /** Switches Year in Review to 2025 with the remote and checks that Down enters its shelf at its first book. */
+    private fun enterTheYear2025() {
         compose.onNodeWithContentDescription("Year: 2026").remoteSelect()
         compose.onNode(hasText("2026 ✓") and isFocused()).assertExists()
         press { pressDPadDown() }
         press { pressDPadCenter() }
         compose.onNodeWithText("2025 in books").assertIsDisplayed()
         press { pressDPadDown() }
-        val first = "The Last Lightkeeper, Sam River. Open details"
+        val first = "The Glass Meadow, Noor Ashby. Open details"
         awaitFocus(first)
         compose.onNodeWithContentDescription(first).assertIsDisplayed()
-        compose.onNode(hasText("The Last Lightkeeper") and !hasContentDescription(first)).assertIsDisplayed()
+        compose.onNode(hasText("The Glass Meadow") and !hasContentDescription(first)).assertIsDisplayed()
     }
 
     @Test fun yearInReviewSummarizesTheYearAndOpensDetails() {
@@ -1041,6 +1066,8 @@ class BookwormsRemoteTest {
 
     companion object {
         private const val firstBook = "The Orchard at Night, Alex Rowan. Open details"
+        /** Sample book 3, finished in 2026 and reread in 2025. */
+        private const val lightkeeper = "The Last Lightkeeper, Sam River. Open details"
         /** Sample book 8, the current read that All books pins first. */
         private const val currentRead = "Winter in the Orchard, Alex Rowan. Open details"
     }

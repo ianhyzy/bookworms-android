@@ -326,7 +326,13 @@ object SampleLibrary {
         8L -> book.copy(seriesId = 1, seriesPosition = 2.0, seriesSize = 3, publicationYear = 2025, format = "Audiobook", audioSeconds = 44_550,
             isRead = false, finishedDate = null, personalRating = null, isReading = true, startedDate = "2026-09-20", progress = 0.42)
         else -> book
-    } }
+    } } + listOf(
+        // Finished only in 2025, before book 3's reread, so 2025's shelf doesn't start with a book 2026 also shows.
+        Book(10, "The Glass Meadow", "Noor Ashby", finishedDate = "2025-01-08", personalRating = 4.0, communityRating = 4.0, ratingsCount = 80,
+            pageCount = 304, format = "Paperback", publicationYear = 2019, genres = listOf("Fantasy"), isRead = true),
+        Book(11, "Tidewater Hours", "Priya Lund", finishedDate = "2025-01-27", personalRating = 3.5, communityRating = 3.8, ratingsCount = 60,
+            pageCount = 272, format = "Ebook", publicationYear = 2021, genres = listOf("Adventure"), isRead = true),
+    )
 
     /** Sample books 1 and 8, then a book the sample reader doesn't own that comes out next year. */
     val series = SeriesInfo(1, "The Island Cycle", listOf(
