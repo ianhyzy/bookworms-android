@@ -151,10 +151,11 @@ class MatrixTests(unittest.TestCase):
 
 class ExitPrecedenceTests(unittest.TestCase):
     def test_failure_wins_over_blocked_and_neither_is_success(self) -> None:
-        for current in [0, 1, 2]:
-            for new in [0, 1, 2]:
+        # Rows are the current code, columns the new one: 0 passed, 1 failed, 2 blocked.
+        table = [[0, 1, 2], [1, 1, 1], [2, 1, 2]]
+        for current, row in enumerate(table):
+            for new, expected in enumerate(row):
                 with self.subTest(current=current, new=new):
-                    expected = 1 if 1 in {current, new} else 2 if 2 in {current, new} else 0
                     self.assertEqual(expected, runner.combined_exit_code(current, new))
 
 
@@ -213,6 +214,103 @@ class OwnershipTests(unittest.TestCase):
                         self.run.verify_owned("emulator-5580", "bookworms-test-owned", self.runtime)
                 finally:
                     self.replies[key] = original
+
+
+class RuntimeTests(unittest.TestCase):
+    """Drive `run_runtime` with stubbed SDK tools, emulator, and Gradle."""
+
+    def setUp(self) -> None:
+        self.temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temporary.cleanup)
+        root = Path(self.temporary.name)
+        (root / "scripts").mkdir()
+        (root / "scripts/ui-review-captures.json").write_text("[]", encoding="utf-8")
+        self.run = runner.Run.__new__(runner.Run)
+        self.run.run_id = "fixture-run"
+        self.run.private = False
+        self.run.output = root / "run"
+        self.run.output.mkdir()
+        self.run.avd_home = self.run.output / "avds"
+        self.run.avd_home.mkdir()
+        self.run.args = argparse.Namespace(ui=True, show_emulator=False)
+        self.run.env = {}
+        self.run.adb, self.run.emulator, self.run.avdmanager = "adb", "emulator", "avdmanager"
+        self.run.report = {"steps": []}
+        self.run.save = Mock()
+        self.run.adb_text = Mock(side_effect=lambda serial, *arguments, **_: "1" if "sys.boot_completed" in arguments else "")
+        self.run.verify_owned = Mock(return_value={})
+        self.gradle_error: Exception | None = None
+        self.run.command = Mock(side_effect=self.command)
+        self.runtime = runner.validate_matrix(matrix(), "arm64-v8a", True)[0]
+        self.captures = [{"file": "home.png", "width": 1920, "height": 1080}]
+        self.emulator = Mock()
+        self.emulator.poll.return_value = None
+        patches = [
+            patch.object(runner, "ROOT", root),
+            patch.object(runner, "available_port_pair", return_value=5580),
+            patch.object(runner, "discover_tests", return_value={"gay.ian.bookworms.ui.Fixture#works"}),
+            patch.object(runner, "validate_captures", side_effect=lambda *_: copy.deepcopy(self.captures)),
+            patch.object(runner, "validate_junit", return_value=1),
+            patch.object(runner, "stop_process"),
+            patch.object(runner.subprocess, "Popen", return_value=self.emulator),
+            patch.object(runner.subprocess, "run"),
+        ]
+        for item in patches:
+            item.start()
+            self.addCleanup(item.stop)
+        self.validate_junit, self.stop_process = runner.validate_junit, runner.stop_process
+
+    def command(self, command: list, log: str, **_: object) -> None:
+        if command[0] == "avdmanager":
+            avd = Path(command[command.index("--path") + 1])
+            avd.mkdir()
+            (avd / "config.ini").touch()
+        elif command[0] == "./gradlew" and self.gradle_error:
+            raise self.gradle_error
+
+    def run_runtime(self) -> None:
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.run.run_runtime(self.runtime)
+
+    def assert_cleaned_up(self) -> None:
+        self.stop_process.assert_called_once_with(self.emulator)
+        self.assertEqual([], list(self.run.avd_home.iterdir()))
+
+    def test_passing_runtime_records_captures_and_removes_its_emulator(self) -> None:
+        self.run_runtime()
+        self.assertEqual("passed", self.runtime["status"])
+        self.assertEqual(["api31/screenshots/home.png"], [entry["file"] for entry in self.runtime["screenshots"]])
+        self.assertEqual(1, self.runtime["tests"])
+        self.assertEqual(2, self.run.verify_owned.call_count)
+        self.assert_cleaned_up()
+
+    def test_capture_size_mismatch_fails_the_runtime_after_checking_results(self) -> None:
+        self.captures[0].update(width=1280, height=720)
+        with self.assertRaises(runner.ValidationError):
+            self.run_runtime()
+        self.assertEqual("failed", self.runtime["status"])
+        self.validate_junit.assert_called_once()
+        self.assertTrue(any(item["label"] == "logcat.txt" for item in self.runtime["artifacts"]))
+        self.assert_cleaned_up()
+
+    def test_test_command_failure_still_validates_results_and_removes_the_avd(self) -> None:
+        self.gradle_error = RuntimeError("Command exited 1")
+        with self.assertRaises(RuntimeError) as raised:
+            self.run_runtime()
+        self.assertIs(self.gradle_error, raised.exception)
+        self.assertEqual("failed", self.runtime["status"])
+        self.validate_junit.assert_called_once()
+        self.assertEqual(self.captures[0]["width"], self.runtime["screenshots"][0]["width"])
+        self.assert_cleaned_up()
+
+    def test_unowned_device_is_blocked_without_collecting_its_logs(self) -> None:
+        self.run.verify_owned.side_effect = runner.Blocked("Device identity check failed")
+        with self.assertRaises(runner.Blocked):
+            self.run_runtime()
+        self.assertEqual("blocked", self.runtime["status"])
+        runner.subprocess.run.assert_not_called()
+        self.validate_junit.assert_not_called()
+        self.assert_cleaned_up()
 
 
 class ExecutionTests(unittest.TestCase):

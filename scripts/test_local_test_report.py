@@ -44,7 +44,7 @@ class LocalTestReportTest(unittest.TestCase):
             "steps": [{"name": "JVM tests", "status": "passed", "seconds": 7.5, "tests": 58, "log": "logs/build checks.log"}],
             "runtimes": [{
                 "id": "api31", "label": "Android TV 12", "api": 31, "abi": "arm64-v8a", "pageSize": 4096,
-                "resolution": [1920, 1080], "status": "passed", "tests": 50,
+                "resolution": "1920×1080", "status": "passed", "tests": 50,
                 "screenshots": [{"file": "api31/screenshots/my shelf.png", "label": "My Shelf", "width": 1920, "height": 1080}],
             }],
             "errors": [], "visualReview": "pending", "physicalDevice": "not run",
@@ -61,7 +61,7 @@ class LocalTestReportTest(unittest.TestCase):
         self.assertIn("Automated result: passed", markdown)
         self.assertIn("50 verified tests", markdown)
         self.assertIn("4096 byte pages", html)
-        self.assertIn("1920 × 1080", html)
+        self.assertIn("1920×1080", html)
         self.assertIn("uncommitted changes included", html)
         parsed = DocumentLinks(html)
         self.assertIn("logs/build%20checks.log", parsed.links)
@@ -177,12 +177,11 @@ class LocalTestReportTest(unittest.TestCase):
         self.assertEqual({path.name for path in self.output.iterdir()}, {"report.html", "report.md"})
         self.assertIn("Automated result: failed", (self.output / "report.md").read_text(encoding="utf-8"))
 
-    def test_duration_and_resolution_variants(self):
+    def test_durations_and_resolution(self):
         self.report["steps"][0]["seconds"] = 125
-        self.report["runtimes"][0]["resolution"] = {"width": 3840, "height": 2160}
         html, markdown = self.render()
         self.assertIn("2m 5s", html)
-        self.assertIn("3840 × 2160", markdown)
+        self.assertIn("1920×1080", markdown)
         for value in ("bad", float("nan"), float("inf"), -1, True):
             with self.subTest(value=value):
                 self.report["steps"][0]["seconds"] = value

@@ -288,9 +288,6 @@ class Run:
             image = self.sdk.joinpath(*runtime["image"].split(";"))
             if not (image / "package.xml").is_file():
                 raise Blocked(f"Missing {runtime['image']}. Install with sdkmanager {shlex.quote(runtime['image'])}; no runtime substitution is permitted.")
-            runtime["resolution"] = f"{runtime['width']}×{runtime['height']}"
-            runtime["status"] = "pending"
-            runtime["screenshots"] = []
         self.report["runtimes"] = runtimes
         self.save()
         return runtimes
