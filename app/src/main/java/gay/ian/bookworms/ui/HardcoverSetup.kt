@@ -58,7 +58,7 @@ internal fun HardcoverConnectionContent(
     reverify: Boolean,
     model: BookwormsViewModel,
     onConnected: () -> Unit,
-    onCancel: (() -> Unit)? = null,
+    onCancel: () -> Unit,
 ) {
     var usingToken by remember { mutableStateOf(!model.canLink) }
     if (usingToken) {
@@ -68,7 +68,7 @@ internal fun HardcoverConnectionContent(
             onConnected = onConnected,
             onCancel = {
                 if (model.canLink) usingToken = false
-                else onCancel?.invoke()
+                else onCancel()
             },
         )
     } else {
@@ -241,7 +241,7 @@ private fun HardcoverTokenContent(
                     contentDescription = stringResource(R.string.hardcover_qr_description),
                     modifier = Modifier.size(180.dp),
                 )
-                Text("hardcover.app/account/api", style = MaterialTheme.typography.bodyMedium)
+                Text(stringResource(R.string.hardcover_api_address), style = MaterialTheme.typography.bodyMedium)
             }
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 FocusableParagraph(stringResource(R.string.hardcover_create_help), Modifier.focusRequester(initialFocus).testTag("hardcover-create-help"))
@@ -251,22 +251,22 @@ private fun HardcoverTokenContent(
         }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Button(onClick = { enteringToken = true }) { Text(stringResource(R.string.hardcover_enter_token)) }
-            Button(onClick = onCancel) { Text("Cancel") }
+            Button(onClick = onCancel) { Text(stringResource(R.string.hardcover_cancel)) }
         }
     } else {
         FocusableParagraph(stringResource(R.string.hardcover_phone_help), Modifier.focusRequester(initialFocus).testTag("hardcover-phone-help"))
         FocusableParagraph(stringResource(R.string.hardcover_paste_help), Modifier.testTag("hardcover-paste-help"))
-        NativeTextField("Personal access token", token, { token = it }, password = !visible)
+        NativeTextField(stringResource(R.string.hardcover_token_field), token, { token = it }, password = !visible)
         Text(stringResource(R.string.hardcover_token_help), style = MaterialTheme.typography.bodyMedium)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Button(onClick = { visible = !visible }, enabled = !busy) { Text(if (visible) "Hide secret" else "Show secret") }
+            Button(onClick = { visible = !visible }, enabled = !busy) { Text(stringResource(if (visible) R.string.hardcover_hide_token else R.string.hardcover_show_token)) }
             Button(onClick = {
                 val submitted = token.trim()
                 token = ""
                 visible = false
                 model.hardcover(submitted, onConnected)
-            }, enabled = !busy && token.isNotBlank()) { Text(if (busy) "Verifying…" else "Verify and connect") }
-            Button(onClick = onCancel, enabled = !busy) { Text("Cancel") }
+            }, enabled = !busy && token.isNotBlank()) { Text(stringResource(if (busy) R.string.hardcover_verifying else R.string.hardcover_verify)) }
+            Button(onClick = onCancel, enabled = !busy) { Text(stringResource(R.string.hardcover_cancel)) }
         }
         Button(onClick = { enteringToken = false; visible = false }, enabled = !busy) { Text(stringResource(R.string.hardcover_setup_instructions)) }
     }

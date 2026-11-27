@@ -2,7 +2,6 @@
 
 package gay.ian.bookworms.ui
 
-import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -25,7 +24,6 @@ import androidx.tv.material3.Button
 import androidx.tv.material3.Icon
 import androidx.tv.material3.MaterialTheme
 import gay.ian.bookworms.R
-import gay.ian.bookworms.domain.LibraryState
 
 internal enum class WelcomeStage { CHOICES, CONNECTION, PREPARATION }
 
@@ -37,7 +35,6 @@ internal enum class WelcomeStage { CHOICES, CONNECTION, PREPARATION }
  */
 @Composable
 internal fun LibraryWelcomeDialog(
-    state: LibraryState,
     isLibraryReady: Boolean,
     model: BookwormsViewModel,
     busy: Boolean,
@@ -48,12 +45,18 @@ internal fun LibraryWelcomeDialog(
     val connectFocus = remember { FocusRequester() }
     val sampleFocus = remember { FocusRequester() }
 
-    BackHandler(enabled = stage == WelcomeStage.CHOICES) { onDismiss() }
-    BackHandler(enabled = stage == WelcomeStage.CONNECTION) {
-        model.cancelHardcoverLink()
-        stage = WelcomeStage.CHOICES
+    /** Back from each stage; the dialog's window receives Back, so this is its only handler. */
+    fun back() {
+        when (stage) {
+            WelcomeStage.CHOICES -> onDismiss()
+            WelcomeStage.CONNECTION -> {
+                // The sign-in card stays composed while it fades out, so polling stops here, not when it leaves.
+                model.cancelHardcoverLink()
+                stage = WelcomeStage.CHOICES
+            }
+            WelcomeStage.PREPARATION -> onComplete()
+        }
     }
-    BackHandler(enabled = stage == WelcomeStage.PREPARATION) { onComplete() }
 
     // When in PREPARATION, watch for library and artwork readiness to finish automatically.
     LaunchedEffect(stage, isLibraryReady) {
@@ -62,18 +65,7 @@ internal fun LibraryWelcomeDialog(
         }
     }
 
-    TvDialog(
-        dismiss = {
-            when (stage) {
-                WelcomeStage.CHOICES -> onDismiss()
-                WelcomeStage.CONNECTION -> {
-                    model.cancelHardcoverLink()
-                    stage = WelcomeStage.CHOICES
-                }
-                WelcomeStage.PREPARATION -> onComplete()
-            }
-        },
-    ) {
+    TvDialog(dismiss = ::back) {
         Box(
             Modifier
                 .fillMaxWidth()
@@ -88,7 +80,6 @@ internal fun LibraryWelcomeDialog(
                 when (currentStage) {
                     WelcomeStage.CHOICES -> {
                         WelcomeChoices(
-                            isLoading = state.isLoading,
                             busy = busy,
                             connectFocus = connectFocus,
                             sampleFocus = sampleFocus,
@@ -102,10 +93,7 @@ internal fun LibraryWelcomeDialog(
                             reverify = false,
                             model = model,
                             onConnected = { stage = WelcomeStage.PREPARATION },
-                            onCancel = {
-                                model.cancelHardcoverLink()
-                                stage = WelcomeStage.CHOICES
-                            },
+                            onCancel = ::back,
                         )
                     }
                     WelcomeStage.PREPARATION -> {
@@ -125,7 +113,6 @@ internal fun LibraryWelcomeDialog(
 
 @Composable
 private fun WelcomeChoices(
-    isLoading: Boolean,
     busy: Boolean,
     connectFocus: FocusRequester,
     sampleFocus: FocusRequester,
@@ -164,7 +151,7 @@ private fun WelcomeChoices(
         ) {
             Button(
                 onClick = onConnect,
-                enabled = !busy && !isLoading,
+                enabled = !busy,
                 modifier = Modifier
                     .focusRequester(connectFocus)
                     .testTag("welcome-connect-hardcover")
@@ -179,7 +166,7 @@ private fun WelcomeChoices(
             }
             Button(
                 onClick = onExploreSample,
-                enabled = !busy && !isLoading,
+                enabled = !busy,
                 modifier = Modifier
                     .focusRequester(sampleFocus)
                     .testTag("welcome-sample-library")
@@ -191,16 +178,6 @@ private fun WelcomeChoices(
                     },
             ) {
                 Text(stringResource(R.string.welcome_sample_library))
-            }
-        }
-        if (isLoading) {
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.padding(top = 8.dp),
-            ) {
-                BusyIndicator()
-                Text(stringResource(R.string.welcome_please_wait), style = MaterialTheme.typography.bodyMedium)
             }
         }
     }
