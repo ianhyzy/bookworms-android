@@ -96,7 +96,7 @@ class BookwormsViewModel(private val repository: LibraryRepository, private val 
                             LinkPoll.SlowDown -> interval += 5_000
                             LinkPoll.Expired -> break
                             LinkPoll.Denied -> {
-                                mutableLink.value = HardcoverLinkState(null, "Hardcover authorization was denied. Request a new code to try again.")
+                                mutableLink.value = HardcoverLinkState(null, "Hardcover rejected this sign-in code. Select New code to try again.")
                                 return@launch
                             }
                             is LinkPoll.Approved -> {
@@ -154,7 +154,7 @@ class BookwormsViewModel(private val repository: LibraryRepository, private val 
     }
 
     companion object {
-        private const val LINK_FAILED = "Hardcover could not be linked. Request a new code."
+        private const val LINK_FAILED = "Hardcover could not be linked. Select New code to try again."
         fun factory(repository: LibraryRepository, link: HardcoverLinkGateway?) = object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
             override fun <T : ViewModel> create(modelClass: Class<T>): T = BookwormsViewModel(repository, link) as T

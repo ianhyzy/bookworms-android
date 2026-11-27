@@ -561,6 +561,27 @@ class HardcoverClientTest {
         // An escaped entity decodes once, so it stays literal text.
         assertEquals("Write &lt;b&gt; for bold & more", cleanReview("Write &amp;lt;b&amp;gt; for bold &amp; more"))
     }
+    @Test fun `a request Hardcover doesn't answer in time fails as a timeout with tvOS's sentence`() = runBlocking {
+        server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE))
+        val impatient = HardcoverClient(transport.newBuilder().readTimeout(java.time.Duration.ofMillis(200)).build(),
+            endpoint = endpoint(), pacingMillis = 0, retryDelaysMillis = emptyList())
+        try { impatient.verify(token); fail("Expected a timeout") } catch (failure: SourceFailure) {
+            assertEquals(SourceFailure.Kind.TIMEOUT, failure.kind)
+            assertEquals("Hardcover did not respond in time. Check your network and try again.", failure.message)
+        }
+        assertEquals(SourceFailure.Kind.NETWORK, HardcoverClient.unreachable(java.io.IOException("reset")).kind)
+    }
+    @Test fun `a rejected login and a missing permission read as on tvOS`() = runBlocking {
+        server.enqueue(MockResponse().setResponseCode(401))
+        try { client.verify(token); fail("Expected a rejection") } catch (failure: SourceFailure) {
+            assertEquals("The Hardcover login is invalid or expired.", failure.message)
+        }
+        server.enqueue(MockResponse().setHeader("Content-Type", "application/json").setBody("""{"errors":[{"message":"field 'me' not found in type: 'query_root'"}]}"""))
+        try { client.verify(token); fail("Expected a denial") } catch (failure: SourceFailure) {
+            assertEquals(SourceFailure.Kind.PERMISSION, failure.kind)
+            assertEquals("Hardcover didn't give Bookworms permission to read your library. Disconnect Hardcover, then connect it again to allow it.", failure.message)
+        }
+    }
     @Test fun `redirect cannot send Hardcover authorization to another server`() = runBlocking {
         server.enqueue(MockResponse().setResponseCode(307).setHeader("Location", "https://elsewhere.invalid/graphql"))
         expectFailure(SourceFailure.Kind.NETWORK) { client.verify(token) }

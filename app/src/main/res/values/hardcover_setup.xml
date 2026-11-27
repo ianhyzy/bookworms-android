@@ -22,7 +22,7 @@
     <string name="hardcover_link_instructions">Scan the code with your phone, or go to hardcover.app/link and enter:</string>
     <string name="hardcover_link_qr_description">QR code that opens hardcover.app/link</string>
     <string name="hardcover_link_code_qr_description">QR code that opens hardcover.app/link with this code filled in</string>
-    <string name="hardcover_new_code">Get a new code</string>
+    <string name="hardcover_new_code">New code</string>
     <string name="hardcover_use_token">Use an access token instead</string>
     <string name="welcome_title">Welcome to Bookworms</string>
     <string name="welcome_subtitle">Bring your Hardcover library to the big screen, or explore a sample library.</string>

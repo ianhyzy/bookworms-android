@@ -203,8 +203,8 @@ class RepositoryStorageTest {
     @Test fun disconnectThatCannotRemoveTheLoginStillRevokesItAndInvalidatesArtwork() = runBlocking {
         repository.connectHardcover(HardcoverLogin("fixture-access-1", "fixture-refresh-1", time + 7 * DAY))
         credentials.removeFailure = java.io.IOException("Fixture vault file stays")
-        try { repository.disconnect(Source.HARDCOVER); fail("Expected Disconnect to report the failure") }
-        catch (_: java.io.IOException) { }
+        repository.disconnect(Source.HARDCOVER)
+        assertEquals("The saved Hardcover login could not be removed.", repository.state.value.message)
         assertEquals(listOf("fixture-refresh-1"), revoked)
         assertTrue(Source.HARDCOVER in artwork.invalidated)
         assertTrue(repository.state.value.configurations.isEmpty())

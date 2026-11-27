@@ -266,8 +266,8 @@ class HardcoverClient(
             try {
                 http.newCall(request).awaitResponse().use { response ->
                     when (response.code) {
-                        401 -> throw SourceFailure(SourceFailure.Kind.AUTHENTICATION, "Hardcover rejected this login. Reconnect Hardcover in Settings → Sources.")
-                        403 -> throw SourceFailure(SourceFailure.Kind.PERMISSION, "Hardcover denied access. Check the token permissions.")
+                        401 -> throw SourceFailure(SourceFailure.Kind.AUTHENTICATION, "The Hardcover login is invalid or expired.")
+                        403 -> throw SourceFailure(SourceFailure.Kind.PERMISSION, "Hardcover denied access to this request. Your saved shelf is unchanged.")
                         429 -> {
                             val wait = retryDelayMillis(response.header("Retry-After"), System.currentTimeMillis())
                             retryAt = System.currentTimeMillis() + wait
@@ -283,21 +283,31 @@ class HardcoverClient(
                     val errors = envelope.array("errors")
                     if (!errors.isNullOrEmpty()) {
                         if (errors.any { (it as? JsonObject)?.obj("extensions")?.string("code") in REJECTED_TOKEN_CODES })
-                            throw SourceFailure(SourceFailure.Kind.AUTHENTICATION, "Hardcover rejected this login. Reconnect Hardcover in Settings → Sources.")
+                            throw SourceFailure(SourceFailure.Kind.AUTHENTICATION, "The Hardcover login is invalid or expired.")
                         val permission = errors.any { error -> error.requiredObject().string("message").orEmpty().let { it.contains("permission", true) || it.contains("scope", true) || it.contains("not found in type", true) } }
                         throw SourceFailure(if (permission) SourceFailure.Kind.PERMISSION else SourceFailure.Kind.INVALID_DATA,
-                            if (permission) "Hardcover denied a read operation. Check the token permissions." else "Hardcover did not return a complete result. Saved books are unchanged.")
+                            if (permission) PERMISSION_MESSAGE else "Hardcover did not return a complete result. Saved books are unchanged.")
                     }
                     envelope.requiredObject("data")
                 }
-            } catch (_: IOException) {
+            } catch (failure: IOException) {
                 coroutineContext.ensureActive()
-                throw Transient(SourceFailure(SourceFailure.Kind.NETWORK, "Hardcover could not be reached. Check your connection."))
+                throw Transient(unreachable(failure))
             }
         }
     }
 
     companion object {
+        /**
+         * A missing permission. The login still works, so Settings → Sources shows **Disconnect
+         * Hardcover**, and connecting again asks for every permission.
+         */
+        internal const val PERMISSION_MESSAGE = "Hardcover didn't give Bookworms permission to read your library. Disconnect Hardcover, then connect it again to allow it."
+
+        /** A failed connection: a timeout, which OkHttp reports as an interrupted read, or any other. */
+        internal fun unreachable(failure: IOException) = if (failure is java.io.InterruptedIOException)
+            SourceFailure(SourceFailure.Kind.TIMEOUT, "Hardcover did not respond in time. Check your network and try again.")
+            else SourceFailure(SourceFailure.Kind.NETWORK, "Hardcover could not be reached. Check your connection.")
         /** A token the reader entered, without an optional `Bearer` prefix; header-unsafe input fails with [SourceFailure.Kind.INVALID_INPUT]. */
         fun normalizeToken(input: String): String =
             headerSafeToken(input) ?: throw SourceFailure(SourceFailure.Kind.INVALID_INPUT, "Enter a valid Hardcover access token.")

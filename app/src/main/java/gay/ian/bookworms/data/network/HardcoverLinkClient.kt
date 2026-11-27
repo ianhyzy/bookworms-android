@@ -59,7 +59,7 @@ class HardcoverLinkClient(
             "slow_down" -> LinkPoll.SlowDown
             "expired_token" -> LinkPoll.Expired
             "access_denied" -> LinkPoll.Denied
-            else -> throw SourceFailure(SourceFailure.Kind.NETWORK, "Hardcover could not complete linking (HTTP $status). Request a new code.")
+            else -> throw SourceFailure(SourceFailure.Kind.NETWORK, "Hardcover could not complete linking (HTTP $status). Select New code to try again.")
         }
     }
 
@@ -79,7 +79,7 @@ class HardcoverLinkClient(
             .add("refresh_token", refreshToken).add("client_id", CLIENT_ID).build()
         val (status, body) = post("oauth2/token", form)
         if (status == 200) return login(body, refreshToken)
-        if ((status == 400 || status == 401) && body?.string("error") == "invalid_grant") throw SourceFailure(SourceFailure.Kind.AUTHENTICATION, "Hardcover ended this login. Reconnect Hardcover in Settings → Sources.")
+        if ((status == 400 || status == 401) && body?.string("error") == "invalid_grant") throw SourceFailure(SourceFailure.Kind.AUTHENTICATION, "The Hardcover login is invalid or expired.")
         throw SourceFailure(SourceFailure.Kind.NETWORK, "Hardcover could not renew the login (HTTP $status). Saved books remain available.")
     }
 
@@ -121,8 +121,8 @@ class HardcoverLinkClient(
                 val body = try { json.parseToJsonElement(text) as? JsonObject } catch (_: SerializationException) { null }
                 response.code to body
             }
-        } catch (_: IOException) {
-            throw SourceFailure(SourceFailure.Kind.NETWORK, "Hardcover could not be reached. Check your connection.")
+        } catch (failure: IOException) {
+            throw HardcoverClient.unreachable(failure)
         }
     }
 
@@ -134,7 +134,7 @@ class HardcoverLinkClient(
         if (!primitive.isString) throw invalid()
         return primitive.content
     }
-    private fun invalid() = SourceFailure(SourceFailure.Kind.INVALID_DATA, "Hardcover returned an unexpected link response. Request a new code.")
+    private fun invalid() = SourceFailure(SourceFailure.Kind.INVALID_DATA, "Hardcover returned an unexpected link response. Select New code to try again.")
 
     companion object {
         const val CLIENT_ID = "ca996be3-0df1-4cbf-819a-e17644fbcf38"

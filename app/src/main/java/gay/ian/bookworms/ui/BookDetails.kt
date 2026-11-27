@@ -121,8 +121,8 @@ internal fun BookDetails(
             reviews = ReviewsState.Loading
             reviews = try { ReviewsState.Loaded(loadReviews(book)) }
                 catch (cancelled: CancellationException) { reviews = ReviewsState.Idle; throw cancelled }
-                catch (failure: SourceFailure) { ReviewsState.Failed(failure.message ?: "Hardcover reviews could not be loaded.") }
-                catch (_: Exception) { ReviewsState.Failed("Hardcover reviews could not be loaded. Try again later.") }
+                catch (failure: SourceFailure) { ReviewsState.Failed(failure.message ?: REVIEWS_FAILED) }
+                catch (_: Exception) { ReviewsState.Failed(REVIEWS_FAILED) }
         }
     }
     BackHandler(onBack = dismiss)

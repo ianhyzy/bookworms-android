@@ -173,7 +173,7 @@ private fun SourcePanel(source: Source, state: LibraryState, busy: Boolean, mode
         config?.let { Note(it.username.ifBlank { it.accountId }) }
         // Sync marks a login Hardcover rejected as needing verification; the saved login stays until a new link replaces it.
         if (source == Source.HARDCOVER && config?.requiresVerification == true) {
-            Text("Your Hardcover login expired or needs to be confirmed. Select Reconnect Hardcover to resume syncing.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary)
+            Text("The Hardcover login is invalid or expired.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary)
         }
         if (config != null) ToggleRow("Enabled", config.enabled, enabled = !busy) { model.enable(source, !config.enabled) }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {

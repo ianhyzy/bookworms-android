@@ -390,5 +390,6 @@ data class LibraryState(
 }
 
 class SourceFailure(val kind: Kind, message: String) : Exception(message) {
-    enum class Kind { AUTHENTICATION, PERMISSION, NETWORK, RATE_LIMIT, INVALID_DATA, INVALID_INPUT }
+    /** [TIMEOUT] is a request the server didn't answer in time; [NETWORK] covers every other connection failure. */
+    enum class Kind { AUTHENTICATION, PERMISSION, NETWORK, TIMEOUT, RATE_LIMIT, INVALID_DATA, INVALID_INPUT }
 }

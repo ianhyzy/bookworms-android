@@ -997,7 +997,7 @@ class BookwormsRemoteTest {
         compose.waitUntil(5_000) { compose.onAllNodesWithText("BOOK-WORM").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithContentDescription("QR code that opens hardcover.app/link").assertIsDisplayed()
         compose.onNodeWithText("Cancel").assertDoesNotExist()
-        reachFocusWithDpad(hasText("Get a new code"))
+        reachFocusWithDpad(hasText("New code"))
         press { pressDPadRight() }
         compose.onNode(hasText("Use an access token instead") and isFocused()).assertExists()
         press { pressBack() }

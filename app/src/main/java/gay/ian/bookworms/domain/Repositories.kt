@@ -32,6 +32,9 @@ interface LibraryRepository {
      */
     suspend fun communityReviews(book: Book): List<CommunityReview> = emptyList()
 }
+/** What details show when [LibraryRepository.communityReviews] fails for a reason other than a missing login, as on tvOS. */
+const val REVIEWS_FAILED = "Hardcover couldn't load reviews. Try again later."
+
 interface CredentialRepository {
     /**
      * The saved secret, or `null` when none is saved. Throws when the vault is unreadable for a
@@ -125,7 +128,7 @@ data class HardcoverLogin(val accessToken: String, val refreshToken: String? = n
         /** Reads [encoded] output; a saved login that cannot be read must be reconnected. */
         fun decode(saved: String): HardcoverLogin = if (!saved.startsWith("{")) HardcoverLogin(saved) else
             runCatching { json.decodeFromString<HardcoverLogin>(saved) }.getOrElse {
-                throw SourceFailure(SourceFailure.Kind.AUTHENTICATION, "Reconnect Hardcover in Settings → Sources.")
+                throw SourceFailure(SourceFailure.Kind.AUTHENTICATION, "The Hardcover login is invalid or expired.")
             }
     }
 }

@@ -46,9 +46,9 @@ class BookwormsViewModelTest {
 
     @Test fun aLinkThatFailsWhileConnectingEndsOnAStatusThatOffersANewCode() = runTest(dispatcher) {
         val failures = listOf(
-            CancellationException("A stale connection") to "Hardcover could not be linked. Request a new code.",
+            CancellationException("A stale connection") to "Hardcover could not be linked. Select New code to try again.",
             SourceFailure(SourceFailure.Kind.NETWORK, "Hardcover could not be reached.") to "Hardcover could not be reached.",
-            IllegalStateException() to "Hardcover could not be linked. Request a new code.",
+            IllegalStateException() to "Hardcover could not be linked. Select New code to try again.",
         )
         for ((failure, status) in failures) {
             val model = BookwormsViewModel(Repository(onLink = { throw failure }), approving)
@@ -59,6 +59,17 @@ class BookwormsViewModelTest {
             assertFalse(model.busy.value)
             assertFalse(completed)
         }
+    }
+
+    @Test fun aRejectedSignInCodeAsksForANewCode() = runTest(dispatcher) {
+        val denying = object : HardcoverLinkGateway {
+            override suspend fun requestCode() = LinkCode("fictional-device-code", "BOOK-WORM", 5)
+            override suspend fun poll(deviceCode: String) = LinkPoll.Denied
+        }
+        val model = BookwormsViewModel(Repository(), denying)
+        model.startHardcoverLink {}
+        advanceUntilIdle()
+        assertEquals("Hardcover rejected this sign-in code. Select New code to try again.", model.link.value?.status)
     }
 
     @Test fun anApprovedLinkWaitsForAnotherConnectionToFinish() = runTest(dispatcher) {

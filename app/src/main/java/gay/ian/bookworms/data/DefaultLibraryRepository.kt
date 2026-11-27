@@ -11,6 +11,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import gay.ian.bookworms.data.network.HardcoverClient
 import gay.ian.bookworms.data.network.isSafeHttps
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import java.security.MessageDigest
@@ -268,8 +269,9 @@ class DefaultLibraryRepository(
                 }
                 return mutations.withLock {
                     checkCurrent()
+                    // The login still works, so Settings → Sources shows Disconnect Hardcover.
                     val message = if (kind == SourceFailure.Kind.PERMISSION)
-                        "Hardcover denied access. Reconnect with read:social and read:users, along with the library read permissions."
+                        "Bookworms needs permission to see the readers you follow. Disconnect Hardcover, then connect it again to allow it."
                     else safeMessage(failure, Source.HARDCOVER)
                     val cleared = if (kind == SourceFailure.Kind.PERMISSION) denied(social) else social
                     socialFailures[dataset] = SocialFailure(now(), message, views, blocksRefresh = cleared == null)
@@ -519,16 +521,16 @@ class DefaultLibraryRepository(
             val revocable = if (source != Source.HARDCOVER) null else try { refreshTokenOf(credentials.read(source)) }
                 catch (cancelled: CancellationException) { throw cancelled } catch (_: Exception) { null }
             // The snapshot is already gone, so a login the vault fails to remove still ends at
-            // Hardcover and loses its protected artwork; the failure then reaches the caller.
-            try { credentials.remove(source) } finally {
-                revocable?.let(session::revokeLater)
-                artwork.invalidate(source)
-                if (source == Source.HARDCOVER) {
-                    preferences.update(preferences.preferences.value.copy(readerId = null))
-                    socialFailures.clear()
-                }
-                publish()
+            // Hardcover and loses its protected artwork; Settings → Sources then says so.
+            val removed = try { credentials.remove(source); true } catch (_: Exception) { false }
+            revocable?.let(session::revokeLater)
+            artwork.invalidate(source)
+            if (source == Source.HARDCOVER) {
+                preferences.update(preferences.preferences.value.copy(readerId = null))
+                socialFailures.clear()
             }
+            publish()
+            if (!removed) mutable.update { it.copy(message = "The saved ${if (source == Source.HARDCOVER) "Hardcover" else "CWA"} login could not be removed.") }
         }
         prepareArtwork()
     }
@@ -557,7 +559,7 @@ class DefaultLibraryRepository(
         if (Source.HARDCOVER !in book.sources) return@withContext emptyList()
         val signIn = SourceFailure(SourceFailure.Kind.AUTHENTICATION, "Connect Hardcover in Settings → Sources to read community reviews.")
         val config = state.configurations.firstOrNull { it.source == Source.HARDCOVER && it.enabled && !it.requiresVerification } ?: throw signIn
-        fun failed(failure: Exception) = SourceFailure((failure as? SourceFailure)?.kind ?: SourceFailure.Kind.NETWORK, safeMessage(failure, Source.HARDCOVER))
+        fun failed(failure: Exception) = SourceFailure((failure as? SourceFailure)?.kind ?: SourceFailure.Kind.NETWORK, REVIEWS_FAILED)
         // A login that is missing or that Hardcover ended asks to connect, as a missing configuration does.
         val token = try { secret(Source.HARDCOVER) } catch (cancelled: CancellationException) { throw cancelled }
             catch (failure: Exception) { throw if ((failure as? SourceFailure)?.kind == SourceFailure.Kind.AUTHENTICATION) signIn else failed(failure) }
@@ -706,14 +708,25 @@ class DefaultLibraryRepository(
 
     override fun clearMessage() { mutable.update { it.copy(message = null) } }
 
+    /**
+     * The reader-facing sentence for a failed sync or connection of `source`, without server
+     * details. Settings → Sources shows these beside its buttons, so they name those buttons rather
+     * than Settings, as on tvOS.
+     */
     private fun safeMessage(failure: Exception, source: Source): String {
         val name = if (source == Source.HARDCOVER) "Hardcover" else "CWA"
+        val hardcover = source == Source.HARDCOVER
         if (failure is AccountMismatch) return "This source belongs to a different account. Disconnect it before connecting another account."
         if (failure is UnreadableVault) return "Bookworms couldn't read the saved $name login on this TV. Previously saved books remain available."
         if (failure is Stale) return "Sources changed while $name was connecting. Connect again."
         return when ((failure as? SourceFailure)?.kind) {
-            SourceFailure.Kind.AUTHENTICATION -> "Reconnect $name to refresh. Previously saved books remain available."
-            SourceFailure.Kind.PERMISSION -> "$name denied access to this data. Previously saved books remain available."
+            SourceFailure.Kind.AUTHENTICATION -> if (hardcover) "The Hardcover login is invalid or expired."
+                else "Reconnect CWA to refresh. Previously saved books remain available."
+            SourceFailure.Kind.PERMISSION -> if (hardcover) HardcoverClient.PERMISSION_MESSAGE
+                else "CWA denied access to this data. Previously saved books remain available."
+            // Other servers' addresses are the reader's to check; Hardcover's isn't.
+            SourceFailure.Kind.TIMEOUT -> if (hardcover) "Hardcover did not respond in time. Check your network and try again."
+                else "The server did not respond in time. Check that it's reachable and try again."
             SourceFailure.Kind.RATE_LIMIT -> "$name is limiting requests. Try again in five minutes."
             SourceFailure.Kind.INVALID_INPUT -> "Check the $name connection details."
             SourceFailure.Kind.INVALID_DATA -> "$name returned incomplete or invalid data. The previous snapshot was kept."
