@@ -300,7 +300,7 @@ private class PrivateFixtureRepository(fixture: PrivateReviewFixture) : LibraryR
             profile = fixture.profile?.takeIf { it.id == fixture.owner.id })),
         preferences = fixture.preferences.validated().copy(
             appearance = Appearance.DARK,
-            enabledViews = Destination.entries.filter { it != Destination.SETTINGS }.toSet(),
+            enabledViews = BROWSING_VIEWS.toSet(),
         ),
         sample = false,
         isLoading = false,
