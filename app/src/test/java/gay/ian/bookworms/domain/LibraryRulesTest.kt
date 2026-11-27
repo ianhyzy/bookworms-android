@@ -23,13 +23,22 @@ class LibraryRulesTest {
         assertEquals(listOf(true, 0.4, "2026-09-01", 3L, 1.0), listOf(result.isReading, result.progress, result.startedDate, result.seriesId, result.seriesPosition))
         assertTrue(result.isOwned)
     }
-    @Test fun `length shows listening minutes only for audiobooks with a recorded length`() {
+    @Test fun `length shows listening time only for audiobooks with a recorded length`() {
         val book = Book(1, "A", pageCount = 304, format = "Listened")
         assertEquals("304 pages", book.lengthLabel)
-        assertEquals("743 minutes", book.copy(audioSeconds = 44_550).lengthLabel)
+        // 12 hours, 22.5 minutes rounds half to even, as on the Apple apps.
+        assertEquals("12 hr, 22 min", book.copy(audioSeconds = 44_550).lengthLabel)
         assertEquals("304 pages", book.copy(audioSeconds = 44_550, format = "Ebook").lengthLabel)
         assertEquals("304 pages", book.copy(audioSeconds = 44_550, format = "Both").lengthLabel)
         assertNull(book.copy(pageCount = null).lengthLabel)
+    }
+    @Test fun `listening time reads hours and minutes, and pages are grouped`() {
+        assertEquals(listOf("2 hr", "45 min", "1 hr, 1 min", "0 min"), listOf(7_200, 2_700, 3_660, 20).map(::listeningTime))
+        val previous = java.util.Locale.getDefault()
+        try {
+            java.util.Locale.setDefault(java.util.Locale.US)
+            assertEquals("1,024 pages", Book(1, "A", pageCount = 1_024).lengthLabel)
+        } finally { java.util.Locale.setDefault(previous) }
     }
     @Test fun `social copies find the series of this library's Hardcover copy`() {
         val state = LibraryState(books = SampleLibrary.books, series = mapOf(SampleLibrary.series.id to SampleLibrary.series))

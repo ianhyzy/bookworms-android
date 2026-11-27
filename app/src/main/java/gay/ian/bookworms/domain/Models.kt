@@ -6,6 +6,7 @@ import kotlinx.serialization.builtins.SetSerializer
 import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.encoding.Decoder
 import kotlinx.serialization.encoding.Encoder
+import java.text.NumberFormat
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.time.format.DateTimeParseException
@@ -111,9 +112,12 @@ data class Book(
     /** Each format the book was read in, splitting "Physical & audiobook" into both. */
     val formatParts: List<String> get() = formatLabel?.let { if (it == "Physical & audiobook") listOf("Physical", "Audiobook") else listOf(it) }.orEmpty()
 
-    /** Listening time in whole minutes for an audiobook when Hardcover records it, otherwise the page count. */
-    val lengthLabel: String? get() = audioSeconds?.takeIf { formatLabel == "Audiobook" && it > 0 }?.let { "${(it + 30) / 60} minutes" }
-        ?: pageCount?.takeIf { it > 0 }?.let { "$it pages" }
+    /**
+     * The length as the Apple apps write it: the listening time for an audiobook when Hardcover
+     * records it, such as "12 hr, 5 min", otherwise the page count, such as "1,024 pages".
+     */
+    val lengthLabel: String? get() = audioSeconds?.takeIf { formatLabel == "Audiobook" && it > 0 }?.let(::listeningTime)
+        ?: pageCount?.takeIf { it > 0 }?.let { "${NumberFormat.getIntegerInstance().format(it)} pages" }
 
     /** Every finish date, newest first: [finishedDates], or [finishedDate] alone when that is all that's known. */
     val finishes: List<String> get() = finishedDates ?: listOfNotNull(finishedDate)
@@ -135,6 +139,16 @@ data class Book(
 
     /** The format and finish date, such as "Audiobook • Sep 17, 2026"; missing parts are left out. */
     fun readingSummary(dates: DateStyle) = listOfNotNull(formatLabel, finishedDate?.let(dates::format)).joinToString(" • ")
+}
+
+/**
+ * Abbreviated hours and minutes, such as "12 hr, 5 min", "2 hr", or "45 min". Seconds round to the
+ * nearest minute, half to even, as Foundation's duration format does on the Apple apps.
+ */
+internal fun listeningTime(seconds: Int): String {
+    val minutes = Math.rint(seconds / 60.0).toInt()
+    val hours = minutes / 60
+    return listOfNotNull("$hours hr".takeIf { hours > 0 }, "${minutes % 60} min".takeIf { hours == 0 || minutes % 60 > 0 }).joinToString(", ")
 }
 
 /** The most books a shelf, comparison row, or shared-reads view shows, and the default count. */

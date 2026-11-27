@@ -308,7 +308,7 @@ private fun DetailChip(text: String, action: String, modifier: Modifier, icon: I
 }
 
 /**
- * Format, publication year, length, such as "Length: 743 minutes" for an audiobook, and how many
+ * Format, publication year, length, such as "Length: 12 hr, 22 min" for an audiobook, and how many
  * times you finished the book when it's more than once; missing facts are left out. Each fact is a
  * [talkBackStop].
  */

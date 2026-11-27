@@ -279,7 +279,7 @@ class HardcoverClientTest {
         assertEquals(0.845, reading.progress!!, 0.0001)
         assertEquals("2026-09-22", reading.startedDate)
         assertEquals(44550, reading.audioSeconds)
-        assertEquals("743 minutes", reading.lengthLabel)
+        assertEquals("12 hr, 22 min", reading.lengthLabel)
         assertEquals(9007199254740991L to 2.5, reading.seriesId to reading.seriesPosition)
         assertEquals("A Fictional Cycle", reading.seriesName)
         val finished = books.getValue(43)

@@ -769,7 +769,7 @@ class BookwormsRemoteTest {
         compose.onNodeWithTag("series-book-8").assertDoesNotExist()
         compose.onNode(hasText("Winter in the Orchard") and isHeading()).assertIsDisplayed()
         compose.onNodeWithText("Back to shelf").assertIsFocused()
-        compose.onNodeWithTag("detail-fact-Length").assert(hasText("Length: 743 minutes"))
+        compose.onNodeWithTag("detail-fact-Length").assert(hasText("Length: 12 hr, 22 min"))
         press { pressBack() }
         compose.onNodeWithContentDescription(firstBook).assertIsFocused()
     }
