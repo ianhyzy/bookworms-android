@@ -6,7 +6,9 @@ Bookworms displays your digital library and reading activity on the big screen. 
 
 Bookworms also supports comparing your reading activity and history with a user you follow on Hardcover, so you can compare each other's top rated reads, book reviews, and ~~argue~~ talk about your reading tastes.
 
-To install on your TV, grab the `.apk` from the [latest release](https://github.com/ianhyzy/bookworms-android/releases/latest) and sideload it with `adb`. The easiest way is to paste this prompt into an AI agent like Claude Code and let it walk you through setup:
+To install on your TV, [join the Google group](https://groups.google.com/g/bookworms-beta), then [opt in to the test](https://play.google.com/apps/testing/gay.ian.bookworms) and install Bookworms from Google Play, using the same Google account as your TV. Google only lets a new developer's app into the Play Store after 12 testers have been in its test for 14 days, so every tester helps.
+
+You can also grab the `.apk` from the [latest release](https://github.com/ianhyzy/bookworms-android/releases/latest) and sideload it with `adb`. The Play and GitHub copies can't update each other, so pick one. The easiest way to sideload is to paste this prompt into an AI agent like Claude Code and let it walk you through setup:
 
 <details>
 <summary>Install prompt</summary>
