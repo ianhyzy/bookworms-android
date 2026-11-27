@@ -180,15 +180,19 @@ fun BookwormsApp(repository: LibraryRepository, artwork: ArtworkRepository, hard
     val data = prepared.data
     var shelfChange by remember { mutableStateOf<ShelfChange?>(null) }
     val shelfReady = shelfChange.let { it == null || (prepared.ready && data.shelfFilter == it.filter) }
-    // The empty shelf's View example profile and the example's Connect Hardcover each replace the
-    // shelf, and with it the focused button. Like the filter's clear button, the press enters the
-    // new shelf once its books are prepared: the example's once it shows, the account's once the
-    // sign-in closes. A press whose read fails leaves the button, and its focus, in place.
+    // My Shelf's View example profile and the example's Connect Hardcover each replace the shelf,
+    // and with it the focused button. Like the filter's clear button, the press enters the new shelf
+    // once its books are prepared. A request lasts only while the reader stays on My Shelf.
+    // `enterExample` waits for the example to show, which the read publishes before it prepares
+    // covers; the read's end settles it once, leaving a failed press's button focused.
     var enterExample by remember { mutableStateOf(false) }
-    LaunchedEffect(enterExample, state.example) {
-        if (enterExample && state.example) { enterExample = false; shelfChange = ShelfChange(null, null) }
+    fun settleExample() {
+        if (enterExample && model.library.value.example) shelfChange = ShelfChange(null, null)
+        enterExample = false
     }
-    LaunchedEffect(exampleFailed) { if (exampleFailed == ExampleEntry.SHELF) enterExample = false }
+    LaunchedEffect(state.example) { if (state.example) settleExample() }
+    // Set by the example's Connect Hardcover; the sign-in's close enters the account's shelf when it ended the example.
+    var connectFromExample by remember { mutableStateOf(false) }
     val canDisplay = !state.isRefreshing && !state.isPreparingArtwork && !state.isLoading && data.ambientViews(state.preferences, state.social).isNotEmpty()
     ReportDrawnWhen {
         !state.isLoading && prepared.ready
@@ -289,6 +293,9 @@ fun BookwormsApp(repository: LibraryRepository, artwork: ArtworkRepository, hard
             }) {
                 AppBackground(dark, state.preferences.woodBackground)
                 val drawer = rememberDrawerState(DrawerValue.Closed)
+                // Leaving My Shelf, or opening the drawer, drops a View example profile request, so
+                // the read's end never moves focus the reader took elsewhere.
+                LaunchedEffect(destination, drawer.currentValue) { enterExample = false }
                 var pendingContentFocus by remember { mutableStateOf(false) }
                 var initialFocusPlaced by rememberSaveable { mutableStateOf(false) }
                 val windowFocused = LocalWindowInfo.current.isWindowFocused
@@ -396,8 +403,8 @@ fun BookwormsApp(repository: LibraryRepository, artwork: ArtworkRepository, hard
                             Destination.SHELF -> if (shelfReady) ShelfScreen(state, data.shelf, artwork, data.shelfFilter, shelfChange?.entry,
                                 onClearFilter = { model.filterShelf(null); shelfChange = ShelfChange(null, it) },
                                 openingExample = openingExample != null, exampleFailed = exampleFailed == ExampleEntry.SHELF,
-                                onShowExample = { enterExample = true; model.showExample(ExampleEntry.SHELF) },
-                                onConnect = { credentials = Source.HARDCOVER }) { details = it }
+                                onShowExample = { enterExample = true; model.showExample(ExampleEntry.SHELF, ::settleExample) },
+                                onConnect = { connectFromExample = true; credentials = Source.HARDCOVER }) { details = it }
                             Destination.FOLLOWING -> FollowingScreen(state, artwork, shelfChange?.entry) { details = it }
                             Destination.COMPARISON -> ComparisonScreen(state, data, artwork, model, shelfChange?.entry) { details = it }
                             Destination.SHARED -> SharedScreen(state, data.shared, artwork, model, shelfChange?.entry, sorting = data.preferences?.sharedSort != state.preferences.sharedSort) { details = it }
@@ -453,10 +460,10 @@ fun BookwormsApp(repository: LibraryRepository, artwork: ArtworkRepository, hard
                 )
             }
             credentials?.let { source ->
-                val overExample = remember { state.example }
                 CredentialDialog(source, state.configurations.firstOrNull { it.source == source }, busy, model) {
                     credentials = null
-                    if (overExample && !model.library.value.example) shelfChange = ShelfChange(null, null)
+                    if (connectFromExample && !model.library.value.example) shelfChange = ShelfChange(null, null)
+                    connectFromExample = false
                 }
             }
             // Sync messages wait in Settings → Sources; only the reader's own actions open a dialog.

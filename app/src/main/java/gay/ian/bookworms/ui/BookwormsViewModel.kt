@@ -60,13 +60,16 @@ class BookwormsViewModel(private val repository: LibraryRepository, private val 
      * tvOS's welcome and shelf each keep their own failure.
      */
     val exampleFailed = mutableExampleFailed.asStateFlow()
-    /** Shows the example profile; a connection that wins meanwhile doesn't count as a failure. */
-    fun showExample(entry: ExampleEntry) {
+    /**
+     * Shows the example profile; a connection that wins meanwhile doesn't count as a failure.
+     * `done` runs once when the read ends, whether or not the example shows.
+     */
+    fun showExample(entry: ExampleEntry, done: () -> Unit = {}) {
         mutableExampleFailed.value = null
         mutableOpeningExample.value = entry
         action {
             try { if (!repository.showExample() && library.value.books.isEmpty()) mutableExampleFailed.value = entry }
-            finally { mutableOpeningExample.value = null }
+            finally { mutableOpeningExample.value = null; done() }
         }
     }
     /** Loads community reviews on explicit request; failures surface as [SourceFailure]. */

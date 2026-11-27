@@ -1001,11 +1001,33 @@ class BookwormsRemoteTest {
         compose.onNodeWithTag("example-label").assertIsDisplayed()
     }
 
+    @Test fun viewExampleProfileLeavesFocusWhereTheReaderMovedDuringTheRead() {
+        val read = CompletableDeferred<Unit>()
+        repository.exampleRead = read
+        repository.state.value = repository.state.value.copy(books = emptyList(), offersExample = true)
+        compose.setContent { BookwormsApp(repository, artwork, FictionalHardcoverLink) }
+        awaitEmptyShelf()
+        press { pressDPadCenter() }
+        press { pressDPadLeft() }
+        compose.waitUntil(5_000) { compose.onAllNodes(isFocused() and navigationItem).fetchSemanticsNodes().isNotEmpty() }
+        read.complete(Unit)
+        compose.waitUntil(5_000) { compose.onAllNodesWithTag("example-label").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNode(isFocused() and navigationItem).assertExists()
+    }
+
+    @Test fun connectingFromSettingsDuringTheExampleKeepsFocusInSettings() {
+        repository.state.value = repository.state.value.copy(example = true, social = null)
+        compose.setContent { BookwormsApp(repository, artwork, approving) }
+        awaitInitialFocus()
+        openSettingsSection("Sources")
+        reachFocusWithDpad(hasText("Connect Hardcover"))
+        press { pressDPadCenter() }
+        compose.waitUntil(5_000) { compose.onAllNodesWithTag("example-label").fetchSemanticsNodes().isEmpty() }
+        // Sources keeps focus on the account button, which now disconnects, as after Disconnect.
+        compose.waitUntil(5_000) { compose.onAllNodes(hasText("Disconnect Hardcover") and isFocused()).fetchSemanticsNodes().isNotEmpty() }
+    }
+
     @Test fun connectingFromTheExampleEntersTheAccountsShelf() {
-        val approving = object : HardcoverLinkGateway {
-            override suspend fun requestCode() = LinkCode("fictional-device-code", "BOOK-WORM", 0)
-            override suspend fun poll(deviceCode: String) = LinkPoll.Approved(HardcoverLogin("fictional-access", "fictional-refresh"))
-        }
         repository.state.value = repository.state.value.copy(example = true, social = null)
         compose.setContent { BookwormsApp(repository, artwork, approving) }
         awaitInitialFocus()
@@ -1170,7 +1192,12 @@ class BookwormsRemoteTest {
         runCatching { compose.onNodeWithContentDescription(description).assertIsFocused() }.isSuccess
     }
 
-    /** Android grants window focus separately from the first Compose content frame. */
+    /** A fictional device-link service that approves its first poll at once. */
+    private val approving = object : HardcoverLinkGateway {
+        override suspend fun requestCode() = LinkCode("fictional-device-code", "BOOK-WORM", 0)
+        override suspend fun poll(deviceCode: String) = LinkPoll.Approved(HardcoverLogin("fictional-access", "fictional-refresh"))
+    }
+
     /** Waits for focus to enter the empty shelf at View example profile; its hint text takes no focus, as on tvOS. */
     private fun awaitEmptyShelf() {
         compose.waitUntil(5_000) { compose.onAllNodes(hasTestTag("view-example-profile") and isFocused()).fetchSemanticsNodes().isNotEmpty() }
@@ -1178,6 +1205,7 @@ class BookwormsRemoteTest {
         compose.onNodeWithTag("view-example-profile").assertIsFocused()
     }
 
+    /** Android grants window focus separately from the first Compose content frame. */
     private fun awaitInitialFocus() = compose.waitUntil(timeoutMillis = 5_000) {
         runCatching { compose.onNodeWithContentDescription(currentRead).assertIsFocused() }.isSuccess
     }
