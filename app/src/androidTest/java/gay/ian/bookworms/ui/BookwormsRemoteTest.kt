@@ -315,9 +315,9 @@ class BookwormsRemoteTest {
         compose.onNodeWithText("Connect Hardcover").remoteSelect()
         compose.onNodeWithTag("hardcover-create-help").assertIsDisplayed().assertIsFocused()
         compose.onNodeWithContentDescription("QR code: open hardcover.app/account/api on your phone").assertIsDisplayed()
-        listOf("read:me:content", "read:library", "read:catalog:data", "read:social", "read:users").forEach {
-            compose.onNodeWithText(it, useUnmergedTree = true).assertExists()
-        }
+        // The scopes share one focusable paragraph, a line each.
+        compose.onNodeWithText(listOf("read:me:content", "read:library", "read:catalog:data", "read:social", "read:users").joinToString("\n"))
+            .assertExists()
         // The instruction column is above Cancel; Left crosses the action row to Enter token.
         reachFocusWithDpad(hasText("Enter token"), leftFrom = hasText("Cancel"))
         val device = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
@@ -827,7 +827,7 @@ class BookwormsRemoteTest {
     @Test fun aBookInSeveralSeriesListsThemAndBackReturnsThroughTheList() {
         val lantern = SeriesInfo(2, "Tales of the Lantern Coast", listOf(SeriesInfo.SeriesBook(301, "The Harbor Lamps", 1.0), SeriesInfo.SeriesBook(1, "The Orchard at Night", 2.0)))
         val first = SampleLibrary.books.first().let { book ->
-            book.copy(seriesMemberships = book.seriesMemberships + SeriesMembership(2, lantern.name, 2.0, size = 4) + SeriesMembership(3, "A Fictional Omnibus", 1.0, size = 5))
+            book.copy(seriesMemberships = book.seriesMemberships + SeriesMembership(2, lantern.name, 2.0, size = 4) + SeriesMembership(3, "A Fictional Omnibus", size = 5))
         }
         repository.state.value = repository.state.value.let { state ->
             state.copy(books = listOf(first) + state.books.drop(1), series = state.series + (lantern.id to lantern))
@@ -845,7 +845,7 @@ class BookwormsRemoteTest {
         compose.onNodeWithText("2 of 4").assertIsDisplayed()
         press { pressDPadDown() }
         compose.onNodeWithTag("series-row-2").assertIsFocused()
-        // The omnibus wasn't fetched, so its row is text that focus skips.
+        // The omnibus wasn't fetched and gives this book no place, so it lists nothing and its row is text that focus skips.
         press { pressDPadDown() }
         compose.onNodeWithTag("series-row-2").assertIsFocused()
         compose.onNodeWithTag("series-row-3").assertIsDisplayed()
@@ -861,7 +861,10 @@ class BookwormsRemoteTest {
     }
 
     @Test fun aSeriesWithNothingToListIsTextThatFocusSkips() {
-        repository.state.value = repository.state.value.copy(series = emptyMap())
+        // Without a fetched list, a series lists the reader's own books in it; here that's this book alone.
+        repository.state.value = repository.state.value.let { state ->
+            state.copy(series = emptyMap(), books = state.books.take(1) + state.books.drop(1).map { it.copy(seriesMemberships = emptyList()) })
+        }
         launch()
         compose.onNodeWithContentDescription(firstBook).remoteSelect()
         compose.onNodeWithTag("detail-series").assertDoesNotExist()
@@ -983,7 +986,9 @@ class BookwormsRemoteTest {
             override suspend fun poll(deviceCode: String): LinkPoll = awaitCancellation()
         }
         compose.setContent { BookwormsApp(repository, artwork, link) }
-        compose.waitUntil { compose.onAllNodesWithContentDescription(firstBook).fetchSemanticsNodes().isNotEmpty() }
+        // A rejected login still opens on the first book, with the drawer closed.
+        awaitInitialFocus()
+        compose.onNodeWithTag("drawer-header").assertDoesNotExist()
         openSettingsSection("Sources")
         compose.onNodeWithText("Sync now").assertIsNotEnabled()
         reachFocusWithDpad(hasText("Reconnect Hardcover"))
@@ -1012,6 +1017,7 @@ class BookwormsRemoteTest {
 
     @Test fun aRejectedLoginMarksTheDrawerOnlyWhileItIsClosed() {
         launch()
+        awaitInitialFocus()
         // Opening the drawer first: a login rejected meanwhile leaves the open drawer unchanged.
         compose.onNodeWithContentDescription("My Shelf").performSemanticsAction(SemanticsActions.RequestFocus)
         compose.waitForIdle()
@@ -1024,15 +1030,15 @@ class BookwormsRemoteTest {
         compose.onNodeWithTag("drawer-header").assertDoesNotExist()
         compose.onNode(hasStateDescription("Hardcover needs reconnecting")).assertDoesNotExist()
         press { pressBack() }
-        compose.onNodeWithContentDescription(firstBook).assertIsFocused()
+        compose.onNodeWithContentDescription(currentRead).assertIsFocused()
         // Closed, the drawer takes the mark; the header takes no focus, and the Settings item says why.
         compose.onNodeWithContentDescription("Settings").performSemanticsAction(SemanticsActions.RequestFocus)
         compose.waitForIdle()
-        compose.onNodeWithTag("drawer-header").assert(hasContentDescription("Robin Ash")).assert(hasStateDescription("Needs reconnecting")).assertIsNotFocused()
+        compose.onNodeWithTag("drawer-header").assert(hasContentDescription("Robin Ash")).assert(hasStateDescription("Needs reconnecting")).assert(isNotFocusable())
         compose.onNode(hasStateDescription("Hardcover needs reconnecting")).assertIsFocused()
         press { pressDPadUp() }
         compose.onNode(hasStateDescription("Hardcover needs reconnecting")).assertExists()
-        compose.onNodeWithTag("drawer-header").assertIsNotFocused()
+        compose.onNode(isFocused()).assert(navigationItem)
     }
 
     private fun focusedTab(label: String) = (hasText(label) or hasAnyDescendant(hasText(label))) and isFocused()
