@@ -275,9 +275,8 @@ class RepositoryStorageTest {
         assertEquals(source.books.map { it.coverUrl }, source.previousLibraries.last().map { it.coverUrl })
     }
     @Test fun keptCoversStayWithTheirOwnAccount() = runBlocking {
-        // Another account, after Disconnect, starts without the last account's covers, as on tvOS.
+        // Another account replacing a saved one, whose snapshot is still there, starts without its covers, as on tvOS.
         repository.connectHardcover(HardcoverLogin("fixture"))
-        repository.disconnect(Source.HARDCOVER)
         source.reader = Reader(99, "another")
         repository.connectHardcover(HardcoverLogin("fixture-another"))
         assertEquals(emptyList<Book>(), source.previousLibraries.last())
@@ -287,6 +286,19 @@ class RepositoryStorageTest {
         assertTrue(repository.showExample())
         repository.connectHardcover(HardcoverLogin("fixture"))
         assertEquals(emptyList<Book>(), source.previousLibraries.last())
+    }
+    @Test fun endingTheExampleForgetsTheYearAndShelfFilterItsCoversFollowed() = runBlocking {
+        val newer = Book(1, "Fictional newer book", "Rae Linden", finishedDate = "2025-05-01", isRead = true)
+        val older = Book(2, "Fictional older book", "Wren Halloway", finishedDate = "2024-05-01", isRead = true)
+        source.books = listOf(newer, older)
+        repository.updatePreferences(shelfOnly.copy(enabledViews = setOf(Destination.SHELF, Destination.YEAR_IN_REVIEW), count = 1))
+        readExample = { ExampleProfile(listOf(Book(501, "The Moth Cartographer", "Wren Halloway", finishedDate = "2024-03-04", isRead = true)), emptyList()) }
+        assertTrue(repository.showExample())
+        repository.filterShelf(ShelfFilter.Author("Wren Halloway"))
+        repository.selectReviewYear(2024)
+        repository.connectHardcover(HardcoverLogin("fixture"))
+        // The one-book shelf and the latest year hold only the newer book; the example's author and year would add the older one.
+        assertEquals(listOf(newer.id), artwork.prepared.last().map { it.id }.filter { it in setOf(newer.id, older.id) })
     }
     @Test fun linksTheTvNoLongerKeepsAreRevoked() = runBlocking {
         repository.connectHardcover(HardcoverLogin("fixture-access-1", "fixture-refresh-1", time + 7 * DAY))
@@ -772,7 +784,9 @@ class RepositoryStorageTest {
     private class FakeArtwork : ArtworkRepository {
         val invalidated = mutableListOf<Source>()
         var beforePrepare: suspend (List<SourceConfiguration>) -> Unit = {}
-        override suspend fun prepare(books: List<Book>, configurations: List<SourceConfiguration>) { beforePrepare(configurations) }
+        /** The books of each preparation, in order. */
+        val prepared = mutableListOf<List<Book>>()
+        override suspend fun prepare(books: List<Book>, configurations: List<SourceConfiguration>) { prepared += books; beforePrepare(configurations) }
         override fun cachedPath(book: Book, configurations: List<SourceConfiguration>): String? = null
         override suspend fun invalidate(source: Source) { invalidated += source }
     }
