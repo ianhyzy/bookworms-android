@@ -16,4 +16,4 @@ Credentials, including a linked login's refresh token, are encrypted on-device u
 
 Disconnecting a source clears its local credentials, source snapshot, and protected artwork; if the credentials can't be deleted, Disconnect clears the rest and reports the failure. Disconnecting a Hardcover device link also asks Hardcover to revoke that login. Uninstalling removes local application data. Bookworms never changes or deletes the upstream library.
 
-The developer operates no servers and receives no user data. The [published privacy policy](https://ian.gay/bookworms-privacy-policy/) covers the Apple TV, iPhone, and Mac apps, not this Android app. Adding Android to it is a [store gate](RELEASE_READINESS.md#store-and-distribution-gates) for the next Play release. Keep the policy, this document, and the Play Data safety answers consistent, and update them before offering CWA.
+The developer operates no servers and receives no user data. The [published privacy policy](https://ian.gay/bookworms-privacy-policy/) covers the Apple TV, iPhone, and Mac apps, not this Android app. Keep the policy and this document consistent, and update them before offering CWA.

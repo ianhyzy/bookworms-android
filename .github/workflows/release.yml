@@ -1,0 +1,91 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+# Write access publishes the release and lets the token see the draft `example-profile`
+# release, which only accounts with write access can read.
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
+        with:
+          distribution: temurin
+          java-version: '25'
+      - name: Install pinned Android SDK packages
+        run: |
+          set +o pipefail
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null 2>&1 || true
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-37.0' 'build-tools;37.0.0'
+          set -o pipefail
+      - name: Warn that a private repository's release reaches collaborators only
+        if: github.event.repository.private
+        run: echo "::warning::The repository is private, so only its collaborators can download this release."
+      - name: Check that the tag matches versionName
+        run: |
+          version=$(sed -n 's/^ *versionName = "\(.*\)"$/\1/p' app/build.gradle.kts)
+          if [ "$TAG" != "v$version" ]; then
+            echo "::error::Tag $TAG doesn't match versionName $version in app/build.gradle.kts."
+            exit 1
+          fi
+      - name: Download the example profile
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p ExampleProfile
+          gh release download example-profile --pattern '*.json' --dir ExampleProfile --clobber
+          if [ ! -f ExampleProfile/library-v1.json ]; then
+            echo "::error::The example-profile draft release has no library-v1.json."
+            exit 1
+          fi
+      - name: Decode the signing key
+        env:
+          KEYSTORE_BASE64: ${{ secrets.BOOKWORMS_RELEASE_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.BOOKWORMS_RELEASE_KEYSTORE_PASSWORD }}
+        run: |
+          if [ -z "$KEYSTORE_BASE64" ] || [ -z "$KEYSTORE_PASSWORD" ]; then
+            echo "::error::Run scripts/setup-release-signing.py to set the signing secrets."
+            exit 1
+          fi
+          umask 077
+          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/release.p12"
+      - name: Build the signed release APK
+        env:
+          BOOKWORMS_RELEASE_KEYSTORE: ${{ runner.temp }}/release.p12
+          BOOKWORMS_RELEASE_KEYSTORE_PASSWORD: ${{ secrets.BOOKWORMS_RELEASE_KEYSTORE_PASSWORD }}
+        run: ./gradlew :app:assembleRelease --no-daemon --console=plain
+      - name: Verify the APK
+        run: |
+          apk=app/build/outputs/apk/release/app-release.apk
+          "$ANDROID_HOME/build-tools/37.0.0/apksigner" verify --print-certs "$apk"
+          # Native libraries must sit on 16 KB boundaries for TVs with 16 KB memory pages.
+          "$ANDROID_HOME/build-tools/37.0.0/zipalign" -c -P 16 4 "$apk"
+          python3 scripts/verify-release.py "$apk"
+          cp "$apk" "$RUNNER_TEMP/bookworms-$TAG.apk"
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # The install prompt lives only in the README, so the notes link to it.
+          gh release create "$TAG" "$RUNNER_TEMP/bookworms-$TAG.apk" --verify-tag --latest \
+            --title "Bookworms $TAG" --generate-notes \
+            --notes "To install Bookworms on your Android TV or Google TV, paste the install prompt from the [README]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY#readme) into an AI agent on your computer, such as Claude Code."
+      - name: Remove the signing key and example profile
+        if: always()
+        run: rm -f "$RUNNER_TEMP/release.p12" ExampleProfile/*.json

@@ -13,12 +13,27 @@ android {
         applicationId = "gay.ian.bookworms"
         minSdk = 31
         targetSdk = 37
-        versionCode = 4
-        versionName = "0.2.2"
+        versionCode = 5
+        versionName = "0.3.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+    }
+    // The GitHub release key. The release workflow sets these variables from repository secrets;
+    // without them, release builds stay unsigned.
+    val releaseKeystore = System.getenv("BOOKWORMS_RELEASE_KEYSTORE")
+    val releasePassword = System.getenv("BOOKWORMS_RELEASE_KEYSTORE_PASSWORD")
+    if (!releaseKeystore.isNullOrEmpty() && !releasePassword.isNullOrEmpty()) {
+        signingConfigs.create("githubRelease") {
+            storeFile = file(releaseKeystore)
+            storeType = "pkcs12"
+            storePassword = releasePassword
+            // PKCS12 keystores use the store password for the key.
+            keyAlias = "bookworms-release"
+            keyPassword = releasePassword
+        }
     }
     buildTypes {
         release {
+            signingConfig = signingConfigs.findByName("githubRelease")
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
