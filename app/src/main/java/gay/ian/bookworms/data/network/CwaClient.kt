@@ -4,6 +4,7 @@ import gay.ian.bookworms.domain.Book
 import gay.ian.bookworms.domain.CwaGateway
 import gay.ian.bookworms.domain.Source
 import gay.ian.bookworms.domain.SourceFailure
+import gay.ian.bookworms.domain.UNKNOWN_AUTHOR
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
@@ -189,7 +190,7 @@ private class FeedHandler(private val page: HttpUrl, private val base: HttpUrl) 
             if (item.id.isBlank() || item.title.isBlank() || !item.acquisition) throw invalidFeed()
             books.add(Book(
                 id = CwaClient.bookId(base.toString(), item.id), title = item.title,
-                author = item.authors.map { it.collapseWhitespace() }.filter { it.isNotEmpty() }.distinct().joinToString(", ").ifBlank { "Unknown author" },
+                author = item.authors.map { it.collapseWhitespace() }.filter { it.isNotEmpty() }.distinct().joinToString(", ").ifBlank { UNKNOWN_AUTHOR },
                 description = cleanReview(item.summary), coverUrl = item.cover, publicationYear = item.year,
                 format = "Ebook", genres = item.tags.distinct(), sources = setOf(Source.CWA), coverSource = Source.CWA, isOwned = true,
             ))

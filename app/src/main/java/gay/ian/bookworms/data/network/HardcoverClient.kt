@@ -9,6 +9,7 @@ import gay.ian.bookworms.domain.Reader
 import gay.ian.bookworms.domain.Review
 import gay.ian.bookworms.domain.SeriesInfo
 import gay.ian.bookworms.domain.SourceFailure
+import gay.ian.bookworms.domain.UNKNOWN_AUTHOR
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
@@ -300,7 +301,7 @@ class HardcoverClient(
         private fun book(row: JsonObject): Book {
             val authors = row.array("cached_contributors").orEmpty().map { it.requiredObject() }
                 .filter { it.string("contribution") == null || it.string("contribution") == "Author" }
-                .mapNotNull { it.obj("author")?.string("name")?.collapseWhitespace()?.takeIf(String::isNotEmpty) }.distinct().joinToString(", ").ifBlank { "Unknown author" }
+                .mapNotNull { it.obj("author")?.string("name")?.collapseWhitespace()?.takeIf(String::isNotEmpty) }.distinct().joinToString(", ").ifBlank { UNKNOWN_AUTHOR }
             val genres = row.obj("cached_tags")?.array("Genre").orEmpty().map { it.requiredObject() }
                 .filter { (it.double("spoilerRatio") ?: 0.0) < 0.2 && it.string("tag") !in listOf("Fiction", "Nonfiction") }
                 .sortedByDescending { it.int("count") ?: 0 }.mapNotNull { it.string("tag") }
