@@ -145,7 +145,6 @@ internal fun SettingsScreen(state: LibraryState, model: BookwormsViewModel, busy
                         }
                         if (state.isRefreshing) BusyIndicator(24.dp)
                     }
-                    Note("${state.snapshots.sumOf { it.books.size }} source books stored locally · No cloud synchronization")
                 }
                 SettingsSection.GENERAL -> Columns({
                     SettingLabel("Appearance", "Follow the system or choose a color scheme.")
@@ -171,7 +170,7 @@ private fun SourcePanel(source: Source, state: LibraryState, busy: Boolean, mode
     val config = state.configurations.firstOrNull { it.source == source }
     SettingsPanel {
         Text(source.label(), style = MaterialTheme.typography.titleMedium)
-        Note(config?.let { "${it.username.ifBlank { it.accountId }}${if (it.requiresVerification) " · Account verification required" else ""}" } ?: "Not connected")
+        config?.let { Note(it.username.ifBlank { it.accountId }) }
         // Sync marks a login Hardcover rejected as needing verification; the saved login stays until a new link replaces it.
         if (source == Source.HARDCOVER && config?.requiresVerification == true) {
             Text("Your Hardcover login expired or needs to be confirmed. Select Reconnect Hardcover to resume syncing.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary)
