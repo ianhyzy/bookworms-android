@@ -38,9 +38,9 @@ import kotlin.system.exitProcess
 /** Explicit developer tool, never a test or an application entry point. */
 object PrivateHardcoverFixtureTool {
     private val json = Json { encodeDefaults = true }
+    // The snapshot limits that scripts/private_fixture.py defines and the host and emulator enforce.
     private const val MAX_IMAGE_BYTES = 8 * 1024 * 1024
     private const val MAX_ARTWORK_BYTES = 160L * 1024 * 1024
-    /** Matches the review's artwork bound in PrivateLibraryReview. */
     private const val MAX_COVERS = 200
     private val directoryPermissions = PosixFilePermissions.fromString("rwx------")
     private val filePermissions = PosixFilePermissions.fromString("rw-------")
@@ -122,7 +122,9 @@ object PrivateHardcoverFixtureTool {
         val series = loadOrEmpty<SeriesInfo>("series", warnings) { client.series(token, books.mapNotNull { it.seriesId }.toSet()) }
         // Following and the feed leave out blocked readers; a block list that cannot load fails them, never unfiltered.
         val following = loadOrEmpty<Reader>("following", warnings) { client.following(token, owner.id) }
-        val activities = loadOrEmpty<Activity>("activities", warnings) { client.activities(token, owner.id) }
+        // As in the app, the feed reads the readers Following loaded, so it fails with Following.
+        val activities = if (following.succeeded) loadOrEmpty<Activity>("activities", warnings) { client.activities(token, following.values.map { it.id }) }
+            else LoadResult(emptyList(), false)
         val rated = loadOrEmpty<RatedBook>("ownBooks", warnings) { client.ratedBooks(token, owner.id) }
         val ignored = loadOrEmpty<Long>("ignoredBooks", warnings) { client.ignoredBooks(token, owner.id).toList() }
         // As in the app, the own library counts as synced only with its Ignored shelf, so Friends' Picks stays empty without it.

@@ -1,14 +1,11 @@
 package gay.ian.bookworms.ui
 
 import android.graphics.BitmapFactory
-import android.os.Build
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.ComposeContentTestRule
-import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.UiDevice
@@ -16,8 +13,6 @@ import gay.ian.bookworms.domain.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
-import org.json.JSONArray
-import org.json.JSONObject
 import java.io.File
 
 /**
@@ -25,15 +20,12 @@ import java.io.File
  * code reads the ignored fixture; every app repository and artwork operation stays offline.
  */
 internal class PrivateLibraryReview(
-    private val compose: ComposeContentTestRule,
-    private val device: UiDevice,
+    override val compose: ComposeContentTestRule,
+    override val device: UiDevice,
     private val runId: String,
-) {
+) : ReviewSession() {
     private val context = InstrumentationRegistry.getInstrumentation().targetContext
-    private val output = File(checkNotNull(context.getExternalFilesDir("ui-review")), "$runId/api-${Build.VERSION.SDK_INT}")
-    private val persistentOutput = "/sdcard/bookworms-ui-review/$runId/api-${Build.VERSION.SDK_INT}"
     private val fontScale = mutableFloatStateOf(1f)
-    private val captures = mutableListOf<JSONObject>()
     private lateinit var repository: PrivateFixtureRepository
 
     fun capture() {
@@ -41,16 +33,10 @@ internal class PrivateLibraryReview(
         require(InstrumentationRegistry.getArguments().getString("uiReviewRunId") == runId) {
             "Private fixture and capture run IDs must match"
         }
-        check(device.executeShellCommand("ls -d $persistentOutput").trim() != persistentOutput) {
-            "Private capture output already exists; supply a fresh run ID"
-        }
+        startCaptures(runId, "PRIVATE local library review")
         val fixture = loadFixture()
         repository = PrivateFixtureRepository(fixture)
         val artwork = loadArtwork(fixture)
-        check(output.mkdirs() || output.isDirectory)
-        device.executeShellCommand("mkdir -p $persistentOutput")
-        check(device.executeShellCommand("stat -c %F $persistentOutput").trim() == "directory")
-        File(output, "captures.txt").writeText("PRIVATE local library review · Android API ${Build.VERSION.SDK_INT}\n")
         compose.setContent {
             val density = LocalDensity.current
             CompositionLocalProvider(
@@ -139,17 +125,10 @@ internal class PrivateLibraryReview(
         } finally {
             updatePresentation(Appearance.DARK, 1f)
         }
-        val manifest = File(output, "manifest.json")
-        manifest.writeText(JSONObject()
-            .put("schemaVersion", 1)
-            .put("dataset", "private")
-            .put("runId", runId)
-            .put("apiLevel", Build.VERSION.SDK_INT)
-            .put("captures", JSONArray(captures))
-            .toString(2))
-        persist(manifest)
+        finishCaptures("private")
     }
 
+    // The size and cover limits below are the snapshot limits in scripts/private_fixture.py.
     private fun loadFixture(): PrivateReviewFixture {
         val fixturePath = "/sdcard/bookworms-private-fixture/$runId/fixture.json"
         val bytes = device.executeShellCommand("stat -c %s $fixturePath").trim().toLongOrNull()
@@ -245,63 +224,12 @@ internal class PrivateLibraryReview(
 
     private fun shelfMatcher(book: Book?) = book?.let { hasContentDescription(description(it)) } ?: hasText("No books in this collection")
     private fun description(book: Book) = "${book.title}, ${book.author}. Open details"
-    private fun destination(label: String) { compose.onNodeWithContentDescription(label).remoteSelect() }
 
     private fun updatePresentation(appearance: Appearance, scale: Float) {
         compose.runOnIdle {
             repository.state.value = repository.state.value.let { it.copy(preferences = it.preferences.copy(appearance = appearance)) }
             fontScale.floatValue = scale
         }
-        compose.waitForIdle()
-    }
-
-    private fun assertTextScale(label: String, expectedScale: Float) {
-        val layouts = mutableListOf<TextLayoutResult>()
-        compose.onNodeWithText(label, useUnmergedTree = true)
-            .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
-        check(layouts.isNotEmpty() && layouts.all { it.layoutInput.density.fontScale == expectedScale }) {
-            "Private review text did not use the requested font scale"
-        }
-    }
-
-    private fun capture(name: String, label: String, expected: SemanticsMatcher) {
-        compose.waitForIdle()
-        val nodes = compose.onAllNodes(expected)
-        check(nodes.fetchSemanticsNodes().indices.any { runCatching { nodes[it].assertIsDisplayed() }.isSuccess }) {
-            "Private review screen is not visible: $name"
-        }
-        device.waitForIdle(3_000)
-        val image = File(output, "$name.png")
-        check(device.takeScreenshot(image)) { "Private screenshot capture failed: $name" }
-        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        BitmapFactory.decodeFile(image.absolutePath, bounds)
-        check(bounds.outWidth > 0 && bounds.outHeight > 0)
-        persist(image)
-        val index = File(output, "captures.txt")
-        index.appendText("${image.name} · $label\n")
-        persist(index)
-        captures += JSONObject().put("file", image.name).put("label", label)
-            .put("width", bounds.outWidth).put("height", bounds.outHeight)
-    }
-
-    private fun persist(file: File) {
-        val target = "$persistentOutput/${file.name}"
-        require(file.absolutePath.matches(Regex("[A-Za-z0-9_./-]+")) && target.matches(Regex("[A-Za-z0-9_./-]+")))
-        device.executeShellCommand("cp ${file.absolutePath} $target")
-        check(device.executeShellCommand("stat -c %s $target").trim().toLongOrNull() == file.length()) {
-            "Private review evidence copy is incomplete"
-        }
-    }
-
-    private fun SemanticsNodeInteraction.focus(): SemanticsNodeInteraction {
-        performSemanticsAction(SemanticsActions.RequestFocus)
-        compose.waitForIdle()
-        return this
-    }
-
-    private fun SemanticsNodeInteraction.remoteSelect() {
-        focus()
-        device.pressDPadCenter()
         compose.waitForIdle()
     }
 }
@@ -313,8 +241,7 @@ private data class PrivateReviewFixture(
     val owner: Reader,
     val preferences: Preferences,
     val books: List<Book>,
-    /** Absent from snapshots prepared before series were saved. */
-    val series: List<SeriesInfo> = emptyList(),
+    val series: List<SeriesInfo>,
     val social: SocialSnapshot,
     val artwork: Map<String, String>,
     val warnings: List<String> = emptyList(),
@@ -334,8 +261,6 @@ private class PrivateFixtureRepository(fixture: PrivateReviewFixture) : LibraryR
         ),
         sample = false,
         isLoading = false,
-        requests = listOf(RequestRecord("Hardcover", "Private offline snapshot; no device credentials", 0, fixture.preparedAt)) +
-            fixture.warnings.mapNotNull(::privateWarning).distinct().map { RequestRecord("Hardcover", it, 0, fixture.preparedAt) },
     ))
     override suspend fun initialize() = Unit
     override suspend fun refresh(manual: Boolean, socialOnly: Boolean) {
@@ -356,6 +281,7 @@ private fun privateWarning(warning: String): String? {
         "following" -> "Followed readers"
         "activities" -> "Reading activity"
         "ownBooks" -> "Your rated books"
+        "ignoredBooks" -> "Your Ignored shelf"
         "readerBooks" -> "Followed readers' rated books"
         "pickReaderBooks" -> "Friends' Picks readers' rated books"
         "series" -> "Book series"
@@ -377,9 +303,10 @@ private fun privateWarning(warning: String): String? {
 private fun privateSocialErrors(warnings: List<String>): Map<Destination, String> {
     val dependencies = mapOf(
         Destination.FOLLOWING to setOf("activities"),
-        Destination.COMPARISON to setOf("following", "ownBooks", "readerBooks"),
-        Destination.SHARED to setOf("following", "ownBooks", "readerBooks"),
-        Destination.FRIENDS_PICKS to setOf("following", "activities", "ownBooks", "readerBooks", "pickReaderBooks"),
+        // The owner's rated books count as synced only with their Ignored shelf.
+        Destination.COMPARISON to setOf("following", "ownBooks", "ignoredBooks", "readerBooks"),
+        Destination.SHARED to setOf("following", "ownBooks", "ignoredBooks", "readerBooks"),
+        Destination.FRIENDS_PICKS to setOf("following", "activities", "ownBooks", "ignoredBooks", "readerBooks", "pickReaderBooks"),
     )
     return dependencies.mapNotNull { (destination, datasets) ->
         val issues = warnings.filter { it.substringBefore(':') in datasets }.mapNotNull(::privateWarning).distinct()

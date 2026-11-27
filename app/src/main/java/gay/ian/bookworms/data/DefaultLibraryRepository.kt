@@ -11,12 +11,11 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import gay.ian.bookworms.data.network.isSafeHttps
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import java.security.MessageDigest
-import java.time.Instant
-import java.time.ZoneId
 
-/** Coordinates complete snapshots, account generations and a bounded, non-sensitive request ledger. */
+/** Coordinates complete snapshots, account generations, social datasets, and artwork preparation. */
 class DefaultLibraryRepository(
     private val database: BookwormsDatabase,
     private val preferences: DataStorePreferencesRepository,
@@ -25,8 +24,8 @@ class DefaultLibraryRepository(
     private val cwa: CwaGateway,
     private val artwork: ArtworkRepository,
     private val now: () -> Long = System::currentTimeMillis,
-    /** Supplies Hardcover access tokens; the default never renews, which suits tests that save plain tokens. */
-    private val session: HardcoverSession = HardcoverSession(credentials, { throw SourceFailure(SourceFailure.Kind.AUTHENTICATION, "Reconnect Hardcover.") }, now),
+    /** Supplies Hardcover access tokens. */
+    private val session: HardcoverSession,
 ) : LibraryRepository {
     private val mutable = MutableStateFlow(LibraryState())
     override val state = mutable.asStateFlow()
@@ -38,10 +37,23 @@ class DefaultLibraryRepository(
     private val initialization = Mutex()
     private val refreshGate = Mutex()
     private var initialized = false
-    private var refreshTask: Deferred<Unit>? = null
+    /** Runs every refresh task, so an account change cancels them all, including one that a queued task waits for. */
+    private val refreshes = CoroutineScope(scope.coroutineContext + SupervisorJob(scope.coroutineContext.job))
+    /** The latest refresh task; guarded by [refreshGate]. */
+    private var refreshTask: RefreshTask? = null
+    /**
+     * The latest social sync, from a refresh or a connection, set before it starts. A social
+     * preference change cancels it alone, so a library sync that is running keeps going.
+     */
+    @Volatile private var socialPass: Job? = null
+    /** The latest artwork preparation, which an account change cancels instead of waiting for its downloads. */
+    @Volatile private var preparation: Job? = null
     /** Series cover downloads after artwork preparation; guarded by [artworkAccounts]. */
     private var browsingJob: Job? = null
+    /** Counts account changes; work for an older account never saves its results. Guarded by [mutations]. */
     private var generation = 0L
+    /** Counts changes to the reader or views that social syncs read; a social sync for older ones stops. Guarded by [mutations]. */
+    private var socialGeneration = 0L
     private var lastManual = 0L
     private val socialFailures = mutableMapOf<String, SocialFailure>()
     /** Sources whose saved login the last sync couldn't read from the vault; concurrent because a new connection's social sync can overlap a refresh. */
@@ -68,13 +80,19 @@ class DefaultLibraryRepository(
     override suspend fun refresh(manual: Boolean, socialOnly: Boolean) {
         initialize()
         val work = refreshGate.withLock {
-            refreshTask?.takeIf { it.isActive } ?: run {
+            val active = refreshTask?.takeIf { it.work.isActive }
+            // A social-only refresh follows a social preference change, so it can share a task only
+            // if no social sync has started since that task began; otherwise it runs after the task ends.
+            active?.takeIf { !socialOnly || socialPass === it.socialBefore }?.work ?: run {
                 if (manual && now() - lastManual in 0 until MANUAL_COOLDOWN && lastManual != 0L) {
                     mutable.update { it.copy(message = "Please wait a moment before refreshing again.") }
                     return
                 }
                 if (manual) lastManual = now()
-                scope.async { performRefresh(manual, socialOnly) }.also { refreshTask = it }
+                // Read before the task starts, which can begin its own social sync at once.
+                val socialBefore = socialPass
+                refreshes.async { active?.work?.join(); performRefresh(manual, socialOnly) }
+                    .also { refreshTask = RefreshTask(it, socialBefore) }
             }
         }
         try { work.await() } catch (_: CancellationException) {
@@ -160,8 +178,19 @@ class DefaultLibraryRepository(
         true
     }
 
-    private suspend fun refreshSocial(expected: Long, manual: Boolean) {
-        val current = mutable.value
+    /**
+     * Syncs the social datasets the enabled views need, as [socialPass]. It stops quietly when an
+     * account change or a social preference change makes its results stale; the change's own sync
+     * takes over.
+     */
+    private suspend fun refreshSocial(expected: Long, manual: Boolean) = tracked({ socialPass = it }) {
+        try { syncSocial(expected, manual) } catch (_: Stale) { }
+    }
+
+    private suspend fun syncSocial(expected: Long, manual: Boolean) {
+        val (expectedSocial, current) = mutations.withLock { socialGeneration to mutable.value }
+        /** Throws [Stale] once a newer account or social preference change supersedes this sync; hold [mutations]. */
+        fun checkCurrent() { if (generation != expected || socialGeneration != expectedSocial) throw Stale() }
         val config = current.configurations.firstOrNull { it.source == Source.HARDCOVER && it.enabled && !it.requiresVerification } ?: return
         val settings = current.preferences
         val comparisonViews = settings.activeViews.intersect(setOf(Destination.COMPARISON, Destination.SHARED))
@@ -172,10 +201,10 @@ class DefaultLibraryRepository(
         var social = current.social?.takeIf { it.ownerId == config.accountId } ?: SocialSnapshot(config.accountId)
         suspend fun persist(next: SocialSnapshot) {
             mutations.withLock {
-                if (generation != expected) throw CancellationException("Source changed")
+                checkCurrent()
                 dao.putSocial(SocialRow(payload = json.encodeToString(next)))
                 social = next
-                publish(next)
+                publishSocial(next)
             }
         }
         /**
@@ -185,7 +214,7 @@ class DefaultLibraryRepository(
          */
         suspend fun retainReaders(readers: Map<Long, Set<Destination>>) {
             mutations.withLock {
-                if (generation != expected) throw CancellationException("Source changed")
+                checkCurrent()
                 val failed = socialFailures.keys.removeAll { it.startsWith("reader.") && it.removePrefix("reader.").toLongOrNull() !in readers.keys }
                 val trimmed = readers.filter { (id, views) -> views == PICKS_ONLY && id in social.readerBooks && id !in social.pickOnlyReaders }.keys
                 if (trimmed.isNotEmpty() || (social.readerBooks.keys + social.readerSyncedAt.keys + social.pickOnlyReaders).any { it !in readers }) {
@@ -195,23 +224,28 @@ class DefaultLibraryRepository(
                         pickOnlyReaders = social.pickOnlyReaders.intersect(readers.keys) + trimmed,
                     )
                     dao.putSocial(SocialRow(payload = json.encodeToString(social)))
-                    publish(social)
-                } else if (failed) publish()
+                    publishSocial(social)
+                } else if (failed) publishSocial(social)
             }
         }
         if (socialViews.isEmpty()) return retainReaders(emptyMap())
         // The library sync may not run in this pass, so a failed login read here can ask to reconnect too.
         val token = try { secret(Source.HARDCOVER) } catch (cancelled: CancellationException) { throw cancelled }
             catch (failure: Exception) { recordFailure(expected, Source.HARDCOVER, failure); return }
+        /**
+         * Runs `request` for `dataset` when it is due. A denial saves `denied(social)`, which keeps
+         * the snapshot by default, or clears the social data when that is `null`, and asks to
+         * reconnect with the social permissions.
+         */
         suspend fun load(
             dataset: String,
             syncedAt: Long,
             views: Set<Destination>,
-            denied: (SocialSnapshot) -> SocialSnapshot?,
+            denied: (SocialSnapshot) -> SocialSnapshot? = { it },
             request: suspend () -> Unit,
         ): Boolean {
             val (due, blocked) = mutations.withLock {
-                if (generation != expected) throw CancellationException("Source changed")
+                checkCurrent()
                 val failure = socialFailures[dataset]
                 val backingOff = failure != null && now() - failure.at in 0 until FAILURE_BACKOFF
                 (manual || ((syncedAt == 0L || now() - syncedAt !in 0 until FRESHNESS) && !backingOff)) to
@@ -221,31 +255,32 @@ class DefaultLibraryRepository(
             try {
                 request()
                 mutations.withLock {
-                    if (generation != expected) throw CancellationException("Source changed")
+                    checkCurrent()
                     socialFailures.remove(dataset)
-                    // Every request persists `social`, so it matches the saved row.
-                    publish(social)
+                    publishSocial(social)
                 }
             } catch (cancelled: CancellationException) { throw cancelled }
+            catch (stale: Stale) { throw stale }
             catch (failure: Exception) {
+                val kind = (failure as? SourceFailure)?.kind
+                // A rejected login fails the source as a library sync does: it asks to reconnect and clears social data.
+                if (kind == SourceFailure.Kind.AUTHENTICATION) {
+                    recordFailure(expected, Source.HARDCOVER, failure)
+                    return false
+                }
                 return mutations.withLock {
-                    if (generation != expected) throw CancellationException("Source changed")
-                    val kind = (failure as? SourceFailure)?.kind
+                    checkCurrent()
                     val message = if (kind == SourceFailure.Kind.PERMISSION)
                         "Hardcover denied access. Reconnect with read:social and read:users, along with the library read permissions."
                     else safeMessage(failure, Source.HARDCOVER)
-                    val cleared = when (kind) {
-                        SourceFailure.Kind.AUTHENTICATION -> null
-                        SourceFailure.Kind.PERMISSION -> denied(social)
-                        else -> social
-                    }
+                    val cleared = if (kind == SourceFailure.Kind.PERMISSION) denied(social) else social
                     socialFailures[dataset] = SocialFailure(now(), message, views, blocksRefresh = cleared == null)
                     if (cleared == null) dao.clearSocial()
                     else if (cleared != social) {
                         social = cleared
                         dao.putSocial(SocialRow(payload = json.encodeToString(cleared)))
                     }
-                    publish()
+                    publishSocial(cleared)
                     mutable.update { it.copy(message = message) }
                     cleared != null
                 }
@@ -259,7 +294,7 @@ class DefaultLibraryRepository(
                 catch (_: SourceFailure) { social.owner }
             val allowed = readers.map { it.id }.toSet()
             mutations.withLock {
-                if (generation != expected) throw CancellationException("Source changed")
+                checkCurrent()
                 val currentPreferences = preferences.preferences.value
                 if (currentPreferences.readerId != null && currentPreferences.readerId !in allowed) {
                     preferences.update(currentPreferences.copy(readerId = null))
@@ -276,7 +311,7 @@ class DefaultLibraryRepository(
             "activities", social.activitiesSyncedAt, feedViews,
             denied = { it.copy(activities = emptyList(), activitiesSyncedAt = 0) },
         ) {
-            val activities = hardcover.activities(token, config.accountId.toLong()).take(20)
+            val activities = hardcover.activities(token, social.following.map { it.id })
             persist(social.copy(activities = activities, activitiesSyncedAt = now(), syncedAt = now()))
         }) return
         if ((comparisonViews + pickViews).isNotEmpty() && !load(
@@ -291,12 +326,12 @@ class DefaultLibraryRepository(
         }) return
         // Comparison views open on the first followed reader until the user chooses one.
         val reader = mutations.withLock {
-            if (generation != expected) throw CancellationException("Source changed")
+            checkCurrent()
             val current = preferences.preferences.value
             val chosen = current.readerId?.takeIf { id -> social.following.any { it.id == id } } ?: social.following.firstOrNull()?.id
             if (chosen != current.readerId) {
                 preferences.update(current.copy(readerId = chosen))
-                publish()
+                publishSocial(social)
             }
             chosen
         }
@@ -308,11 +343,14 @@ class DefaultLibraryRepository(
             val picksOnly = views == PICKS_ONLY
             // A picks-only library lacks lower-rated reads, so Compare Shelves and Book Club download it again.
             val syncedAt = if (!picksOnly && id in social.pickOnlyReaders) 0L else social.readerSyncedAt[id] ?: 0L
-            if (!load(
-                "reader.$id", syncedAt, views,
-                denied = { it.copy(readerBooks = it.readerBooks - id, readerSyncedAt = it.readerSyncedAt - id, pickOnlyReaders = it.pickOnlyReaders - id) },
-            ) {
-                val library = hardcover.ratedBooks(token, id)
+            if (!load("reader.$id", syncedAt, views) {
+                // A followed reader can keep their library private. That library saves as empty with
+                // its sync date, so it waits for the daily gate like any other and asks for nothing;
+                // the reader's own login is fine.
+                val library = try { hardcover.ratedBooks(token, id) } catch (denied: SourceFailure) {
+                    if (denied.kind != SourceFailure.Kind.PERMISSION) throw denied
+                    emptyList()
+                }
                 val books = if (picksOnly) pickRatings(library) else library
                 persist(social.copy(readerBooks = social.readerBooks + (id to books), readerSyncedAt = social.readerSyncedAt + (id to now()),
                     pickOnlyReaders = if (picksOnly) social.pickOnlyReaders + id else social.pickOnlyReaders - id, syncedAt = now()))
@@ -326,47 +364,56 @@ class DefaultLibraryRepository(
         initialize()
         val trimmed = login.accessToken.trim().removePrefix("Bearer ").trim()
         require(trimmed.isNotBlank() && trimmed.length <= 8192) { "Enter a valid Hardcover access token." }
-        val expected = beginAccountChange()
-        mutable.update { it.copy(isRefreshing = true, message = null) }
-        try {
-            val reader = hardcover.verify(trimmed)
-            ensureSameAccount(Source.HARDCOVER, reader.id.toString())
-            val books = hardcover.library(trimmed)
-            val previous = mutable.value.snapshots.firstOrNull { it.source == Source.HARDCOVER && it.accountId == reader.id.toString() }
-            install(expected, SourceConfiguration(Source.HARDCOVER, reader.id.toString(), username = reader.username), books, login.copy(accessToken = trimmed).encoded(), series(trimmed, books, previous))
+        connect(Source.HARDCOVER) { expected ->
+            var installed = false
+            try {
+                val reader = hardcover.verify(trimmed)
+                ensureSameAccount(Source.HARDCOVER, reader.id.toString())
+                val books = hardcover.library(trimmed)
+                val previous = mutable.value.snapshots.firstOrNull { it.source == Source.HARDCOVER && it.accountId == reader.id.toString() }
+                install(expected, SourceConfiguration(Source.HARDCOVER, reader.id.toString(), username = reader.username), books, login.copy(accessToken = trimmed).encoded(), series(trimmed, books, previous))
+                installed = true
+            } finally {
+                // A link the TV doesn't keep would otherwise stay on Hardcover's Authorized Apps page.
+                if (!installed) login.refreshToken?.let(session::revokeLater)
+            }
             refreshSocial(expected, true)
             prepareArtwork()
-        } catch (cancelled: CancellationException) { throw cancelled }
-        catch (failure: Exception) {
-            val message = safeMessage(failure, Source.HARDCOVER)
-            mutable.update { it.copy(message = message) }
-            throw SourceFailure((failure as? SourceFailure)?.kind ?: SourceFailure.Kind.NETWORK, message)
-        } finally { mutable.update { it.copy(isRefreshing = false) } }
+        }
     }
 
     override suspend fun connectCwa(server: String, username: String, password: String) = withContext(Dispatchers.IO) {
         initialize()
         val url = server.trim().toHttpUrlOrNull()
-        require(url != null && url.isHttps && url.username.isEmpty() && url.password.isEmpty() && url.query == null && url.fragment == null) {
+        require(url != null && url.isSafeHttps() && url.query == null && url.fragment == null) {
             "Enter an HTTPS CWA address without embedded credentials or query parameters."
         }
         require(username.isNotBlank() && username.length <= 256 && password.isNotBlank()) { "Enter a username and password." }
         val canonical = url.toString().trimEnd('/')
         val identity = MessageDigest.getInstance("SHA-256").digest((canonical + "\n" + username).toByteArray()).joinToString("") { "%02x".format(it) }
-        val expected = beginAccountChange()
-        mutable.update { it.copy(isRefreshing = true, message = null) }
-        try {
+        connect(Source.CWA) { expected ->
             ensureSameAccount(Source.CWA, identity)
             val books = cwa.library(canonical, username, password)
             install(expected, SourceConfiguration(Source.CWA, identity, server = canonical, username = username), books, password)
             prepareArtwork()
-        } catch (cancelled: CancellationException) { throw cancelled }
+        }
+    }
+
+    /**
+     * Runs a connection to `source` as an account change, with the refresh indicator on. Every
+     * failure, including a newer account change that superseded this one, reaches the caller as a
+     * [SourceFailure] with a safe message; only real cancellation is rethrown.
+     */
+    private suspend fun connect(source: Source, block: suspend (expected: Long) -> Unit) {
+        val expected = beginAccountChange()
+        mutable.update { it.copy(isRefreshing = true, message = null) }
+        try { block(expected) }
+        catch (cancelled: CancellationException) { throw cancelled }
         catch (failure: Exception) {
-            val message = safeMessage(failure, Source.CWA)
+            val message = safeMessage(failure, source)
             mutable.update { it.copy(message = message) }
             throw SourceFailure((failure as? SourceFailure)?.kind ?: SourceFailure.Kind.NETWORK, message)
-        }
-        finally { mutable.update { it.copy(isRefreshing = false) } }
+        } finally { mutable.update { it.copy(isRefreshing = false) } }
     }
 
     /**
@@ -387,20 +434,30 @@ class DefaultLibraryRepository(
         if (previous != null && previous.requiresVerification && previous.accountId != identity) throw AccountMismatch()
     }
 
+    /** Starts an account change: the old account's syncs and cover downloads stop instead of finishing. */
     private suspend fun beginAccountChange(): Long {
         val result = mutations.withLock { ++generation }
-        refreshGate.withLock { refreshTask?.cancelAndJoin(); refreshTask = null }
+        socialPass?.cancel()
+        preparation?.cancel()
+        refreshGate.withLock {
+            refreshes.coroutineContext.job.children.toList().forEach { it.cancelAndJoin() }
+            refreshTask = null
+        }
         return result
     }
 
-    /** Account changes serialize with artwork snapshot capture, not just file-cache mutation. */
-    private suspend fun <T> mutateAccounts(block: suspend () -> T): T = mutations.withLock {
-        artworkAccounts.withLock { withContext(NonCancellable) { block() } }
+    /**
+     * Account changes serialize with artwork snapshot capture, not just file-cache mutation. The
+     * artwork lock comes first, so waiting for a preparation to end never holds [mutations], which
+     * preference presses need.
+     */
+    private suspend fun <T> mutateAccounts(block: suspend () -> T): T = artworkAccounts.withLock {
+        mutations.withLock { withContext(NonCancellable) { block() } }
     }
 
     private suspend fun install(expected: Long, config: SourceConfiguration, books: List<Book>, secret: String, series: List<SeriesInfo>? = null) {
         mutateAccounts {
-            if (generation != expected) throw CancellationException("A newer connection superseded this one")
+            if (generation != expected) throw Stale()
             val oldRow = dao.sources().firstOrNull { it.source == config.source.name }
             // A vault that can't be read must not keep the new login from replacing it.
             val oldSecret = try { credentials.read(config.source) } catch (cancelled: CancellationException) { throw cancelled } catch (_: Exception) { null }
@@ -425,12 +482,19 @@ class DefaultLibraryRepository(
                 publish()
                 throw failure
             }
+            // Reconnecting replaces the saved link, and nothing keeps its refresh token afterwards.
+            if (config.source == Source.HARDCOVER) refreshTokenOf(oldSecret)
+                ?.takeIf { it != refreshTokenOf(secret) }?.let(session::revokeLater)
             socialFailures.clear()
             // The new login starts a new count of failed vault reads.
             unreadableVaults -= config.source
             publish()
         }
     }
+
+    /** A saved Hardcover secret's refresh token; `null` for a personal access token or a login that can't be read. */
+    private fun refreshTokenOf(saved: String?): String? =
+        saved?.let { runCatching { HardcoverLogin.decode(it).refreshToken }.getOrNull() }
 
     override suspend fun setSourceEnabled(source: Source, enabled: Boolean) = withContext(Dispatchers.IO) {
         initialize()
@@ -452,13 +516,20 @@ class DefaultLibraryRepository(
                 dao.deleteSource(source.name)
                 if (source == Source.HARDCOVER) dao.clearSocial()
             }
-            credentials.remove(source)
-            artwork.invalidate(source)
-            if (source == Source.HARDCOVER) {
-                preferences.update(preferences.preferences.value.copy(readerId = null))
-                socialFailures.clear()
+            // An unreadable vault has nothing to revoke; the reader can still remove the TV on Hardcover.
+            val revocable = if (source != Source.HARDCOVER) null else try { refreshTokenOf(credentials.read(source)) }
+                catch (cancelled: CancellationException) { throw cancelled } catch (_: Exception) { null }
+            // The snapshot is already gone, so a login the vault fails to remove still ends at
+            // Hardcover and loses its protected artwork; the failure then reaches the caller.
+            try { credentials.remove(source) } finally {
+                revocable?.let(session::revokeLater)
+                artwork.invalidate(source)
+                if (source == Source.HARDCOVER) {
+                    preferences.update(preferences.preferences.value.copy(readerId = null))
+                    socialFailures.clear()
+                }
+                publish()
             }
-            publish()
         }
         prepareArtwork()
     }
@@ -485,26 +556,27 @@ class DefaultLibraryRepository(
         val (expected, state) = mutations.withLock { generation to mutable.value }
         if (state.sample) return@withContext SampleLibrary.reviews
         if (Source.HARDCOVER !in book.sources) return@withContext emptyList()
-        val config = state.configurations.firstOrNull { it.source == Source.HARDCOVER && it.enabled && !it.requiresVerification }
-        val token = config?.let { session.token() }
-        if (config == null || token == null) throw SourceFailure(SourceFailure.Kind.AUTHENTICATION, "Connect Hardcover in Settings → Sources to read community reviews.")
-        try {
+        val signIn = SourceFailure(SourceFailure.Kind.AUTHENTICATION, "Connect Hardcover in Settings → Sources to read community reviews.")
+        val config = state.configurations.firstOrNull { it.source == Source.HARDCOVER && it.enabled && !it.requiresVerification } ?: throw signIn
+        fun failed(failure: Exception) = SourceFailure((failure as? SourceFailure)?.kind ?: SourceFailure.Kind.NETWORK, safeMessage(failure, Source.HARDCOVER))
+        // A login that is missing or that Hardcover ended asks to connect, as a missing configuration does.
+        val token = try { secret(Source.HARDCOVER) } catch (cancelled: CancellationException) { throw cancelled }
+            catch (failure: Exception) { throw if ((failure as? SourceFailure)?.kind == SourceFailure.Kind.AUTHENTICATION) signIn else failed(failure) }
+        val reviews = try {
             // The verified account's block list filters the reviews.
-            val reviews = hardcover.reviews(token, book.id, config.accountId.toLong())
-            mutations.withLock {
-                // Reviews belong to the account that requested them, just like saved social data.
-                if (generation != expected) throw CancellationException("The source changed while reviews loaded")
-                reviews
-            }
+            hardcover.reviews(token, book.id, config.accountId.toLong())
         }
         catch (cancelled: CancellationException) { throw cancelled }
-        catch (failure: Exception) { throw SourceFailure((failure as? SourceFailure)?.kind ?: SourceFailure.Kind.NETWORK, safeMessage(failure, Source.HARDCOVER)) }
+        catch (failure: Exception) { throw failed(failure) }
+        // Reviews belong to the account that requested them, just like saved social data.
+        mutations.withLock { if (generation != expected) throw signIn }
+        reviews
     }
 
     override suspend fun updatePreferences(preferences: Preferences) = updatePreferences { preferences }
 
     /**
-     * Applies `transform` to the current preferences atomically and publishes the result without
+     * Applies `transform` to the current preferences atomically, validates the result, and publishes it without
      * re-reading saved libraries, so a remote press changes the screen at once. Artwork preparation
      * and any social refresh the change needs follow afterward, outside the lock.
      */
@@ -512,29 +584,26 @@ class DefaultLibraryRepository(
         initialize()
         val socialChanged = mutations.withLock {
             val previous = mutable.value.preferences
-            val next = transform(previous)
+            val next = transform(previous).validated()
             if (next == previous) return@withContext
             val socialChanged = previous.readerId != next.readerId || previous.activeViews != next.activeViews
-            // Like an account change, a new reader or view set makes in-flight social results stale.
-            if (socialChanged) ++generation
+            // A new reader or view set makes a running social sync stale; a library sync carries on.
+            if (socialChanged) ++socialGeneration
             preferences.update(next)
             if (previous.readerId != next.readerId) socialFailures.keys.removeAll { it.startsWith("reader.") }
-            mutable.update { it.copy(preferences = preferences.preferences.value.let { saved -> if (it.sample) saved.copy(readerId = SampleLibrary.reader.id) else saved }, socialErrors = socialErrors()) }
+            mutable.update { it.copy(preferences = if (it.sample) next.copy(readerId = SampleLibrary.reader.id) else next, socialErrors = socialErrors()) }
             socialChanged
         }
-        if (socialChanged) refreshGate.withLock { refreshTask?.cancelAndJoin(); refreshTask = null }
+        if (socialChanged) socialPass?.cancel()
         prepareArtwork()
         if (socialChanged) refresh(socialOnly = true)
     }
 
-    /**
-     * Publishes the saved state. `saved` is the social snapshot just written to Room, which spares
-     * decoding the row again; callers pass it only while holding [mutations].
-     */
     /** What Friends' Picks reads from a followed reader's library: high ratings, without reviews. This bounds the saved row. */
     private fun pickRatings(books: List<RatedBook>) = books.filter { (it.rating ?: 0.0) >= LibraryRules.PICK_MINIMUM_RATING }.map { it.copy(review = null) }
 
-    private suspend fun publish(saved: SocialSnapshot? = null) {
+    /** Publishes the saved libraries, social data, and preferences; hold [mutations]. */
+    private suspend fun publish() {
         val rows = dao.sources()
         val configs = rows.map { json.decodeFromString<SourceConfiguration>(it.configuration) }
         val snapshots = rows.mapNotNull { it.snapshot?.let { encoded -> json.decodeFromString<SourceSnapshot>(encoded) } }
@@ -542,19 +611,25 @@ class DefaultLibraryRepository(
         val sample = configs.isEmpty()
         val merged = if (sample) SampleLibrary.books else LibraryRules.merge(active)
         val owner = configs.firstOrNull { it.source == Source.HARDCOVER && it.enabled }?.accountId
-        val social = if (sample) SampleLibrary.social else (saved ?: dao.social()?.let { json.decodeFromString<SocialSnapshot>(it.payload) })?.takeIf { it.ownerId == owner }
+        val social = if (sample) SampleLibrary.social else dao.social()?.let { json.decodeFromString<SocialSnapshot>(it.payload) }?.takeIf { it.ownerId == owner }
         val settings = preferences.preferences.value.let { if (sample) it.copy(readerId = SampleLibrary.reader.id) else it }
         val series = if (sample) listOf(SampleLibrary.series) else active.filter { it.source == Source.HARDCOVER }.flatMap { it.series.orEmpty() }
         val bySeries = series.associateBy { it.id }
-        // Snapshots saved before the library query named series take the name from the saved series.
-        fun savedName(book: Book) = if (book.seriesName == null) book.seriesId?.let(bySeries::get)?.name else null
-        val books = if (merged.none { savedName(it) != null }) merged else merged.map { book -> savedName(book)?.let { book.copy(seriesName = it) } ?: book }
         // Equal values keep the published instances, so Compose keys compare by identity instead of
         // walking whole libraries on the main thread.
         mutable.update { it.copy(preferences = settings, configurations = configs, snapshots = snapshots,
-            books = if (books == it.books) it.books else books, social = if (social == it.social) it.social else social,
+            books = if (merged == it.books) it.books else merged, social = if (social == it.social) it.social else social,
             sample = sample, isLoading = false, series = if (bySeries == it.series) it.series else bySeries,
             socialErrors = socialErrors()) }
+    }
+
+    /**
+     * Publishes `social`, the verified account's snapshot after a social sync step, with the
+     * preferences and social failures; hold [mutations]. Saved libraries didn't change, so unlike
+     * [publish] this reads no rows. Social syncs run only for a connected account, never the sample library.
+     */
+    private fun publishSocial(social: SocialSnapshot?) = mutable.update {
+        it.copy(preferences = preferences.preferences.value, social = if (social == it.social) it.social else social, socialErrors = socialErrors())
     }
 
     private fun socialErrors() = Destination.entries.mapNotNull { view ->
@@ -562,43 +637,44 @@ class DefaultLibraryRepository(
             .takeIf { it.isNotEmpty() }?.let { view to it.joinToString(" ") }
     }.toMap()
 
-    private suspend fun prepareArtwork() = artworkAccounts.withLock {
+    private suspend fun prepareArtwork() = artworkAccounts.withLock { tracked({ preparation = it }) { prepareArtworkNow() } }
+
+    /** Prepares the covers the views show; call through [prepareArtwork]. */
+    private suspend fun prepareArtworkNow() {
         // Library covers come first; a newer preparation replaces pending series cover downloads.
         browsingJob?.cancel()
         mutable.update { it.copy(isPreparingArtwork = true) }
         try {
             val snapshot = mutable.value
-            val selected = LibraryRules.select(snapshot.books, snapshot.preferences)
+            val preferences = snapshot.preferences
+            // The covers the views show, by the views' own rules.
+            val collections = snapshot.displayCollections(currentDate(now()), shelfFilter)
+            // Browsing covers follow the unfiltered shelf, which a cleared filter returns to.
+            val shelf = if (shelfFilter == null) collections.shelf else LibraryRules.select(snapshot.books, preferences)
             val social = snapshot.social
-            val views = snapshot.preferences.activeViews
-            val reader = snapshot.preferences.readerId
-            val picks = if (Destination.FRIENDS_PICKS in views && social != null) LibraryRules.friendPicks(social) else emptyList()
-            val extras = buildList {
-                // The filter applies before the shelf's limit, so it can reach books past the unfiltered 40.
-                shelfFilter?.let { filter -> addAll(LibraryRules.select(snapshot.books.filter(filter::matches), snapshot.preferences)) }
-                if (Destination.FOLLOWING in views) addAll(social?.activities.orEmpty().mapNotNull { it.book }.take(20))
-                if (Destination.COMPARISON in views) {
-                    addAll(LibraryRules.comparison(social?.ownBooks.orEmpty(), snapshot.preferences).map { it.book })
-                    addAll(LibraryRules.comparison(social?.readerBooks?.get(reader).orEmpty(), snapshot.preferences).map { it.book })
-                }
-                if (Destination.YEAR_IN_REVIEW in views) {
-                    val years = YearInReview.all(snapshot.books)
-                    addAll((years.firstOrNull { it.year == reviewYear } ?: years.firstOrNull())?.shelf.orEmpty())
-                    // Ambient mode shows the most recent year, whichever year the view shows.
-                    if (Destination.YEAR_IN_REVIEW in snapshot.preferences.ambientDestinations) addAll(years.firstOrNull()?.shelf.orEmpty())
-                }
-                if (Destination.SHARED in views) addAll(LibraryRules.shared(social?.ownBooks.orEmpty(), social?.readerBooks?.get(reader).orEmpty(), snapshot.preferences.comparisonCount, snapshot.preferences.sharedSort).map { it.book })
-                addAll(picks.map { it.book })
-                if (Destination.SHELF in snapshot.preferences.ambientDestinations) {
-                    addAll(finishedOnThisDay(snapshot.books, Instant.ofEpochMilli(now()).atZone(ZoneId.systemDefault()).toLocalDate()).take(ON_THIS_DAY_LIMIT))
-                }
+            val years = collections.years
+            val covers = buildList {
+                addAll(shelf)
+                // A filter applies before the shelf's limit, so it can reach books past the unfiltered 40.
+                if (shelfFilter != null) addAll(collections.shelf)
+                addAll(collections.mine.map { it.book })
+                addAll(collections.theirs.map { it.book })
+                addAll(collections.shared.map { it.book })
+                addAll(collections.picks.map { it.book })
+                addAll(collections.onThisDay)
+                // Year in Review shows the year the reader chose, and ambient mode the most recent one.
+                addAll((years.firstOrNull { it.year == reviewYear } ?: years.firstOrNull())?.shelf.orEmpty())
+                if (Destination.YEAR_IN_REVIEW in preferences.ambientDestinations) addAll(years.firstOrNull()?.shelf.orEmpty())
+                // Feed reads the social snapshot directly: its 20 newest events, each with a book.
+                if (Destination.FOLLOWING in preferences.activeViews) addAll(social?.activities.orEmpty().mapNotNull { it.book })
             }
             // Photos for the readers the views name: the selected reader first, then each pick's first fans, feed authors, and other follows.
+            val reader = preferences.readerId
             val readers = social?.following.orEmpty().sortedByDescending { it.id == reader }
-            val avatars = (listOfNotNull(social?.owner) + readers.take(1) + picks.flatMap { it.fans.take(3) } + social?.activities.orEmpty().map { it.reader } + readers)
+            val avatars = (listOfNotNull(social?.owner) + readers.take(1) + collections.picks.flatMap { it.fans.take(3) } + social?.activities.orEmpty().map { it.reader } + readers)
                 .distinctBy { it.id }.take(40).mapNotNull { it.avatarArtwork() }
-            artwork.prepare((selected + extras).distinctBy { Triple(it.id, it.coverSource, it.coverUrl) } + avatars, snapshot.configurations)
-            val browsing = browsingCovers(snapshot, selected)
+            artwork.prepare(covers.distinctBy { Triple(it.id, it.coverSource, it.coverUrl) } + avatars, snapshot.configurations)
+            val browsing = browsingCovers(snapshot, shelf)
             // Not tracked by isPreparingArtwork, so ambient and the shelf never wait for series covers.
             browsingJob = scope.launch {
                 try { artwork.prefetchBrowsing(browsing, snapshot.configurations) }
@@ -608,6 +684,14 @@ class DefaultLibraryRepository(
         } catch (cancelled: CancellationException) { throw cancelled }
         catch (_: Exception) { mutable.update { it.copy(message = "Some covers could not be prepared. Cached books remain available.") } }
         finally { mutable.update { it.copy(isPreparingArtwork = false) } }
+    }
+
+    /**
+     * Runs `block` as a child job that `track` receives before it starts, so another path can
+     * cancel this work alone; the caller carries on once it ends either way.
+     */
+    private suspend fun tracked(track: (Job) -> Unit, block: suspend CoroutineScope.() -> Unit) {
+        coroutineScope { launch(start = CoroutineStart.LAZY, block = block).also(track).start() }
     }
 
     /**
@@ -621,20 +705,13 @@ class DefaultLibraryRepository(
             .distinct()
     }
 
-    fun recordRequest(record: RequestRecord) {
-        val safe = record.copy(
-            service = record.service.filter { it.isLetterOrDigit() || it in " -_" }.take(32),
-            status = record.status.takeIf { it.matches(Regex("[A-Za-z0-9 _-]{1,48}")) } ?: "Request finished",
-            durationMs = record.durationMs.coerceIn(0, 300_000),
-        )
-        mutable.update { it.copy(requests = (listOf(safe) + it.requests).take(40)) }
-    }
     override fun clearMessage() { mutable.update { it.copy(message = null) } }
 
     private fun safeMessage(failure: Exception, source: Source): String {
         val name = if (source == Source.HARDCOVER) "Hardcover" else "CWA"
         if (failure is AccountMismatch) return "This source belongs to a different account. Disconnect it before connecting another account."
         if (failure is UnreadableVault) return "Bookworms couldn't read the saved $name login on this TV. Previously saved books remain available."
+        if (failure is Stale) return "Sources changed while $name was connecting. Connect again."
         return when ((failure as? SourceFailure)?.kind) {
             SourceFailure.Kind.AUTHENTICATION -> "Reconnect $name to refresh. Previously saved books remain available."
             SourceFailure.Kind.PERMISSION -> "$name denied access to this data. Previously saved books remain available."
@@ -645,10 +722,14 @@ class DefaultLibraryRepository(
                 else "$name could not refresh. Check the connection; previously saved books remain available."
         }
     }
+    /** A refresh task and [socialPass] as it began, which tells whether the task's social sync has started. */
+    private class RefreshTask(val work: Deferred<Unit>, val socialBefore: Job?)
     private data class SocialFailure(val at: Long, val message: String, val views: Set<Destination>, val blocksRefresh: Boolean)
     private class AccountMismatch : Exception()
     /** The vault failed to read a source's saved login for a reason other than its absence. */
     private class UnreadableVault(cause: Exception) : Exception(cause)
+    /** A newer account change, or for a social sync a newer social preference change, superseded this work; it saves nothing. */
+    private class Stale : Exception()
     companion object {
         const val FRESHNESS = 24 * 60 * 60 * 1000L
         const val FAILURE_BACKOFF = 5 * 60 * 1000L

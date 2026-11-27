@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Source this file from bash or zsh, such as from repository scripts; preserve user-selected
-# toolchain paths.
+# Source this file from bash or zsh, such as from repository scripts, to put the JDK, Android SDK,
+# and Gradle home that android_env.py selects into the shell. Paths already set are kept.
 # Bash names the sourced file in BASH_SOURCE. Zsh leaves that empty and names it in the `%x`
 # prompt escape; bash never expands that branch.
 if [[ -n "${BASH_SOURCE[0]:-}" ]]; then
@@ -18,9 +18,11 @@ if [[ ! -f "$BOOKWORMS_ROOT/scripts/android-env.sh" || ! -f "$BOOKWORMS_ROOT/gra
   unset BOOKWORMS_ROOT
   return 1 2>/dev/null || exit 1
 fi
-if [[ -z "${JAVA_HOME:-}" && -d '/Applications/Android Studio.app/Contents/jbr/Contents/Home' ]]; then
-  export JAVA_HOME='/Applications/Android Studio.app/Contents/jbr/Contents/Home'
+# android_env.py owns the toolchain lookup, so every script and this shell resolve the same paths.
+if ! bookworms_exports="$(python3 "$BOOKWORMS_ROOT/scripts/android_env.py" --exports)"; then
+  echo "android-env.sh: Python 3 could not resolve the Android toolchain" >&2
+  unset BOOKWORMS_ROOT bookworms_exports
+  return 1 2>/dev/null || exit 1
 fi
-export ANDROID_HOME="${ANDROID_HOME:-$BOOKWORMS_ROOT/.local/sdk}"
-export GRADLE_USER_HOME="${GRADLE_USER_HOME:-$BOOKWORMS_ROOT/.local/gradle}"
-export PATH="${JAVA_HOME:+$JAVA_HOME/bin:}$ANDROID_HOME/platform-tools:$PATH"
+eval "$bookworms_exports"
+unset bookworms_exports

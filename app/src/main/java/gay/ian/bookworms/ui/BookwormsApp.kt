@@ -78,37 +78,20 @@ import java.time.LocalDate
 
 internal val LocalMotionEnabled = staticCompositionLocalOf { true }
 
-internal data class DisplayCollections(
-    val shelf: List<Book> = emptyList(),
-    val mine: List<RatedBook> = emptyList(),
-    val theirs: List<RatedBook> = emptyList(),
-    val shared: List<SharedRead> = emptyList(),
-    /** Year in Review statistics for every year with a finished book, most recent first; empty while neither the drawer nor ambient mode uses the view. */
-    val years: List<YearInReview> = emptyList(),
-    /** Friends' Picks in ranked order; empty while neither the drawer nor ambient mode uses the view. */
-    val picks: List<FriendPick> = emptyList(),
-    /** Up to [ON_THIS_DAY_LIMIT] books finished on this date in earlier years; empty unless ambient mode shows My Shelf. */
-    val onThisDay: List<Book> = emptyList(),
-    /** The year of the date [onThisDay] was chosen for, for "years ago" labels. */
-    val onThisDayYear: Int = 0,
-    /** The filter [shelf] was selected with. */
-    val shelfFilter: ShelfFilter? = null,
-    /** The preferences these collections were prepared with; views compare them to show pending choices. */
-    val preferences: Preferences? = null,
-    val preparedFor: Any? = null,
-) {
-    internal fun canDisplayAmbient(preferences: Preferences, social: SocialSnapshot?): Boolean =
-        preferences.ambientDestinations.any { target ->
-            when (target) {
-                Destination.SHELF -> shelf.isNotEmpty()
-                Destination.YEAR_IN_REVIEW -> years.isNotEmpty()
-                Destination.FOLLOWING -> !social?.activities.isNullOrEmpty()
-                Destination.COMPARISON -> mine.isNotEmpty() || theirs.isNotEmpty()
-                Destination.SHARED -> shared.isNotEmpty()
-                Destination.FRIENDS_PICKS -> picks.isNotEmpty()
-                Destination.AMBIENT, Destination.SETTINGS -> false
-            }
-        }
+/** Collections from [rememberDisplayCollections]; `ready` once they match its latest inputs. */
+internal data class PreparedCollections(val data: DisplayCollections, val ready: Boolean)
+
+/**
+ * Prepares [displayCollections] on [Dispatchers.Default] whenever the library, preferences, `today`,
+ * or `shelfFilter` change. The previous collections stay in place until the new ones are ready.
+ */
+@Composable
+internal fun rememberDisplayCollections(state: LibraryState, today: LocalDate, shelfFilter: ShelfFilter? = null): PreparedCollections {
+    val inputs = remember(state.books, state.social, state.preferences, today, shelfFilter) { Any() }
+    val prepared by produceState(DisplayCollections() to null as Any?, inputs) {
+        value = withContext(Dispatchers.Default) { state.displayCollections(today, shelfFilter) } to inputs
+    }
+    return PreparedCollections(prepared.first, prepared.second === inputs)
 }
 
 /**
@@ -140,6 +123,9 @@ fun BookwormsApp(repository: LibraryRepository, artwork: ArtworkRepository, hard
     // The cover whose Select opened the details, and its pinned lazy item. They are not saved: after
     // recreation, closing enters the view.
     var detailsOrigin by remember { mutableStateOf<FocusRequester?>(null) }
+    // The details that Back from a filtered shelf reopened and the filter that shelf showed, whose
+    // button takes focus there; cleared with the origin.
+    var filterReturn by remember { mutableStateOf<Pair<Book, ShelfFilter>?>(null) }
     val originPin = remember { arrayOfNulls<PinnableContainer.PinnedHandle>(1) }
     val recordOrigin = remember {
         { cover: FocusRequester, item: PinnableContainer? ->
@@ -152,6 +138,7 @@ fun BookwormsApp(repository: LibraryRepository, artwork: ArtworkRepository, hard
         originPin[0]?.release()
         originPin[0] = null
         detailsOrigin = null
+        filterReturn = null
     }
     val contentFocus = remember { FocusRequester() }
     // True only while focus returns from details to the view, the one time it may leave the page.
@@ -180,18 +167,15 @@ fun BookwormsApp(repository: LibraryRepository, artwork: ArtworkRepository, hard
     var ambient by remember { mutableStateOf(false) }
     var suppressedKey by remember { mutableStateOf<Key?>(null) }
     val accessibility = LocalAccessibilityPreferences.current ?: rememberAccessibilityPreferences()
-    val input = state
     // Read again when the app returns and when a presentation starts, so a new day is picked up but never changes mid-presentation.
-    var today by remember { mutableStateOf(LocalDate.now()) }
-    val preparation = remember(input.books, input.social, input.preferences, today, shelfFilter) { Any() }
-    val data by produceState(DisplayCollections(), preparation) {
-        value = withContext(Dispatchers.Default) { input.displayCollections(preparation, today, shelfFilter) }
-    }
+    var today by remember { mutableStateOf(currentDate()) }
+    val prepared = rememberDisplayCollections(state, today, shelfFilter)
+    val data = prepared.data
     var shelfChange by remember { mutableStateOf<ShelfChange?>(null) }
     val shelfReady = shelfChange.let { it == null || data.shelfFilter == it.filter }
-    val canDisplay = !state.isRefreshing && !state.isPreparingArtwork && !state.isLoading && data.canDisplayAmbient(state.preferences, state.social)
+    val canDisplay = !state.isRefreshing && !state.isPreparingArtwork && !state.isLoading && data.ambientViews(state.preferences, state.social).isNotEmpty()
     ReportDrawnWhen {
-        !state.isLoading && data.preparedFor === preparation
+        !state.isLoading && prepared.ready
     }
     fun stopDisplay() {
         // ON_STOP can pause recomposition, so release the window request synchronously.
@@ -203,7 +187,7 @@ fun BookwormsApp(repository: LibraryRepository, artwork: ArtworkRepository, hard
         var observedStart = false
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
-                Lifecycle.Event.ON_START -> { observedStart = true; today = LocalDate.now(); model.foreground() }
+                Lifecycle.Event.ON_START -> { observedStart = true; today = currentDate(); model.foreground() }
                 Lifecycle.Event.ON_STOP -> stopDisplay()
                 else -> Unit
             }
@@ -212,17 +196,16 @@ fun BookwormsApp(repository: LibraryRepository, artwork: ArtworkRepository, hard
         if (!observedStart && lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) model.foreground()
         onDispose { lifecycle.removeObserver(observer); model.display(false) }
     }
+    // TalkBack stops the presentation, which releases the screen-on request below.
     LaunchedEffect(accessibility.talkBack) { if (accessibility.talkBack) stopDisplay() }
-    DisposableEffect(ambient, accessibility.animations, accessibility.talkBack) {
+    DisposableEffect(ambient) {
         val window = context.activity()?.window
-        if (ambient && accessibility.animations && !accessibility.talkBack) {
-            window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        }
+        if (ambient) window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         onDispose { window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
     }
     LaunchedEffect(state.preferences.enabledViews) {
         // A hidden view moves to the first one still in the drawer.
-        if (destination != Destination.SETTINGS && destination != Destination.AMBIENT && destination !in state.preferences.enabledViews) destinationName = state.preferences.drawerViews.first().name
+        if (destination in BROWSING_VIEWS && destination !in state.preferences.enabledViews) destinationName = state.preferences.drawerViews.first().name
     }
     BackHandler(enabled = ambient) { stopDisplay() }
     // Back returns to the first drawer view, then leaves the app.
@@ -233,11 +216,13 @@ fun BookwormsApp(repository: LibraryRepository, artwork: ArtworkRepository, hard
     // Back on a shelf that details filtered clears the filter and reopens those details over their view, once.
     BackHandler(enabled = !ambient && details == null && credentials == null && !showWelcome && destination == Destination.SHELF && shelfFilter != null && filterOrigin != null) {
         val (book, view) = filterOrigin ?: return@BackHandler
+        val filter = shelfFilter ?: return@BackHandler
         model.filterShelf(null)
         shelfChange = ShelfChange(null, book)
         destinationName = view.name
         // The view composes again under the details; closing them enters it at `book`.
         clearOrigin()
+        filterReturn = book to filter
         details = book
     }
     val dark = when (state.preferences.appearance) {
@@ -264,9 +249,7 @@ fun BookwormsApp(repository: LibraryRepository, artwork: ArtworkRepository, hard
         inverseSurface = Color(0xFF332D24), inverseOnSurface = Color(0xFFF5F0E8),
     )
     val systemTypography = MaterialTheme.typography
-    val typography = remember(state.preferences.font) {
-        if (state.preferences.font == FontStyle.SERIF) systemTypography.withFamily(FontFamily.Serif) else systemTypography
-    }
+    val typography = remember(state.preferences.font) { systemTypography.forFont(state.preferences.font) }
     MaterialTheme(colorScheme = colors, typography = typography) {
       CompositionLocalProvider(LocalContentColor provides colors.onBackground, LocalMotionEnabled provides accessibility.animations,
           LocalAccessibilityPreferences provides accessibility, LocalShelfColor provides shelfColor(dark, state.preferences.woodBackground),
@@ -293,8 +276,8 @@ fun BookwormsApp(repository: LibraryRepository, artwork: ArtworkRepository, hard
                 var pendingContentFocus by remember { mutableStateOf(false) }
                 var initialFocusPlaced by rememberSaveable { mutableStateOf(false) }
                 val windowFocused = LocalWindowInfo.current.isWindowFocused
-                LaunchedEffect(state.isLoading, windowFocused, data.preparedFor, showWelcome) {
-                    if (!state.isLoading && data.preparedFor === preparation && windowFocused && !initialFocusPlaced && details == null && credentials == null && !showWelcome) {
+                LaunchedEffect(state.isLoading, windowFocused, prepared.ready, showWelcome) {
+                    if (!state.isLoading && prepared.ready && windowFocused && !initialFocusPlaced && details == null && credentials == null && !showWelcome) {
                         withFrameNanos { }
                         contentFocus.requestFocus()
                         initialFocusPlaced = true
@@ -340,7 +323,7 @@ fun BookwormsApp(repository: LibraryRepository, artwork: ArtworkRepository, hard
                                 val owner = state.social?.owner
                                 if (drawerValue == DrawerValue.Open && owner != null) ReaderLabel(owner.name, owner, state, artwork, MaterialTheme.typography.titleMedium, Modifier.padding(start = 12.dp))
                             }
-                            Destination.entries.filter { it == Destination.SETTINGS || it == Destination.AMBIENT || it in state.preferences.enabledViews }.forEach { target ->
+                            (state.preferences.drawerViews + Destination.AMBIENT + Destination.SETTINGS).forEach { target ->
                                 val select = { destinationName = target.name; pendingContentFocus = true }
                                 // While a view change prepares, its old view leaves composition; the drawer must not take
                                 // the dropped focus, or it opens until focus moves to the prepared view.
@@ -370,7 +353,6 @@ fun BookwormsApp(repository: LibraryRepository, artwork: ArtworkRepository, hard
                 ) {
                     // The collapsed rail is 72 dp wide: 56 dp items with 8 dp on each side.
                     Column(Modifier.fillMaxSize().padding(start = 92.dp, end = 40.dp, top = 32.dp, bottom = 32.dp).focusRequester(contentFocus).focusGroup()) {
-                        // Views own their top row; manual refresh lives in Settings → Sources.
                         if (state.sample) {
                             Text("Fictional sample library", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onBackground.copy(alpha = .6f), maxLines = 2, overflow = TextOverflow.Ellipsis)
                             Spacer(Modifier.height(12.dp))
@@ -390,15 +372,17 @@ fun BookwormsApp(repository: LibraryRepository, artwork: ArtworkRepository, hard
                             Destination.YEAR_IN_REVIEW -> YearInReviewScreen(state, data.years, artwork, model, shelfChange?.entry) { details = it }
                             Destination.SHELF -> if (shelfReady) ShelfScreen(state, data.shelf, artwork, data.shelfFilter, shelfChange?.entry,
                                 onClearFilter = { model.filterShelf(null); shelfChange = ShelfChange(null, it) }) { details = it }
-                            Destination.FOLLOWING -> FollowingScreen(state, artwork, model, shelfChange?.entry) { details = it }
+                            Destination.FOLLOWING -> FollowingScreen(state, artwork, shelfChange?.entry) { details = it }
                             Destination.COMPARISON -> ComparisonScreen(state, data, artwork, model, shelfChange?.entry) { details = it }
                             Destination.SHARED -> SharedScreen(state, data.shared, artwork, model, shelfChange?.entry, sorting = data.preferences?.sharedSort != state.preferences.sharedSort) { details = it }
                             Destination.FRIENDS_PICKS -> FriendsPicksScreen(state, data.picks, artwork, shelfChange?.entry) { details = it }
-                            Destination.AMBIENT -> AmbientScreen(state, model, canDisplay, systemTypography) {
-                                if (accessibility.talkBack) model.message("Ambient mode is unavailable while TalkBack is active.")
-                                else { today = LocalDate.now(); model.display(true); ambient = true }
+                            // Settings and the Ambient page keep the system font, so the font choice can be compared against it.
+                            Destination.AMBIENT, Destination.SETTINGS -> MaterialTheme(colorScheme = colors, typography = systemTypography) {
+                                if (destination == Destination.AMBIENT) AmbientScreen(state, model, canDisplay) {
+                                    if (accessibility.talkBack) model.message("Ambient mode is unavailable while TalkBack is active.")
+                                    else { today = currentDate(); model.display(true); ambient = true }
+                                } else SettingsScreen(state, model, busy, onConnect = { credentials = it })
                             }
-                            Destination.SETTINGS -> SettingsScreen(state, model, busy, systemTypography, onConnect = { credentials = it })
                         }
                     }
                 }
@@ -424,23 +408,19 @@ fun BookwormsApp(repository: LibraryRepository, artwork: ArtworkRepository, hard
                     onOpenBook = { details = it },
                     exitAllowed = { leavingDetails[0] },
                     dismiss = ::closeDetails,
+                    focusedFilter = filterReturn?.takeIf { it.first == book }?.second,
                 )
             }
             if (showWelcome) {
                 LibraryWelcomeDialog(
-                    state = state,
-                    isLibraryReady = !state.isLoading && !state.isPreparingArtwork && !state.isRefreshing && data.preparedFor === preparation && shelfReady,
+                    isLibraryReady = !state.isLoading && !state.isPreparingArtwork && !state.isRefreshing && prepared.ready && shelfReady,
                     model = model,
                     busy = busy,
                     onComplete = {
-                        model.preferences { it.copy(welcomeCompleted = true, signInOffered = true) }
-                        welcomePresented = false
+                        model.preferences { it.copy(welcomeCompleted = true) }
                         welcomeDismissed = true
                     },
-                    onDismiss = {
-                        welcomePresented = false
-                        welcomeDismissed = true
-                    },
+                    onDismiss = { welcomeDismissed = true },
                 )
             }
             credentials?.let { source ->
@@ -454,29 +434,6 @@ fun BookwormsApp(repository: LibraryRepository, artwork: ArtworkRepository, hard
         }
     }
     }
-}
-
-/**
- * Sorts, compares, and intersects the snapshot for display; call off the main thread. `today` chooses
- * the on-this-day books. `shelfFilter` applies before the shelf's sort and limit.
- */
-internal fun LibraryState.displayCollections(preparedFor: Any?, today: LocalDate, shelfFilter: ShelfFilter? = null): DisplayCollections {
-    val theirs = social?.readerBooks?.get(preferences.readerId).orEmpty()
-    return DisplayCollections(
-        LibraryRules.select(shelfFilter?.let { filter -> books.filter(filter::matches) } ?: books, preferences),
-        LibraryRules.comparison(social?.ownBooks.orEmpty(), preferences),
-        LibraryRules.comparison(theirs, preferences),
-        LibraryRules.shared(social?.ownBooks.orEmpty(), theirs, preferences.comparisonCount, preferences.sharedSort),
-        // Year in Review uses every enabled source's books, ignoring the shelf's collection and count.
-        years = if (Destination.YEAR_IN_REVIEW in preferences.activeViews) YearInReview.all(books) else emptyList(),
-        picks = if (Destination.FRIENDS_PICKS in preferences.activeViews) social?.let { LibraryRules.friendPicks(it) }.orEmpty() else emptyList(),
-        // From every enabled source's books, like Year in Review, not the shelf's selection.
-        onThisDay = if (Destination.SHELF in preferences.ambientDestinations) finishedOnThisDay(books, today).take(ON_THIS_DAY_LIMIT) else emptyList(),
-        onThisDayYear = today.year,
-        shelfFilter = shelfFilter,
-        preferences = preferences,
-        preparedFor = preparedFor,
-    )
 }
 
 /**
@@ -547,8 +504,11 @@ internal fun rememberAccessibilityPreferences(): AccessibilityPreferences {
     return AccessibilityPreferences(talkBack, animations)
 }
 
+/** The app's typography for `font`: these styles, in the serif family when the reader chose it. */
+internal fun Typography.forFont(font: FontStyle) = if (font == FontStyle.SERIF) withFamily(FontFamily.Serif) else this
+
 /** Applies one font family to every text style while keeping sizes and weights. */
-internal fun Typography.withFamily(family: FontFamily) = Typography(
+private fun Typography.withFamily(family: FontFamily) = Typography(
     displayLarge = displayLarge.copy(fontFamily = family), displayMedium = displayMedium.copy(fontFamily = family),
     displaySmall = displaySmall.copy(fontFamily = family), headlineLarge = headlineLarge.copy(fontFamily = family),
     headlineMedium = headlineMedium.copy(fontFamily = family), headlineSmall = headlineSmall.copy(fontFamily = family),

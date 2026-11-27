@@ -12,6 +12,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.IOException
 import java.security.KeyStore
 import javax.crypto.AEADBadTagException
 import javax.crypto.Cipher
@@ -25,9 +26,9 @@ class KeystoreCredentialRepository(context: Context) : CredentialRepository {
     private val lock = Mutex()
     private fun alias(source: Source) = "bookworms.credentials.v1." + source.name.lowercase()
     private fun file(source: Source) = AtomicFile(File(directory, source.name.lowercase() + ".vault"))
+    private fun keyStore() = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
     private fun key(source: Source, create: Boolean): SecretKey? {
-        val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
-        (store.getKey(alias(source), null) as? SecretKey)?.let { return it }
+        (keyStore().getKey(alias(source), null) as? SecretKey)?.let { return it }
         if (!create) return null
         return KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore").run {
             init(KeyGenParameterSpec.Builder(alias(source), KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
@@ -57,21 +58,27 @@ class KeystoreCredentialRepository(context: Context) : CredentialRepository {
         if (!target.baseFile.exists()) return null
         val bytes = target.readFully()
         val secretKey = if (bytes.size in 30..16_384 && bytes[0].toInt() == 1) key(source, false) else null
-        if (secretKey == null) return discard(source)
+        if (secretKey == null) { delete(source); return null }
         return try {
             Cipher.getInstance("AES/GCM/NoPadding").run {
                 init(Cipher.DECRYPT_MODE, secretKey, GCMParameterSpec(128, bytes.copyOfRange(1, 13)))
                 updateAAD(source.name.toByteArray(Charsets.UTF_8))
                 doFinal(bytes.copyOfRange(13, bytes.size)).toString(Charsets.UTF_8)
             }
-        } catch (_: KeyPermanentlyInvalidatedException) { discard(source) }
-        catch (_: AEADBadTagException) { discard(source) }
+        } catch (_: KeyPermanentlyInvalidatedException) { delete(source); null }
+        catch (_: AEADBadTagException) { delete(source); null }
     }
 
-    private fun discard(source: Source): String? {
-        file(source).delete()
-        runCatching { KeyStore.getInstance("AndroidKeyStore").apply { load(null); deleteEntry(alias(source)) } }
-        return null
+    /**
+     * Deletes the ciphertext, then its key; call with [lock] held. Throws when the file is still
+     * there afterward, because the secret is then still saved. Without the file the secret is gone,
+     * so a key that fails to delete doesn't fail Disconnect: the next save reuses it.
+     */
+    private fun delete(source: Source) {
+        val target = file(source)
+        target.delete()
+        if (target.baseFile.exists()) throw IOException("The saved credential could not be deleted.")
+        runCatching { keyStore().deleteEntry(alias(source)) }
     }
 
     private fun save(source: Source, secret: String) {
@@ -88,10 +95,6 @@ class KeystoreCredentialRepository(context: Context) : CredentialRepository {
     }
 
     override suspend fun remove(source: Source) = withContext(Dispatchers.IO) {
-        lock.withLock {
-            file(source).delete()
-            KeyStore.getInstance("AndroidKeyStore").apply { load(null); deleteEntry(alias(source)) }
-            Unit
-        }
+        lock.withLock { delete(source) }
     }
 }

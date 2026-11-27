@@ -42,8 +42,6 @@ class HouseOfLeavesTest {
         for (ground in listOf(HouseOfLeaves.DARK_GROUND, Color(0xFF151411), Color(0xFFC4AB8A), Color(0xFFE0D6C8), Color(0xFF24231F))) {
             val lettering = HouseOfLeaves.lettering(ground)
             assertTrue("Passes on $ground", HouseOfLeaves.passes(lettering.blue, ground))
-            assertTrue(HouseOfLeaves.contrast(lettering.blue, ground) >= 4.5)
-            assertTrue(kotlin.math.abs(HouseOfLeaves.apca(lettering.blue, ground)) >= 60)
             assertNotEquals("Still blue, not the plain ink, on $ground", lettering.blue, if (lettering.glows) Color.Black else Color.White)
             assertTrue("Blue stays the strongest channel", lettering.blue.blue > lettering.blue.red && lettering.blue.blue > lettering.blue.green)
         }

@@ -4,8 +4,11 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+try:
+    import fcntl
+except ImportError:
+    fcntl = None
 import datetime as dt
-import fcntl
 import hashlib
 import json
 import os
@@ -21,6 +24,7 @@ import sys
 import time
 import uuid
 
+from android_env import toolchain_env
 from local_test_report import write_reports
 from local_test_validation import ValidationError, discover_tests, validate_captures, validate_junit
 from private_fixture import PrivateFixtureError, load_private_fixture
@@ -80,7 +84,12 @@ def validate_matrix(config, abi, ui):
             raise Blocked("Invalid TV system image package")
         if f";android-{runtime['api']};" not in image:
             raise Blocked("Image package and requested API disagree")
-        runtime.update(abi=abi, image=image.format(abi=abi), status="pending", screenshots=[])
+        # A host ABI with no image at this API, such as x86_64 at API 31, names the image ABI to use.
+        overrides = runtime.pop("abiOverrides", {})
+        if not isinstance(overrides, dict) or not all(isinstance(value, str) and re.fullmatch(r"[a-z0-9_-]+", value) for value in overrides.values()):
+            raise Blocked(f"Invalid runtime abiOverrides: {key}")
+        runtime_abi = overrides.get(abi, abi)
+        runtime.update(abi=runtime_abi, image=image.format(abi=runtime_abi), status="pending", screenshots=[])
         runtime["label"] = str(runtime.get("label", key))
         runtime["resolution"] = f"{runtime['width']}×{runtime['height']}"
         result.append(runtime)
@@ -103,21 +112,56 @@ def available_port_pair():
     raise Blocked("No free emulator port pair. Close an unused emulator and retry.")
 
 
+GOOGLE_TV_LAUNCHER = "com.google.android.apps.tv.launcherx"
+
+
 def stop_process(process):
     """Only terminate the process group that this runner created."""
     if process.poll() is None:
-        os.killpg(process.pid, signal.SIGTERM)
-        try:
-            process.wait(timeout=15)
-        except subprocess.TimeoutExpired:
-            os.killpg(process.pid, signal.SIGKILL)
-            process.wait(timeout=10)
+        if sys.platform == "win32":
+            subprocess.run(["taskkill", "/F", "/T", "/PID", str(process.pid)],
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            try:
+                process.wait(timeout=15)
+            except subprocess.TimeoutExpired:
+                pass
+        else:
+            os.killpg(process.pid, signal.SIGTERM)
+            try:
+                process.wait(timeout=15)
+            except subprocess.TimeoutExpired:
+                os.killpg(process.pid, signal.SIGKILL)
+                process.wait(timeout=10)
+
+
+def win_extended_path(path):
+    if sys.platform == "win32":
+        resolved = str(Path(path).resolve())
+        if not resolved.startswith("\\\\?\\"):
+            return Path("\\\\?\\" + resolved)
+    return Path(path)
+
+
+def safe_copytree(src, dst, **kwargs):
+    shutil.copytree(win_extended_path(src), win_extended_path(dst), **kwargs)
 
 
 def remove_generated(path):
     # Callers only pass fixed build-result paths or this run's disposable AVD directory.
-    if path.exists():
-        shutil.rmtree(path)
+    if not path.exists():
+        return
+    target = win_extended_path(path)
+    # Windows can hold a file briefly after the emulator or Gradle exits, so it retries; elsewhere a
+    # failure is real and reported at once.
+    attempts = 10 if sys.platform == "win32" else 1
+    for attempt in range(attempts):
+        try:
+            shutil.rmtree(target)
+            return
+        except OSError:
+            if attempt == attempts - 1:
+                raise
+            time.sleep(0.5)
 
 
 class Run:
@@ -131,22 +175,21 @@ class Run:
         self.output = ROOT / ".local/test-runs" / self.run_id
         self.output.mkdir(parents=True)
         (self.output / "logs").mkdir()
-        self.env = dict(os.environ)
-        self.env.setdefault("ANDROID_HOME", str(ROOT / ".local/sdk"))
-        self.env.setdefault("GRADLE_USER_HOME", str(ROOT / ".local/gradle"))
-        studio_java = Path("/Applications/Android Studio.app/Contents/jbr/Contents/Home")
-        if studio_java.exists():
-            self.env.setdefault("JAVA_HOME", str(studio_java))
-        if self.env.get("JAVA_HOME"):
-            self.env["PATH"] = self.env["JAVA_HOME"] + "/bin:" + self.env["PATH"]
+        self.env = toolchain_env(root=ROOT)
         # Target the local ADB server and our serial, never an inherited physical-TV target.
         for key in ("ANDROID_SERIAL", "ADB_SERVER_SOCKET", "ANDROID_ADB_SERVER_ADDRESS"):
             self.env.pop(key, None)
         self.env["ANDROID_ADB_SERVER_PORT"] = "5037"
         self.sdk = Path(self.env["ANDROID_HOME"]).resolve()
-        self.adb = str(self.sdk / "platform-tools/adb")
-        self.emulator = str(self.sdk / "emulator/emulator")
-        self.avdmanager = str(self.sdk / "cmdline-tools/latest/bin/avdmanager")
+        def find_tool(relative):
+            for suffix in ("", ".exe", ".bat", ".cmd"):
+                target = self.sdk / f"{relative}{suffix}"
+                if target.is_file():
+                    return str(target)
+            return str(self.sdk / relative)
+        self.adb = find_tool("platform-tools/adb")
+        self.emulator = find_tool("emulator/emulator")
+        self.avdmanager = find_tool("cmdline-tools/latest/bin/avdmanager")
         self.avd_home = self.output / "avds"
         self.avd_home.mkdir()
         self.env["ANDROID_AVD_HOME"] = str(self.avd_home)
@@ -161,18 +204,24 @@ class Run:
 
     def save(self):
         temporary = self.output / "report.json.tmp"
-        temporary.write_text(json.dumps(self.report, indent=2) + "\n")
+        temporary.write_text(json.dumps(self.report, indent=2) + "\n", encoding="utf-8")
         temporary.replace(self.output / "report.json")
         write_reports(self.report, self.output)
 
     def command(self, command, log, timeout=120, env=None, input_text=None):
         path = self.output / log
         path.parent.mkdir(parents=True, exist_ok=True)
-        with path.open("a") as stream:
-            stream.write("$ " + shlex.join(map(str, command)) + "\n")
+        cmd = list(map(str, command))
+        if sys.platform == "win32":
+            if cmd[0] == "./gradlew":
+                cmd[0] = str(ROOT / "gradlew.bat")
+            if cmd[0].lower().endswith(".bat") or cmd[0].lower().endswith(".cmd"):
+                cmd = ["cmd.exe", "/c", *cmd]
+        with path.open("a", encoding="utf-8") as stream:
+            stream.write("$ " + shlex.join(cmd) + "\n")
             stream.flush()
             process = subprocess.Popen(
-                list(map(str, command)), cwd=ROOT, env=env or self.env,
+                cmd, cwd=ROOT, env=env or self.env,
                 stdin=subprocess.PIPE if input_text is not None else subprocess.DEVNULL,
                 stdout=stream, stderr=subprocess.STDOUT, text=True, start_new_session=True,
             )
@@ -217,7 +266,7 @@ class Run:
             try:
                 if pointer.is_symlink():
                     raise PrivateFixtureError("Private fixture pointer must not be a symbolic link")
-                name = pointer.read_text().strip()
+                name = pointer.read_text(encoding="utf-8").strip()
                 if not re.fullmatch(r"snapshot-[A-Za-z0-9_-]+", name):
                     raise PrivateFixtureError("Invalid private snapshot pointer")
                 original = storage / name
@@ -225,7 +274,7 @@ class Run:
                 destination = storage / ("run-" + self.run_id)
                 destination.mkdir(mode=0o700)
                 self.private_fixture = destination  # Cleanup only a directory reserved by this run.
-                shutil.copytree(original, self.private_fixture, dirs_exist_ok=True)
+                safe_copytree(original, self.private_fixture, dirs_exist_ok=True)
                 copied = load_private_fixture(self.private_fixture, ROOT)
                 if copied != summary:
                     raise PrivateFixtureError("Private snapshot changed while copying")
@@ -235,7 +284,7 @@ class Run:
         abi = {"arm64": "arm64-v8a", "aarch64": "arm64-v8a", "x86_64": "x86_64", "AMD64": "x86_64"}.get(platform.machine())
         if not abi:
             raise Blocked(f"Unsupported emulator host architecture: {platform.machine()}")
-        config = json.loads((ROOT / "TestPlans/runtime-matrix.json").read_text())
+        config = json.loads((ROOT / "TestPlans/runtime-matrix.json").read_text(encoding="utf-8"))
         runtimes = validate_matrix(config, abi, self.args.ui)
         for tool in (self.adb, self.emulator, self.avdmanager):
             if not Path(tool).is_file():
@@ -244,9 +293,6 @@ class Run:
             image = self.sdk.joinpath(*runtime["image"].split(";"))
             if not (image / "package.xml").is_file():
                 raise Blocked(f"Missing {runtime['image']}. Install with sdkmanager {shlex.quote(runtime['image'])}; no runtime substitution is permitted.")
-            runtime["resolution"] = f"{runtime['width']}×{runtime['height']}"
-            runtime["status"] = "pending"
-            runtime["screenshots"] = []
         self.report["runtimes"] = runtimes
         self.save()
         return runtimes
@@ -269,10 +315,10 @@ class Run:
                 self.command(["./gradlew", "--console=plain", *tasks], "logs/build.log", timeout=1200)
             finally:
                 if not self.args.ui and results.exists():
-                    shutil.copytree(results, self.output / "jvm-results")
+                    safe_copytree(results, self.output / "jvm-results")
                     html_report = ROOT / "app/build/reports/tests/testDebugUnitTest"
                     if html_report.exists():
-                        shutil.copytree(html_report, self.output / "jvm-report")
+                        safe_copytree(html_report, self.output / "jvm-report")
             if not self.args.ui:
                 step["tests"] = validate_junit(self.output / "jvm-results", discover_tests(ROOT / "app/src/test"))
                 for name in ("lint-results-debug.html", "lint-results-debug.xml", "lint-results-release.html", "lint-results-release.xml"):
@@ -342,6 +388,11 @@ class Run:
                     ("system", "screen_off_timeout", "1800000"),
                 ]:
                     self.adb_text(serial, "shell", "settings", "put", namespace, setting, value)
+                # Google TV's launcher still offers "Set up Google TV" on an unsigned device and can
+                # open that prompt over a test, taking its remote keys. Instrumentation never needs
+                # the home screen, so turn the launcher off on this run's own disposable emulator.
+                if "package:" + GOOGLE_TV_LAUNCHER in self.adb_text(serial, "shell", "pm", "list", "packages", GOOGLE_TV_LAUNCHER).splitlines():
+                    self.adb_text(serial, "shell", "pm", "disable-user", "--user", "0", GOOGLE_TV_LAUNCHER)
                 self.adb_text(serial, "shell", "input", "keyevent", "KEYCODE_WAKEUP")
                 self.adb_text(serial, "shell", "wm", "dismiss-keyguard")
             test_results = ROOT / "app/build/outputs/androidTest-results/connected/debug"
@@ -371,17 +422,17 @@ class Run:
                     command_error = error
                 finally:
                     if test_results.exists():
-                        shutil.copytree(test_results, self.output / key / "test-results", dirs_exist_ok=True)
+                        safe_copytree(test_results, self.output / key / "test-results", dirs_exist_ok=True)
                         runtime.setdefault("artifacts", []).append({"file": f"{key}/test-results/", "label": "JUnit results and per-test logs"})
                     html_report = ROOT / "app/build/reports/androidTests/connected/debug"
                     if (html_report / "index.html").exists():
-                        shutil.copytree(html_report, self.output / key / "android-test-report", dirs_exist_ok=True)
+                        safe_copytree(html_report, self.output / key / "android-test-report", dirs_exist_ok=True)
                         runtime.setdefault("artifacts", []).append({"file": f"{key}/android-test-report/index.html", "label": "Android test report"})
                     # A failed test must not discard a fresh, completed screenshot gallery.
                     try:
                         captures = self.output / key / "screenshots"
                         self.command([self.adb, "-s", serial, "pull", f"/sdcard/bookworms-ui-review/{self.run_id}/api-{runtime['api']}", captures], f"logs/{key}-tests.log")
-                        names = json.loads((ROOT / "scripts" / ("private-review-captures.json" if self.private else "ui-review-captures.json")).read_text())
+                        names = json.loads((ROOT / "scripts" / ("private-review-captures.json" if self.private else "ui-review-captures.json")).read_text(encoding="utf-8"))
                         entries = validate_captures(captures, self.run_id, runtime["api"], names)
                         for entry in entries:
                             if (entry["width"], entry["height"]) != (runtime["width"], runtime["height"]):
@@ -447,7 +498,7 @@ class Run:
                     self.report["errors"].append("Could not remove this run's temporary private fixture copy")
             self.report["finishedAt"] = now()
             self.save()
-            (self.output.parent / "latest.txt").write_text(str(self.output) + "\n")
+            (self.output.parent / "latest.txt").write_text(str(self.output) + "\n", encoding="utf-8")
             print(f"\n{self.report['status'].upper()}: {self.output / 'report.html'}", flush=True)
             for error in self.report["errors"]:
                 print(error, file=sys.stderr)
@@ -469,8 +520,12 @@ def main():
     results.mkdir(parents=True, exist_ok=True)
     with (results / ".lock").open("w") as lock:
         try:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
+            if fcntl:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            else:
+                import msvcrt
+                msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+        except (BlockingIOError, OSError):
             print("Another local suite is running. Wait for it to finish; no devices were changed.", file=sys.stderr)
             return 2
         return Run(args).execute()

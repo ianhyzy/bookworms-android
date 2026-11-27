@@ -13,20 +13,36 @@ import java.security.KeyStore
 
 @RunWith(AndroidJUnit4::class)
 class KeystoreCredentialRepositoryTest {
-    @Test fun ciphertextIsDeviceOnlyAndInvalidationRequiresReconnect() = runBlocking {
+    @Test fun ciphertextStaysOutOfBackupsAndAnInvalidatedKeyReadsAsMissing() = runBlocking {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val vault = KeystoreCredentialRepository(context)
         val fixture = "fictional-test-credential"
         try {
             vault.write(Source.HARDCOVER, fixture)
             assertEquals(fixture, vault.read(Source.HARDCOVER))
-            val disk = File(context.noBackupFilesDir, "credentials/hardcover.vault").readBytes()
-            assertFalse(disk.toString(Charsets.UTF_8).contains(fixture))
+            // Android never backs up noBackupFilesDir, so the ciphertext can't reach another device.
+            val file = File(context.noBackupFilesDir, "credentials/hardcover.vault")
+            assertTrue(file.isFile)
+            assertFalse(file.readBytes().toString(Charsets.UTF_8).contains(fixture))
             KeyStore.getInstance("AndroidKeyStore").apply { load(null); deleteEntry("bookworms.credentials.v1.hardcover") }
             assertNull(vault.read(Source.HARDCOVER))
             vault.write(Source.HARDCOVER, fixture)
             assertEquals(fixture, vault.read(Source.HARDCOVER))
         } finally { vault.remove(Source.HARDCOVER) }
+    }
+
+    @Test fun removeFailsWhileTheVaultFileRemains() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val vault = KeystoreCredentialRepository(context)
+        // A non-empty directory in the vault file's place can't be deleted.
+        val blocked = File(context.noBackupFilesDir, "credentials/cwa.vault")
+        try {
+            File(blocked, "fixture").apply { parentFile!!.mkdirs(); writeText("fictional") }
+            try { vault.remove(Source.CWA); fail("Expected remove to fail while the file remains") }
+            catch (_: java.io.IOException) { }
+            assertTrue(blocked.exists())
+        } finally { blocked.deleteRecursively() }
+        vault.remove(Source.CWA)
     }
 
     @Test fun replaceSavesOnlyOverTheExpectedSecret() = runBlocking {

@@ -9,6 +9,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+from symlink_support import symlink_or_skip
 from private_fixture import PrivateFixtureError, assert_private_git_paths, load_private_fixture
 
 
@@ -64,11 +65,6 @@ class PrivateFixtureTests(unittest.TestCase):
         self.cover.unlink()
         self.write()
         self.assertEqual(self.load()["artworkCount"], 0)
-
-    def test_snapshot_without_series_is_valid(self):
-        del self.fixture["series"]
-        self.write()
-        self.assertEqual(self.load()["series"], 0)
 
     def test_rejects_invalid_series(self):
         for change in ({"id": 0}, {"id": True}, {"name": " "}, {"name": None}, {"books": None},
@@ -152,14 +148,14 @@ class PrivateFixtureTests(unittest.TestCase):
 
     def test_rejects_symlinked_fixture_folder(self):
         alias = self.folder.parent / "alias"
-        alias.symlink_to(self.folder, target_is_directory=True)
+        symlink_or_skip(self, alias, self.folder, target_is_directory=True)
         with self.assertRaisesRegex(PrivateFixtureError, "symbolic"):
             load_private_fixture(alias, self.root)
 
     def test_rejects_symlinked_cover(self):
         original = self.folder.parent / "external.image"
         self.cover.rename(original)
-        self.cover.symlink_to(original)
+        symlink_or_skip(self, self.cover, original)
         with self.assertRaisesRegex(PrivateFixtureError, "symbolic"):
             self.load()
 
@@ -167,7 +163,7 @@ class PrivateFixtureTests(unittest.TestCase):
         manifest = self.folder / "fixture.json"
         external = self.folder.parent / "external.json"
         manifest.rename(external)
-        manifest.symlink_to(external)
+        symlink_or_skip(self, manifest, external)
         with self.assertRaisesRegex(PrivateFixtureError, "symbolic"):
             self.load()
 
@@ -175,7 +171,7 @@ class PrivateFixtureTests(unittest.TestCase):
         private = self.root / ".local/private-hardcover"
         renamed = self.root / ".local/actual-private"
         private.rename(renamed)
-        private.symlink_to(renamed, target_is_directory=True)
+        symlink_or_skip(self, private, renamed, target_is_directory=True)
         with self.assertRaisesRegex(PrivateFixtureError, "symbolic"):
             self.load()
 
@@ -183,6 +179,18 @@ class PrivateFixtureTests(unittest.TestCase):
         self.fixture["artwork"]["https://example.invalid/cover.png"] = "../outside.image"
         self.write()
         with self.assertRaisesRegex(PrivateFixtureError, "basenames"):
+            self.load()
+
+    def test_rejects_missing_series(self):
+        del self.fixture["series"]
+        self.write()
+        with self.assertRaisesRegex(PrivateFixtureError, "series"):
+            self.load()
+
+    def test_rejects_more_covers_than_the_emulator_loads(self):
+        self.fixture["artwork"] = {f"https://example.invalid/{index}.png": self.cover.name for index in range(201)}
+        self.write()
+        with self.assertRaisesRegex(PrivateFixtureError, "more than 200 covers"):
             self.load()
 
     def test_rejects_missing_cover(self):

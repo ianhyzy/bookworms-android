@@ -5,6 +5,8 @@ import gay.ian.bookworms.domain.HardcoverLogin
 import gay.ian.bookworms.domain.Source
 import gay.ian.bookworms.domain.SourceFailure
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.launch
@@ -21,12 +23,17 @@ class HardcoverSessionTest {
     /** Each exchange waits for this gate when set, so tests control when Hardcover answers. */
     private var gate: CompletableDeferred<Unit>? = null
     private var failure: SourceFailure? = null
+    private val revoked = mutableListOf<String>()
+    private var revocationFailure: Exception? = null
     private val session = HardcoverSession(vault, { refresh ->
         spent += refresh
         gate?.await()
         failure?.let { throw it }
         HardcoverLogin("fixture-access-${spent.size + 1}", "fixture-refresh-${spent.size + 1}", time + 7 * day)
-    }, now = { time })
+    }, now = { time }, revoke = { refresh ->
+        revoked += refresh
+        revocationFailure?.let { throw it }
+    }, scope = CoroutineScope(Dispatchers.Unconfined))
 
     private fun saveLink(expiresIn: Long = 7 * day) =
         vault.values.put(Source.HARDCOVER, HardcoverLogin("fixture-access-1", "fixture-refresh-1", time + expiresIn).encoded())
@@ -44,6 +51,29 @@ class HardcoverSessionTest {
         assertEquals("fixture-access-2", session.token())
         assertEquals(listOf("fixture-refresh-1"), spent)
         assertEquals(HardcoverLogin("fixture-access-2", "fixture-refresh-2", time + 7 * day), saved())
+    }
+
+    @Test fun `a login renews a day before it expires or halfway through a short one`() = runTest {
+        fun saveIssued(lifetime: Long) = vault.values.put(Source.HARDCOVER, HardcoverLogin("fixture-access-1", "fixture-refresh-1", time + lifetime, issuedAt = time).encoded())
+        saveIssued(7 * day)
+        time += 6 * day - 1
+        assertEquals("fixture-access-1", session.token())
+        time += 1
+        assertEquals("fixture-access-2", session.token())
+        // A token that lasts a day renews after half of it, not at once.
+        saveIssued(day)
+        time += day / 2 - 1
+        assertEquals("fixture-access-1", session.token())
+        time += 1
+        assertEquals("fixture-access-3", session.token())
+        assertEquals(listOf("fixture-refresh-1", "fixture-refresh-1"), spent)
+    }
+
+    @Test fun `a login saved without its issue time renews a day before it expires`() = runTest {
+        saveLink(expiresIn = day + 1)
+        assertEquals("fixture-access-1", session.token())
+        time += 1
+        assertEquals("fixture-access-2", session.token())
     }
 
     @Test fun `personal access tokens and older links are never renewed`() = runTest {
@@ -64,6 +94,22 @@ class HardcoverSessionTest {
         assertEquals(listOf("fixture-refresh-1"), spent)
     }
 
+    @Test fun `a sync's first token maps to the newest one after two renewals`() = runTest {
+        saveLink()
+        assertEquals("fixture-access-2", session.renew("fixture-access-1"))
+        assertEquals("fixture-access-3", session.renew("fixture-access-2"))
+        assertEquals("fixture-access-3", session.latest("fixture-access-1"))
+        assertEquals("fixture-access-3", session.renew("fixture-access-1"))
+        assertEquals(listOf("fixture-refresh-1", "fixture-refresh-2"), spent)
+    }
+
+    @Test fun `a new connection's login doesn't answer for the previous login's tokens`() = runTest {
+        saveLink()
+        assertEquals("fixture-access-2", session.renew("fixture-access-1"))
+        vault.values[Source.HARDCOVER] = HardcoverLogin("fixture-new-access", "fixture-new-refresh", time + 7 * day).encoded()
+        assertNull(session.renew("fixture-access-1"))
+    }
+
     @Test fun `a token from another login is never answered with the saved one`() = runTest {
         saveLink()
         assertNull("A new connection's rejected token must not fall back to the saved account", session.renew("fixture-new-account"))
@@ -79,6 +125,17 @@ class HardcoverSessionTest {
         gate!!.complete(Unit)
         assertNull(renewal.await())
         assertNull(vault.values[Source.HARDCOVER])
+        assertEquals("Nothing keeps the rotated login, so it is ended at Hardcover", listOf("fixture-refresh-2"), revoked)
+    }
+
+    @Test fun `a saved renewal revokes nothing and a failed revocation is ignored`() = runTest {
+        saveLink(expiresIn = day)
+        assertEquals("fixture-access-2", session.token())
+        assertTrue(revoked.isEmpty())
+        revocationFailure = SourceFailure(SourceFailure.Kind.NETWORK, "Offline")
+        session.revokeLater("fixture-refresh-2")
+        assertEquals(listOf("fixture-refresh-2"), revoked)
+        assertEquals("fixture-access-2", saved()?.accessToken)
     }
 
     @Test fun `a cancelled sync still saves the login Hardcover rotated`() = runTest {
@@ -119,5 +176,6 @@ class HardcoverSessionTest {
         override suspend fun read(source: Source) = values[source]
         override suspend fun write(source: Source, secret: String) { values[source] = secret }
         override suspend fun remove(source: Source) { values.remove(source) }
+        override suspend fun replace(source: Source, expected: String, secret: String) = (values[source] == expected).also { if (it) values[source] = secret }
     }
 }

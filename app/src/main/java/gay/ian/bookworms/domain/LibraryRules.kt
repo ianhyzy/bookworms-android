@@ -1,18 +1,38 @@
 package gay.ian.bookworms.domain
 
+import java.text.CollationKey
+import java.text.Collator
 import java.text.Normalizer
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
 import java.time.Year
 import java.util.Locale
 import kotlin.math.abs
 
-/** Prepares collections outside composition and preserves unknown values at the end of either order. */
+/**
+ * Prepares collections outside composition and preserves unknown values at the end of either order.
+ * Counts and limits are used as given: preferences arrive validated ([Preferences.validated]), and
+ * other limits are the rules' own constants.
+ */
 object LibraryRules {
+    /**
+     * Books from every snapshot, one per Hardcover ID. Hardcover books never merge with each other,
+     * even with the same title and author, because Hardcover can list one real book under two IDs
+     * and cleaning that up isn't the app's job. A CWA book has no Hardcover ID, so it joins the first
+     * Hardcover book with its normalized title and author ([matchingKey]), else stands alone.
+     * Hardcover supplies reading metadata; CWA adds ownership without replacing it.
+     */
     fun merge(snapshots: List<SourceSnapshot>): List<Book> {
         val merged = linkedMapOf<String, Book>()
+        val hardcoverKeys = hashMapOf<String, String>()
         snapshots.sortedBy { if (it.source == Source.HARDCOVER) 0 else 1 }.forEach { snapshot ->
             snapshot.books.forEach { original ->
                 val book = original.copy(sources = setOf(snapshot.source))
-                val key = matchingKey(book)
+                val own = "${snapshot.source}:${book.id}"
+                val title = matchingKey(book)
+                val key = if (snapshot.source == Source.HARDCOVER) own.also { if (title != null) hardcoverKeys.putIfAbsent(title, it) }
+                    else title?.let(hardcoverKeys::get) ?: own
                 val existing = merged[key]
                 merged[key] = if (existing == null) book else existing.copy(
                     isOwned = existing.isOwned || book.isOwned,
@@ -40,9 +60,10 @@ object LibraryRules {
     fun select(books: List<Book>, preferences: Preferences): List<Book> {
         val reading = if (preferences.collection == Collection.OWNED) emptyList() else books.filter { it.isReading }
             .sortedWith(compareByDescending<Book> { it.startedDate.orEmpty() }.thenByDescending { it.id }).take(READING_LIMIT)
+        val text = textOrder()
         val sorted = books.filter {
             it !in reading && when (preferences.collection) {
-                Collection.READ -> !it.isReading && (it.isRead || it.finishedDate != null)
+                Collection.READ -> it.isFinished
                 Collection.OWNED -> it.isOwned
                 Collection.ALL -> true
             }
@@ -52,25 +73,23 @@ object LibraryRules {
                 Sort.RATING -> compare(a.personalRating, b.personalRating, true, preferences.reversed)
                 Sort.YEAR -> compare(a.publicationYear, b.publicationYear, true, preferences.reversed)
                 Sort.LENGTH -> compare(a.pageCount, b.pageCount, false, preferences.reversed)
-                Sort.TITLE -> compare(a.title.takeIf { it.isNotBlank() }?.lowercase(Locale.ROOT), b.title.takeIf { it.isNotBlank() }?.lowercase(Locale.ROOT), false, preferences.reversed)
-                Sort.AUTHOR -> compare(knownAuthor(a), knownAuthor(b), false, preferences.reversed)
+                Sort.TITLE -> compare(a.title.takeIf { it.isNotBlank() }, b.title.takeIf { it.isNotBlank() }, false, preferences.reversed, text)
+                Sort.AUTHOR -> compare(a.knownAuthor, b.knownAuthor, false, preferences.reversed, text)
                 Sort.HOT_TAKES -> compare(a.ratingGap, b.ratingGap, true, preferences.reversed)
             }
             if (order != 0) order else a.id.compareTo(b.id)
         }
-        return (reading + sorted).take(preferences.count.coerceIn(1, BOOK_LIMIT))
+        return (reading + sorted).take(preferences.count)
     }
 
+    /** One reader's comparison row: rated or dated books, by [Preferences.comparisonOrder], up to [Preferences.comparisonCount]. */
     fun comparison(books: List<RatedBook>, preferences: Preferences): List<RatedBook> = books
         .filter { if (preferences.comparisonOrder == ComparisonOrder.RATING) it.rating != null else it.readAt != null }
-        .sortedWith { a, b ->
-            val order = if (preferences.comparisonOrder == ComparisonOrder.RATING) compare(a.rating, b.rating, true, false)
+        .sortedWith(Comparator<RatedBook> { a, b ->
+            if (preferences.comparisonOrder == ComparisonOrder.RATING) compare(a.rating, b.rating, true, false)
                 else compare(a.readAt, b.readAt, true, false)
-            if (order != 0) order else {
-                val title = a.book.title.lowercase(Locale.ROOT).compareTo(b.book.title.lowercase(Locale.ROOT))
-                if (title != 0) title else a.book.id.compareTo(b.book.id)
-            }
-        }.take(preferences.comparisonCount.coerceIn(1, BOOK_LIMIT))
+        }.thenBy(textOrder()) { it.book.title }.thenBy { it.book.id })
+        .take(preferences.comparisonCount)
 
     /**
      * Intersect full libraries before limiting; short shelves can miss shared titles.
@@ -86,8 +105,8 @@ object LibraryRules {
             else reviewed.thenByDescending(::gap).thenByDescending(::total)
         return mine.filter { it.rating != null }.distinctBy { it.book.id }.mapNotNull { own ->
             other[own.book.id]?.let { SharedRead(own.book, own, it) }
-        }.sortedWith(ratings.thenBy { it.book.title.lowercase(Locale.ROOT) }.thenBy { it.book.id })
-            .take(limit.coerceIn(1, BOOK_LIMIT))
+        }.sortedWith(ratings.thenBy(textOrder()) { it.book.title }.thenBy { it.book.id })
+            .take(limit)
     }
 
     /** The lowest rating, out of 5, that makes a followed reader a fan of a Friends' Pick. */
@@ -104,51 +123,35 @@ object LibraryRules {
      */
     fun friendPicks(social: SocialSnapshot, limit: Int = BOOK_LIMIT): List<FriendPick> {
         if (social.ownBooksSyncedAt == 0L) return emptyList()
-        val read = social.ownBooks.filter { it.readAt != null || it.book.isRead }.map { it.book.id }.toSet() + social.ignoredBooks
+        val read = social.ownBooks.filter { it.hasRead }.map { it.book.id }.toSet() + social.ignoredBooks
         val following = social.following.associateBy { it.id }
         val ratings = linkedMapOf<Long, MutableMap<Long, Double>>()
         val books = hashMapOf<Long, Book>()
-        fun add(book: Book, reader: Long, rating: Double?) {
-            if (rating == null || rating !in PICK_MINIMUM_RATING..5.0 || reader !in following || book.id in read) return
-            ratings.getOrPut(book.id) { hashMapOf() }[reader] = rating
-            books.putIfAbsent(book.id, book)
-        }
-        social.readerBooks.toSortedMap().forEach { (reader, library) -> library.forEach { add(it.book, reader, it.rating) } }
-        val feedRatings = hashMapOf<Pair<Long, Long>, Double>()
-        val feedBooks = hashMapOf<Long, Book>()
-        social.activities.forEach { activity ->
-            val book = activity.book
-            val rating = activity.rating
-            if (book != null && rating != null) {
-                val key = book.id to activity.reader.id
-                if (key !in feedRatings) {
-                    feedRatings[key] = rating
-                    feedBooks.putIfAbsent(book.id, book)
+        fun rate(book: Book, reader: Long, rating: Double) {
+            if (reader !in following || book.id in read) return
+            if (rating in PICK_MINIMUM_RATING..5.0) {
+                ratings.getOrPut(book.id) { hashMapOf() }[reader] = rating
+                books.putIfAbsent(book.id, book)
+            } else ratings[book.id]?.let { byReader ->
+                byReader.remove(reader)
+                if (byReader.isEmpty()) {
+                    ratings.remove(book.id)
+                    books.remove(book.id)
                 }
             }
         }
-        feedRatings.forEach { (pair, rating) ->
-            val (bookId, readerId) = pair
-            if (readerId in following && bookId !in read) {
-                if (rating in PICK_MINIMUM_RATING..5.0) {
-                    ratings.getOrPut(bookId) { hashMapOf() }[readerId] = rating
-                    books.putIfAbsent(bookId, feedBooks.getValue(bookId))
-                } else {
-                    ratings[bookId]?.let { byReader ->
-                        byReader.remove(readerId)
-                        if (byReader.isEmpty()) {
-                            ratings.remove(bookId)
-                            books.remove(bookId)
-                        }
-                    }
-                }
-            }
+        social.readerBooks.toSortedMap().forEach { (reader, library) ->
+            library.forEach { rated -> rated.rating?.takeIf { it >= PICK_MINIMUM_RATING }?.let { rate(rated.book, reader, it) } }
         }
+        // The feed lists newest first, so each reader's latest rating of a book replaces the library's.
+        social.activities.mapNotNull { activity -> activity.book?.let { book -> activity.rating?.let { Triple(book, activity.reader.id, it) } } }
+            .distinctBy { (book, reader) -> book.id to reader }
+            .forEach { (book, reader, rating) -> rate(book, reader, rating) }
         return ratings.map { (id, byReader) ->
             val fans = byReader.entries.sortedWith(compareByDescending<Map.Entry<Long, Double>> { it.value }.thenBy { it.key })
             FriendPick(books.getValue(id), fans.map { following.getValue(it.key) }, byReader.values.average())
         }.sortedWith(compareByDescending<FriendPick> { it.fans.size }.thenByDescending { it.averageRating }
-            .thenBy { it.book.title.lowercase(Locale.ROOT) }.thenBy { it.book.id }).take(limit.coerceAtLeast(0))
+            .thenBy(textOrder()) { it.book.title }.thenBy { it.book.id }).take(limit)
     }
 
     /**
@@ -164,9 +167,9 @@ object LibraryRules {
         val following = social.following.associateBy { it.id }
         return social.readerBooks.mapNotNull { (id, library) ->
             val reader = following[id] ?: return@mapNotNull null
-            library.firstOrNull { it.book.id == book.id && (it.readAt != null || it.book.isRead) }?.let { FriendRead(reader, it) }
+            library.firstOrNull { it.book.id == book.id && it.hasRead }?.let { FriendRead(reader, it) }
         }.sortedWith(compareByDescending<FriendRead> { it.read.rating ?: -1.0 }
-            .thenBy { it.reader.name.lowercase(Locale.ROOT) }.thenBy { it.reader.id })
+            .thenBy(textOrder()) { it.reader.name }.thenBy { it.reader.id })
     }
 
     /** Up to `limit` followed readers to sync for Friends' Picks: most feed activity first, then following order. */
@@ -188,19 +191,114 @@ object LibraryRules {
         return readers
     }
 
-    private fun knownAuthor(book: Book) = book.author.takeIf { it.isNotBlank() && it != "Unknown author" }?.lowercase(Locale.ROOT)
-    private fun matchingKey(book: Book): String {
-        if (knownAuthor(book) == null || book.title.isBlank()) return "${book.sources.firstOrNull()}:${book.id}"
+    /** The normalized title and author, or `null` when the title is blank or the author unknown. */
+    private fun matchingKey(book: Book): String? {
+        if (book.knownAuthor == null || book.title.isBlank()) return null
         fun normalized(value: String) = Normalizer.normalize(value, Normalizer.Form.NFD)
             .replace(Regex("\\p{M}+"), "").lowercase(Locale.ROOT).trim().replace(Regex("\\s+"), " ")
         return normalized(book.title) + "|" + normalized(book.author)
     }
-    private fun <T : Comparable<T>> compare(a: T?, b: T?, descending: Boolean, reversed: Boolean): Int {
+    /** Orders `a` and `b` by `order`, descending unless `reversed` flips it; a missing value sorts last either way. */
+    private fun <T> compare(a: T?, b: T?, descending: Boolean, reversed: Boolean, order: Comparator<in T>): Int {
         if (a == b) return 0
         if (a == null) return 1
         if (b == null) return -1
-        return if (descending != reversed) b.compareTo(a) else a.compareTo(b)
+        return if (descending != reversed) order.compare(b, a) else order.compare(a, b)
     }
+    private fun <T : Comparable<T>> compare(a: T?, b: T?, descending: Boolean, reversed: Boolean) = compare(a, b, descending, reversed, naturalOrder())
+}
+
+/**
+ * A new comparator for text as readers expect it: by the default locale's alphabet, ignoring
+ * case, with each run of digits by its value, so "Volume 2" sorts before "Volume 10". Shelf title
+ * and author sorts, title tie-breaks, and reader names all use it. Each call makes its own
+ * collator and key cache, because neither is safe to share between threads; the cache builds each
+ * text's collation key once per sort instead of at every comparison.
+ */
+fun textOrder(): Comparator<String> {
+    val collator = Collator.getInstance().apply { strength = Collator.SECONDARY }
+    val keys = hashMapOf<String, CollationKey>()
+    // ponytail: a number longer than 20 digits compares digit by digit; no title or name needs more.
+    fun key(text: String) = keys.getOrPut(text) { collator.getCollationKey(DIGITS.replace(text) { it.value.trimStart('0').padStart(20, '0') }) }
+    return Comparator { a, b -> key(a).compareTo(key(b)) }
+}
+
+private val DIGITS = Regex("\\d+")
+
+/**
+ * What each view shows, prepared from one library state: the browsing views, ambient mode, and the
+ * screensaver read these, and artwork preparation downloads their covers. A view's collection is
+ * empty unless the view is in [Preferences.activeViews].
+ */
+data class DisplayCollections(
+    val shelf: List<Book> = emptyList(),
+    /** The reader's own Compare Shelves row. */
+    val mine: List<RatedBook> = emptyList(),
+    /** The selected followed reader's Compare Shelves row. */
+    val theirs: List<RatedBook> = emptyList(),
+    /** Book Club's shared reads. */
+    val shared: List<SharedRead> = emptyList(),
+    /** Year in Review statistics for every year with a finished book, most recent first. */
+    val years: List<YearInReview> = emptyList(),
+    /** Friends' Picks in ranked order. */
+    val picks: List<FriendPick> = emptyList(),
+    /** Up to [ON_THIS_DAY_LIMIT] books finished on this date in earlier years; empty unless ambient mode shows My Shelf. */
+    val onThisDay: List<Book> = emptyList(),
+    /** The year of the date [onThisDay] was chosen for, for "years ago" labels. */
+    val onThisDayYear: Int = 0,
+    /** The filter [shelf] was selected with. */
+    val shelfFilter: ShelfFilter? = null,
+    /** The preferences these collections were prepared with; views compare them to show pending choices. */
+    val preferences: Preferences? = null,
+) {
+    /**
+     * The views of `preferences`' ambient set that have something to show, in drawer order. Feed
+     * reads `social` directly. Empty disables Start and ends a presentation.
+     */
+    fun ambientViews(preferences: Preferences, social: SocialSnapshot?): List<Destination> =
+        preferences.ambientDestinations.sortedBy { it.ordinal }.filter { view ->
+            when (view) {
+                Destination.SHELF -> shelf.isNotEmpty()
+                Destination.YEAR_IN_REVIEW -> years.isNotEmpty()
+                Destination.FOLLOWING -> !social?.activities.isNullOrEmpty()
+                Destination.COMPARISON -> mine.isNotEmpty() || theirs.isNotEmpty()
+                Destination.SHARED -> shared.isNotEmpty()
+                Destination.FRIENDS_PICKS -> picks.isNotEmpty()
+                Destination.AMBIENT, Destination.SETTINGS -> false
+            }
+        }
+}
+
+/**
+ * The TV's calendar date at `epochMillis` in its time zone: the day on-this-day books are chosen
+ * for, in the views and in artwork preparation alike.
+ */
+fun currentDate(epochMillis: Long = System.currentTimeMillis()): LocalDate = Instant.ofEpochMilli(epochMillis).atZone(ZoneId.systemDefault()).toLocalDate()
+
+/**
+ * Sorts, compares, and intersects the snapshot for display; call off the main thread. Only views in
+ * [Preferences.activeViews] get their collections. `today` chooses the on-this-day books.
+ * `shelfFilter` applies before the shelf's sort and limit.
+ */
+fun LibraryState.displayCollections(today: LocalDate, shelfFilter: ShelfFilter? = null): DisplayCollections {
+    val views = preferences.activeViews
+    val own = social?.ownBooks.orEmpty()
+    val theirs = social?.readerBooks?.get(preferences.readerId).orEmpty()
+    val compares = Destination.COMPARISON in views
+    return DisplayCollections(
+        shelf = LibraryRules.select(shelfFilter?.let { filter -> books.filter(filter::matches) } ?: books, preferences),
+        mine = if (compares) LibraryRules.comparison(own, preferences) else emptyList(),
+        theirs = if (compares) LibraryRules.comparison(theirs, preferences) else emptyList(),
+        shared = if (Destination.SHARED in views) LibraryRules.shared(own, theirs, preferences.comparisonCount, preferences.sharedSort) else emptyList(),
+        // Year in Review uses every enabled source's books, ignoring the shelf's collection and count.
+        years = if (Destination.YEAR_IN_REVIEW in views) YearInReview.all(books) else emptyList(),
+        picks = if (Destination.FRIENDS_PICKS in views) social?.let { LibraryRules.friendPicks(it) }.orEmpty() else emptyList(),
+        // From every enabled source's books, like Year in Review, not the shelf's selection.
+        onThisDay = if (Destination.SHELF in preferences.ambientDestinations) finishedOnThisDay(books, today).take(ON_THIS_DAY_LIMIT) else emptyList(),
+        onThisDayYear = today.year,
+        shelfFilter = shelfFilter,
+        preferences = preferences,
+    )
 }
 
 /** Fictional titles with no account data or network artwork. */
@@ -222,13 +320,19 @@ object SampleLibrary {
         isRead = true, isOwned = index % 2 == 0,
     ) }.map { book -> when (book.id) {
         // Books 1 and 8 start "The Island Cycle"; book 8 is a current audiobook listen with progress.
-        1L -> book.copy(seriesId = 1, seriesPosition = 1.0, publicationYear = 2023)
+        1L -> book.copy(seriesId = 1, seriesPosition = 1.0, seriesSize = 3, publicationYear = 2023)
         // A reread: it also appears in 2025's Year in Review, and details count both reads.
         3L -> book.copy(finishedDates = listOfNotNull(book.finishedDate, "2025-02-11"))
-        8L -> book.copy(seriesId = 1, seriesPosition = 2.0, publicationYear = 2025, format = "Audiobook", audioSeconds = 44_550,
+        8L -> book.copy(seriesId = 1, seriesPosition = 2.0, seriesSize = 3, publicationYear = 2025, format = "Audiobook", audioSeconds = 44_550,
             isRead = false, finishedDate = null, personalRating = null, isReading = true, startedDate = "2026-09-20", progress = 0.42)
         else -> book
-    } }
+    } } + listOf(
+        // Finished only in 2025, before book 3's reread, so 2025's shelf doesn't start with a book 2026 also shows.
+        Book(10, "The Glass Meadow", "Noor Ashby", finishedDate = "2025-01-08", personalRating = 4.0, communityRating = 4.0, ratingsCount = 80,
+            pageCount = 304, format = "Paperback", publicationYear = 2019, genres = listOf("Fantasy"), isRead = true),
+        Book(11, "Tidewater Hours", "Priya Lund", finishedDate = "2025-01-27", personalRating = 3.5, communityRating = 3.8, ratingsCount = 60,
+            pageCount = 272, format = "Ebook", publicationYear = 2021, genres = listOf("Adventure"), isRead = true),
+    )
 
     /** Sample books 1 and 8, then a book the sample reader doesn't own that comes out next year. */
     val series = SeriesInfo(1, "The Island Cycle", listOf(

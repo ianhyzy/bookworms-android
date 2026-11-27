@@ -2,6 +2,8 @@
 
 These instructions apply throughout this independent Bookworms Android/Google TV repository. Follow explicit user instructions when they change the task's scope or requirements. Keep changes inside this repository; the sibling tvOS app and parent workspace are outside its build and Git history.
 
+The owner's standing rules for tests, review, merging, design sign-off, devices, and sessions are in the Standing rules section of the workspace `AGENTS.md` (`~/Developer/BookwormsApps/AGENTS.md`). Read that section before you work in this checkout or in a worktree of it, because a worktree is outside the workspace folder.
+
 ## Start here
 
 Bookworms is a Kotlin and Compose for TV app for Android 12/API 31 and later. Use Android TV components, Android focus/navigation, accessibility, and lifecycle behavior. Product behavior and licensed branding may be shared with other platforms; Apple APIs, UI mechanisms, remote assumptions, and release tooling do not apply. Never edit the README.md without explicit instructions.
@@ -80,27 +82,29 @@ Use the checked-in wrapper and pinned dependency catalog. Build the release bund
 
 ## Before you push
 
-Check each item that your change touches. These are the problems CodeRabbit finds most often here.
+Check each item that your change touches. These are the problems that reviews have found most often here.
 
 - **Cancellation.** Every `catch` that can receive `CancellationException` rethrows it, and so does code that handles a `runCatching` failure.
 - **Hardcover tokens.** Only HTTP 400 or 401 with OAuth error `invalid_grant` ends a login. Keep the token for `invalid_client`, other OAuth errors, timeouts, and malformed replies. Only JSON strings are token fields; a number, Boolean, object, or array is `SourceFailure.Kind.INVALID_DATA`. When a social-only sync can't use the login, ask the reader to reconnect.
 - **Failed fetches.** A failed fetch, such as the Ignored shelf or the block list, fails its dataset; never treat it as an empty list.
+- **Frame rate.** Every screen holds 60 fps on Google TV and Android TV. Keep sorting, filtering, formatting, and parsing out of composition, or in `remember` or `derivedStateOf`; read scroll, animation, and focus progress in layout or draw lambdas, such as `Modifier.offset { }` or `graphicsLayer { }`; give lazy lists stable keys; and keep network, database, and image decoding off the main thread and out of focus movement. No animation delays D-pad input, focus, or navigation.
+- **Legibility.** Text is sized in sp, never dp, and is at least 12 sp. Text colors meet WCAG contrast against their background, 4.5:1 or 3:1 for large text, in the System, Light, and Dark appearances.
 - **Tests.** At least one test builds each client with its production defaults and routes the request to MockWebServer through an interceptor that calls `chain.proceed`. Fixtures use invented titles and names.
 - **Docs.** Search `docs/` for each name your change touches and correct every statement. Report `README.md` statements that need a change instead of editing them. Don't document a feature its flag turns off.
 
-## CodeRabbit
+## Review
 
-- Before you open a pull request into `main`, run `coderabbit review --agent --base main` in the background and wait until it reports `complete`. Fix its Critical and Major findings and any useful Minor ones. Run it again on fix commits before you push them; a result with `reused: true` didn't review again, so rerun it with `--fresh`. Never pass `--use-credits`.
-- CodeRabbit reviews a pull request once, when it opens; fix pushes don't start a review. Open pull requests ready for review, and don't merge while a review runs: merging cancels it.
-- Critical and Major findings block a merge. Minor and Trivial findings never block testing, merging, or installs, but read each one, because the Minor label includes real bugs. Fix useful Minor findings in the same pull request; list any that need larger changes in a follow-up pull request. Fix a Trivial nitpick in the same pull request only when it's one line.
-- When you decline a finding, reply in its thread with the reason. CodeRabbit can withdraw the finding and save the reason as a learning.
-- Comment `@coderabbitai review` at most once per pull request, after a fix that changes credentials, a shared record, or concurrency, or that fixes a Critical or Major finding. Each review uses part of an hourly allowance.
+- Before a pull request merges into `main`, run the `defect-review` and `slop-review` skills once on its diff. For a change to how the app looks, run them after the owner approves the design.
+- High-severity findings block a merge. Lower findings never block testing, merging, or installs, but fix them, because they include real bugs: the small ones in the same pull request, and the larger ones in one follow-up pull request.
+- Review again at most once, and only after a fix that changes credentials, a shared record, or concurrency, or that fixes a blocking finding. Put findings that appear later in the follow-up pull request, not in another round on the same one.
+- When you decline a finding, give the reason in the pull request.
+- The Standing rules section of the workspace `AGENTS.md` holds the full review and merge rules.
 
 ## Git, versioning, and releases
 
 - Keep this an independent repository; never initialize or commit the parent folder or sibling app. Verify author/committer identity before a commit. Keep identity changes repository-local unless explicitly requested.
 - Commit source, tests, wrapper files, Room schemas, generated Baseline Profiles, owned design sources, and documented fictional store assets. Exclude SDKs, caches, build outputs, device captures, exports, diagnostics, private keys, and signing material. Inspect staged paths and content before committing.
 - Local commits do not authorize a remote, push, Play upload, tester invitation, or publication. Follow the user's actual scope without asking again for actions already authorized.
-- `app/build.gradle.kts` owns `versionName` and `versionCode`; preserve application ID `gay.ian.bookworms`. Increase the code for each new upload candidate after checking Play's highest used code. Never assume deleting a draft frees a code, and do not bump versions for routine local edits.
+- `app/build.gradle.kts` owns `versionName` and `versionCode`; preserve application ID `gay.ian.bookworms`. [Release readiness](docs/RELEASE_READINESS.md#candidate-build-and-automated-checks) explains how to choose them; don't bump versions for routine local edits.
 - Reuse the existing upload key. `.local/signing` contains durable private material, not disposable build cache. Never generate a replacement key to fix a routine signing issue or expose its password.
 - Preserve each upload candidate and its mapping/symbols with source commit, toolchain, expected version, hashes, and results in ignored local artifacts. Validate the exact signed candidate and use the dedicated Android TV track. A locally signed APK/AAB does not establish Play acceptance or physical-TV readiness.

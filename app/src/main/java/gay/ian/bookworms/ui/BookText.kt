@@ -139,7 +139,6 @@ internal object HouseOfLeaves {
     /** The WCAG 2 contrast ratio of two colors. */
     fun contrast(first: Color, second: Color): Double {
         fun luminance(color: Color): Double {
-            fun linear(channel: Int) = (channel / 255.0).let { if (it <= .04045) it / 12.92 else ((it + .055) / 1.055).pow(2.4) }
             val (r, g, b) = channels(color)
             return .2126 * linear(r) + .7152 * linear(g) + .0722 * linear(b)
         }
@@ -169,7 +168,6 @@ internal object HouseOfLeaves {
 
     /** OKLab (Björn Ottosson) lightness, a, and b of an sRGB color. */
     private fun oklab(color: Color): Triple<Double, Double, Double> {
-        fun linear(channel: Int) = (channel / 255.0).let { if (it <= .04045) it / 12.92 else ((it + .055) / 1.055).pow(2.4) }
         val (red, green, blue) = channels(color)
         val r = linear(red); val g = linear(green); val b = linear(blue)
         val l = cbrt(.4122214708 * r + .5363325363 * g + .0514459929 * b)
@@ -191,6 +189,9 @@ internal object HouseOfLeaves {
         return Color(srgb(4.0767416621 * l - 3.3077115913 * m + .2309699292 * s), srgb(-1.2684380046 * l + 2.6097574011 * m - .3413193965 * s),
             srgb(-.0041960863 * l - .7034186147 * m + 1.7076147010 * s))
     }
+
+    /** An sRGB channel from 0 to 255, linearized. APCA uses its own simpler curve. */
+    private fun linear(channel: Int) = (channel / 255.0).let { if (it <= .04045) it / 12.92 else ((it + .055) / 1.055).pow(2.4) }
 
     private fun channels(color: Color) = Triple((color.red * 255).roundToInt(), (color.green * 255).roundToInt(), (color.blue * 255).roundToInt())
 }

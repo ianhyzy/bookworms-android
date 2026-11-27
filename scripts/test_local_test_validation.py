@@ -10,6 +10,7 @@ import unittest
 import zlib
 
 from local_test_validation import ValidationError, discover_tests, validate_captures, validate_junit
+from symlink_support import symlink_or_skip
 
 
 def png(width: int = 1920, height: int = 1080) -> bytes:
@@ -192,7 +193,7 @@ class Checks {
         self.capture()
         (self.folder / "outside.png").write_bytes(png())
         (self.folder / "01-shelf.png").unlink()
-        (self.folder / "01-shelf.png").symlink_to(self.folder / "outside.png")
+        symlink_or_skip(self, self.folder / "01-shelf.png", self.folder / "outside.png")
         with self.assertRaisesRegex(ValidationError, "escapes"):
             self.check_capture()
 

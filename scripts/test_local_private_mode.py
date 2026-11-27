@@ -15,6 +15,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 from private_fixture import load_private_fixture
+from symlink_support import symlink_or_skip
 
 SPEC = importlib.util.spec_from_file_location("bookworms_private_mode_runner", Path(__file__).with_name("test-local.py"))
 runner = importlib.util.module_from_spec(SPEC)
@@ -35,7 +36,7 @@ class PrivateModeTests(unittest.TestCase):
         self.document = {
             "schemaVersion": 1, "preparedAt": 1700000000000,
             "owner": {"id": 42, "username": "fictional-reader-not-for-reports"},
-            "preferences": {"count": 20}, "books": [{"id": 100, "title": "Fictional Book"}],
+            "preferences": {"count": 20}, "books": [{"id": 100, "title": "Fictional Book"}], "series": [],
             "social": {"ownerId": "42"}, "artwork": {},
         }
         (self.original / "fixture.json").write_text(json.dumps(self.document))
@@ -136,7 +137,7 @@ class PrivateModeTests(unittest.TestCase):
     def test_symlinked_pointer_is_rejected(self):
         target = self.storage / "pointer-target"
         self.pointer.rename(target)
-        self.pointer.symlink_to(target)
+        symlink_or_skip(self, self.pointer, target)
         run = self.new_run()
         self.assertEqual(2, self.execute(run))
         self.assertIsNone(run.private_fixture)

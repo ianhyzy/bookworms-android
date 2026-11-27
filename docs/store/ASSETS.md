@@ -29,9 +29,9 @@ npm install --prefix .local/artwork sharp@0.35.4
 node scripts/generate-assets.cjs --store-only
 ```
 
-`--store-only` exports the three Play PNGs and their SVG layouts without updating launcher resources or rebuilding the app. Store artwork can be uploaded independently of the signed app bundle. Running the generator without that flag also exports Android launcher resources; build a new app version to distribute launcher changes.
+`--store-only` exports the three Play PNGs, their SVG layouts, and the 320×180 banner preview without updating launcher resources or rebuilding the app. Store artwork can be uploaded independently of the signed app bundle. Running the generator without that flag also exports Android launcher resources; build a new app version to distribute launcher changes.
 
-The generator verifies dimensions, PNG channel count, 8-bit channels, embedded sRGB, and the icon file-size limit. These exports were also visually inspected for cropping, centering, legibility, and preserved artwork.
+The generator verifies dimensions, PNG channel count, 8-bit channels, embedded sRGB, and the icon file-size limit. Inspect regenerated exports for cropping, centering, legibility, and preserved artwork.
 
 ## Google specifications
 
@@ -39,6 +39,6 @@ The generator verifies dimensions, PNG channel count, 8-bit channels, embedded s
 - [Play icon design specifications](https://developer.android.com/distribute/google-play/resources/icon-design-specifications)
 - [Android TV launcher icon and banner guidelines](https://developer.android.com/design/ui/tv/guides/system/tv-app-icon-guidelines)
 
-## Current app screenshots
+## App screenshots
 
-`screenshot-shelf-1920x1080.png` and `screenshot-details-1920x1080.png` are direct 1920×1080 captures of the charcoal UI on the Android TV emulator, with clearly fictional books and rating fixtures and no credentials or personal library data. They predate the current shelf board, drawer views, and details layout. Refresh them from the candidate before a store update; checked-in assets do not establish what is currently published in Play Console.
+No app screenshots are checked in. Take them from the candidate for each store update; `scripts/test-local.sh --ui --open` captures every screen at 1920×1080 with fictional books and readers and no credentials (see [Testing](../TESTING.md#every-screen-visual-review)). Checked-in assets do not establish what is currently published in Play Console.

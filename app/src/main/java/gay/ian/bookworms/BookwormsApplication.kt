@@ -13,7 +13,6 @@ import gay.ian.bookworms.data.network.HardcoverLinkClient
 import gay.ian.bookworms.data.storage.BookwormsDatabase
 import gay.ian.bookworms.data.storage.DataStorePreferencesRepository
 import gay.ian.bookworms.data.storage.KeystoreCredentialRepository
-import gay.ian.bookworms.domain.RequestRecord
 import okhttp3.OkHttpClient
 import java.util.concurrent.TimeUnit
 
@@ -33,15 +32,14 @@ class AppContainer(application: Application) {
     val artwork = DefaultArtworkRepository(application, credentials, client)
     val hardcoverLink = HardcoverLinkClient(client)
     /** The process's only spender of Hardcover refresh tokens; the app and its screensaver share it. */
-    private val session = HardcoverSession(credentials, hardcoverLink::refresh)
-    private var requestSink: ((RequestRecord) -> Unit)? = null
+    private val session = HardcoverSession(credentials, hardcoverLink::refresh, revoke = hardcoverLink::revoke)
     val repository = DefaultLibraryRepository(
         database = BookwormsDatabase.create(application),
         preferences = DataStorePreferencesRepository(application),
         credentials = credentials,
-        hardcover = HardcoverClient(client, { requestSink?.invoke(it) }, renew = session::renew),
-        cwa = CwaClient(client, { requestSink?.invoke(it) }),
+        hardcover = HardcoverClient(client, latest = session::latest, renew = session::renew),
+        cwa = CwaClient(client),
         artwork = artwork,
         session = session,
-    ).also { repository -> requestSink = repository::recordRequest }
+    )
 }

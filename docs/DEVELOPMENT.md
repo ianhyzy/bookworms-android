@@ -16,11 +16,11 @@ The sources of truth are:
 | Plugin and dependency versions | [Version catalog](../gradle/libs.versions.toml) |
 | SDK levels, app version, R8, and dependency declarations | [Application build](../app/build.gradle.kts) |
 | Profile-generation and benchmark module | [Baseline Profile build](../baselineprofile/build.gradle.kts) |
-| Local toolchain defaults | [Environment helper](../scripts/android-env.sh) |
+| Local toolchain paths | [Toolchain lookup](../scripts/android_env.py) |
 
-Use the checked-in `./gradlew`; a system Gradle installation is unnecessary. The environment helper preserves existing `JAVA_HOME`, `ANDROID_HOME`, and `GRADLE_USER_HOME`. When unset, it uses Android Studio's bundled JDK on macOS, `.local/sdk`, and `.local/gradle`. It configures paths but does not install tools.
+Use the checked-in `./gradlew`; a system Gradle installation is unnecessary. Every repository script resolves the toolchain through the toolchain lookup, and `source scripts/android-env.sh` loads the same paths into a bash or zsh shell. The SDK is `sdk.dir` from an ignored `local.properties` file, which Gradle also prefers, else `ANDROID_HOME`, else `.local/sdk`. Paths already set in `JAVA_HOME` and `GRADLE_USER_HOME` are kept; otherwise Gradle uses `.local/gradle`, and the JDK is Android Studio's bundled JDK on macOS or Windows, else the newest installed Eclipse Temurin 17 on Windows. An empty variable counts as unset. The lookup configures paths but does not install tools.
 
-For a different SDK, set `ANDROID_HOME` and create an ignored `local.properties` file containing `sdk.dir=/absolute/path/to/sdk`. Keep both paths consistent. On another operating system, select a suitable JDK through `JAVA_HOME` or Android Studio.
+For a different SDK, put `sdk.dir=/absolute/path/to/sdk` in `local.properties`; Gradle and the scripts both read it before `ANDROID_HOME`. Where neither JDK is installed, set `JAVA_HOME`.
 
 ## Build and test
 
@@ -29,7 +29,7 @@ scripts/test-local.sh --open
 scripts/test-local.sh --ui --open
 ```
 
-The full suite creates isolated disposable API 31 and API 36 TV emulators, runs lint/JVM/instrumentation checks, and produces an HTML screenshot gallery. `--ui` runs the quicker API 31 UI suite. Install the pinned matrix images once using [Testing](TESTING.md); no manually started emulator is needed. Existing AVDs and physical TVs are not used. `scripts/check.sh` remains available for build checks without an emulator.
+The full suite creates isolated disposable API 31 and API 36 TV emulators, runs lint/JVM/instrumentation checks, and produces an HTML screenshot gallery. `--ui` runs the quicker API 31 UI suite. Install the pinned matrix images once using [Testing](TESTING.md); no manually started emulator is needed. Existing AVDs and physical TVs are not used. `scripts/check.sh` remains available for build checks without an emulator. On Windows, use `scripts\test-local.ps1` and `scripts\check.ps1`; see [Testing](TESTING.md#windows).
 
 For direct Gradle and ADB commands, load the same environment first:
 

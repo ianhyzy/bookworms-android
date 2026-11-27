@@ -30,15 +30,10 @@ import kotlinx.coroutines.delay
 
 /**
  * The Ambient drawer page. View and timing choices live here, and only its button starts a
- * presentation. Like Settings, it uses the system font.
+ * presentation.
  */
 @Composable
-internal fun AmbientScreen(state: LibraryState, model: BookwormsViewModel, canStart: Boolean, systemTypography: androidx.tv.material3.Typography, start: () -> Unit) {
-    MaterialTheme(colorScheme = MaterialTheme.colorScheme, typography = systemTypography) { AmbientPage(state, model, canStart, start) }
-}
-
-@Composable
-private fun AmbientPage(state: LibraryState, model: BookwormsViewModel, canStart: Boolean, start: () -> Unit) {
+internal fun AmbientScreen(state: LibraryState, model: BookwormsViewModel, canStart: Boolean, start: () -> Unit) {
     val prefs = state.preferences
     // Two columns keep Start above the fold at TV resolutions and larger text sizes.
     Row(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(48.dp)) {
@@ -55,7 +50,7 @@ private fun AmbientPage(state: LibraryState, model: BookwormsViewModel, canStart
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(16.dp)) {
             Text("Views", style = MaterialTheme.typography.titleSmall)
             // Independent of the drawer; hiding a view from the menu doesn't remove it here.
-            AMBIENT_VIEWS.forEach { view ->
+            BROWSING_VIEWS.forEach { view ->
                 val included = view in prefs.ambientDestinations
                 ToggleRow(view.title(), included) {
                     model.preferences { it.copy(ambientViews = if (included) it.ambientDestinations - view else it.ambientDestinations + view) }
@@ -78,19 +73,7 @@ internal fun AmbientDisplay(state: LibraryState, data: DisplayCollections, artwo
     val focus = remember { FocusRequester() }
     var minute by remember { mutableIntStateOf(0) }
     val started = remember { SystemClock.elapsedRealtime() }
-    val destinations = remember(state.preferences.ambientDestinations, data, state.social) {
-        state.preferences.ambientDestinations.sortedBy { it.ordinal }.filter {
-            when (it) {
-                Destination.SHELF -> data.shelf.isNotEmpty()
-                Destination.YEAR_IN_REVIEW -> data.years.isNotEmpty()
-                Destination.FOLLOWING -> !state.social?.activities.isNullOrEmpty()
-                Destination.COMPARISON -> data.mine.isNotEmpty() || data.theirs.isNotEmpty()
-                Destination.SHARED -> data.shared.isNotEmpty()
-                Destination.FRIENDS_PICKS -> data.picks.isNotEmpty()
-                Destination.AMBIENT, Destination.SETTINGS -> false
-            }
-        }
-    }
+    val destinations = remember(state.preferences, data, state.social) { data.ambientViews(state.preferences, state.social) }
     if (destinations.isEmpty()) {
         LaunchedEffect(Unit) { stop() }
         return
@@ -184,6 +167,8 @@ internal fun AmbientDisplay(state: LibraryState, data: DisplayCollections, artwo
                 size = PROFILE_CODE_SIZE, captionColor = Color(0xFFBBAF9B))
         }
       }
+        // Dims everything beneath it, the covers and the white profile code included, which the
+        // hand-picked text colors alone can't do.
         Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = .16f)))
     }
 }
@@ -222,7 +207,7 @@ private fun AmbientBooks(books: List<Book>, state: LibraryState, artwork: Artwor
 /** One book finished on this date in an earlier year, beside its cover; `year` is the current one. */
 @Composable
 private fun OnThisDay(book: Book, year: Int, state: LibraryState, artwork: ArtworkRepository, modifier: Modifier) {
-    val years = year - (book.finishedYearMonth()?.first ?: 0)
+    val years = year - (book.finishedDay?.year ?: 0)
     Row(modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(48.dp), verticalAlignment = Alignment.CenterVertically) {
         BookArtwork(book, state, artwork, Modifier.fillMaxHeight(.8f).aspectRatio(2f / 3f, matchHeightConstraintsFirst = true))
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(12.dp)) {

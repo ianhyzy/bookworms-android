@@ -27,7 +27,7 @@ Keep `android.software.leanback` required and touchscreen optional in the Androi
 
 If Android TV is not configured, inspect **Test and release → Advanced settings → Form factors → Android TV**. Supply the TV assets and complete the applicable opt-in/review requirements. Google's dedicated-track choice is irreversible; check the app's existing setting before changing it. Internal testing is not evidence that TV review requirements have been waived.
 
-The checked-in fictional screenshots and branding live in `docs/store`. Use [Store artwork](store/ASSETS.md) for field-to-file mapping, including the Play TV banner. Before each upload, check the current Console form and Google's linked guidance rather than relying on a remembered screen layout.
+The store artwork lives in `docs/store`. Use [Store artwork](store/ASSETS.md) for field-to-file mapping, including the Play TV banner. Before each upload, check the current Console form and Google's linked guidance rather than relying on a remembered screen layout.
 
 ## Troubleshoot release validation
 

@@ -10,7 +10,10 @@ interface LibraryRepository {
     suspend fun initialize()
     suspend fun refresh(manual: Boolean = false, socialOnly: Boolean = false)
     suspend fun updatePreferences(preferences: Preferences)
-    /** Applies `transform` to the current preferences; implementations make the read and write atomic. */
+    /**
+     * Applies `transform` to the current preferences and saves the [Preferences.validated] result;
+     * implementations make the read and write atomic.
+     */
     suspend fun updatePreferences(transform: (Preferences) -> Preferences) = updatePreferences(transform(state.value.preferences))
     suspend fun connectHardcover(token: String)
     /** Connects a hardcover.app/link login, whose refresh token keeps the TV signed in. */
@@ -41,12 +44,7 @@ interface CredentialRepository {
      * Saves `secret` only while the saved secret still equals `expected`, so a renewed login never
      * replaces a newer connection or restores a removed one. Implementations make this atomic.
      */
-    suspend fun replace(source: Source, expected: String, secret: String): Boolean =
-        if (read(source) == expected) { write(source, secret); true } else false
-}
-interface PreferencesRepository {
-    val preferences: StateFlow<Preferences>
-    suspend fun update(preferences: Preferences)
+    suspend fun replace(source: Source, expected: String, secret: String): Boolean
 }
 /** A prepared cover file and its width-to-height ratio; `ratio` is `null` when it is not known yet. */
 data class CachedCover(val path: String, val ratio: Float?)
@@ -71,19 +69,26 @@ interface ArtworkRepository {
 interface HardcoverGateway {
     suspend fun verify(token: String): Reader
     suspend fun library(token: String): List<Book>
-    /** Readers `ownerId` follows, leaving out readers they blocked; a block-list failure fails the request. */
+    /**
+     * Readers `ownerId` follows, leaving out readers they blocked and readers whose profile
+     * Hardcover withholds; a block-list failure fails the request.
+     */
     suspend fun following(token: String, ownerId: Long): List<Reader>
     /** The signed-in reader's public profile, for their name and photo; `null` when unavailable. */
-    suspend fun owner(token: String): Reader? = null
-    /** The newest feed event per book from followed readers, newest first; events without a book are left out. */
-    suspend fun activities(token: String, ownerId: Long): List<Activity>
+    suspend fun owner(token: String): Reader?
+    /**
+     * The newest feed event per book from `readers`, newest first. Callers pass [following]'s
+     * readers, which already leave out blocked readers. Events without a book, and events whose
+     * reader's profile Hardcover withholds, are left out.
+     */
+    suspend fun activities(token: String, readers: List<Long>): List<Activity>
     suspend fun ratedBooks(token: String, readerId: Long): List<RatedBook>
     /** IDs of the books on `ownerId`'s Ignored shelf, which Friends' Picks never recommends. */
-    suspend fun ignoredBooks(token: String, ownerId: Long): Set<Long> = emptySet()
+    suspend fun ignoredBooks(token: String, ownerId: Long): Set<Long>
     /** Community reviews of `bookId`, leaving out readers `ownerId` blocked; a block-list failure fails the request. */
-    suspend fun reviews(token: String, bookId: Long, ownerId: Long): List<CommunityReview> = emptyList()
+    suspend fun reviews(token: String, bookId: Long, ownerId: Long): List<CommunityReview>
     /** The series with these IDs and their main books, fetched in batches during a library sync. */
-    suspend fun series(token: String, ids: Set<Long>): List<SeriesInfo> = emptyList()
+    suspend fun series(token: String, ids: Set<Long>): List<SeriesInfo>
 }
 interface CwaGateway {
     suspend fun library(server: String, username: String, password: String): List<Book>
@@ -99,11 +104,12 @@ class LinkCode(val deviceCode: String, val userCode: String, val intervalSeconds
 
 /**
  * A saved Hardcover login. A hardcover.app/link login carries a refresh token and its access
- * token's expiry in epoch milliseconds; personal access tokens, and links saved before Bookworms
- * kept refresh tokens, carry neither and need reconnecting once Hardcover rejects them.
+ * token's expiry and issue time in epoch milliseconds; personal access tokens, and links saved
+ * before Bookworms kept refresh tokens, carry none of them and need reconnecting once Hardcover
+ * rejects them. A link saved before Bookworms kept the issue time lacks only [issuedAt].
  */
 @Serializable
-data class HardcoverLogin(val accessToken: String, val refreshToken: String? = null, val expiresAt: Long? = null) {
+data class HardcoverLogin(val accessToken: String, val refreshToken: String? = null, val expiresAt: Long? = null, val issuedAt: Long? = null) {
     override fun toString() = "HardcoverLogin"
 
     /** The vault form: JSON for a renewable login, otherwise the bare access token, as earlier versions saved it. */

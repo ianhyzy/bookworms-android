@@ -73,6 +73,7 @@ class DefaultArtworkRepositoryTest {
             }
             override suspend fun write(source: Source, secret: String) = Unit
             override suspend fun remove(source: Source) = Unit
+            override suspend fun replace(source: Source, expected: String, secret: String) = error("Artwork never renews logins")
         }
         val client = OkHttpClient.Builder().addInterceptor { chain ->
             val request = chain.request()
@@ -80,7 +81,8 @@ class DefaultArtworkRepositoryTest {
             // Never call proceed: these tests cannot reach DNS, sockets, or a real service.
             respond(request)
         }.build()
-        artwork = DefaultArtworkRepository(context, vault, client)
+        // Ample free space, so browsing covers download whatever the test device's disk holds.
+        artwork = DefaultArtworkRepository(context, vault, client, freeSpace = { Long.MAX_VALUE })
     }
 
     private fun imageResponse(request: Request): Response = Response.Builder()
@@ -186,6 +188,50 @@ class DefaultArtworkRepositoryTest {
             assertTrue(request.url.isHttps)
             assertTrue(request.url.encodedPath.startsWith("/books/covers/"))
         }
+    }
+
+    @Test fun coversOutsidePolicyNeverStartRequestsOrReadCredentials() = runBlocking {
+        createArtwork()
+        val outside = cwaBook().copy(coverUrl = "https://other.example.test/books/covers/1.png")
+        val insecure = cwaBook().copy(coverUrl = "http://catalog.example.test/books/covers/1.png")
+        val siblingApp = cwaBook().copy(coverUrl = "https://catalog.example.test/another-app/covers/1.png")
+        artwork.prepare(listOf(outside, insecure, siblingApp), listOf(configuration))
+        artwork.prepare(listOf(cwaBook()), listOf(configuration.copy(requiresVerification = true)))
+        artwork.prepare(listOf(cwaBook()), listOf(configuration.copy(enabled = false)))
+        listOf(outside, insecure, siblingApp).forEach { assertNull(artwork.cachedPath(it, listOf(configuration))) }
+        assertEquals(0, requests.size)
+        assertEquals(0, credentialReads.get())
+    }
+
+    @Test fun invalidationDeletesOnlyTheSelectedSourcePartition() = runBlocking {
+        createArtwork()
+        val hardcover = Book(1, "A fictional cover", coverUrl = "https://covers.example.test/book.png")
+        val hardcoverConfig = SourceConfiguration(Source.HARDCOVER, "123")
+        artwork.prepare(listOf(hardcover, cwaBook()), listOf(hardcoverConfig, configuration))
+        val public = File(requireNotNull(artwork.cachedPath(hardcover, listOf(hardcoverConfig))))
+        val protected = File(requireNotNull(artwork.cachedPath(cwaBook(), listOf(configuration))))
+        artwork.invalidate(Source.CWA)
+        assertFalse(protected.exists())
+        assertNull(artwork.cachedPath(cwaBook(), listOf(configuration)))
+        assertTrue(public.isFile)
+        assertEquals(public.absolutePath, artwork.cachedPath(hardcover, listOf(hardcoverConfig)))
+    }
+
+    @Test fun browsingCoversAreFoundFromMemoryAndLeaveWithTheirFiles() = runBlocking {
+        createArtwork()
+        val config = SourceConfiguration(Source.HARDCOVER, "123")
+        val cover = "https://covers.example.test/sequel.png"
+        val unowned = Book(2, "A fictional sequel", coverUrl = cover)
+        artwork.prefetchBrowsing(listOf(cover), listOf(config))
+        val path = requireNotNull(artwork.cachedCover(unowned, listOf(config))).path
+        assertTrue(File(path).isFile)
+        // An unchanged list downloads nothing again.
+        artwork.prefetchBrowsing(listOf(cover), listOf(config))
+        assertEquals(1, requests.size)
+        // A list without the cover removes its file and its index entry.
+        artwork.prefetchBrowsing(emptyList(), listOf(config))
+        assertFalse(File(path).exists())
+        assertNull(artwork.cachedCover(unowned, listOf(config)))
     }
 
     @Test fun unverifiedAccountCannotReuseProtectedArtworkOrReadItsCredential() = runBlocking {

@@ -46,7 +46,6 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
@@ -86,14 +85,19 @@ private sealed interface ReviewsState {
  * Details are an opaque full-screen page in the app's window, composed over the view that opened
  * them, so opening them creates no window. Remote moves stay on the page; focus leaves it only while
  * `exitAllowed` returns true, when the caller returns focus to the view before closing it. Back calls
- * `dismiss`.
+ * `dismiss`. The page opens with focus on **Back to shelf**, or on the author or genre button that
+ * set `focusedFilter`, the filter of the shelf that Back returned from to these details.
  */
 @Composable
 internal fun BookDetails(
     book: Book, state: LibraryState, artwork: ArtworkRepository, loadReviews: suspend (Book) -> List<CommunityReview>,
     onShowShelf: ((ShelfFilter) -> Unit)?, onOpenBook: (Book) -> Unit, exitAllowed: () -> Boolean, dismiss: () -> Unit,
+    focusedFilter: ShelfFilter? = null,
 ) {
     val initialFocus = remember { FocusRequester() }
+    // The filter button that takes focus as the page opens. It clears once that button has focus,
+    // so the lazy list composing the button again never moves focus.
+    val entryFilter = remember(book.key()) { mutableStateOf(focusedFilter.takeIf { onShowShelf != null }) }
     val density = LocalDensity.current
     val coverColumnWidth = 230.dp * density.fontScale.coerceIn(1f, 1.2f)
     val description = remember(book.description) { book.description?.trim()?.takeIf { it.isNotEmpty() } ?: "No description is available for this edition." }
@@ -103,6 +107,7 @@ internal fun BookDetails(
     // A social copy finds its series through this library's Hardcover copy.
     val series = remember(book, state.series, state.books) { state.seriesOf(book)?.takeIf { it.books.size > 1 } }
     val friends = remember(book.id, book.sources, state.social) { LibraryRules.friendsWhoRead(state.social, book) }
+    val revealed = remember(book, state.books, state.social, state.preferences.spoilersForRead) { state.revealsSpoilers(book) }
     var showsSeries by remember(book.key()) { mutableStateOf(false) }
     val seriesFocus = remember { FocusRequester() }
     val scope = rememberCoroutineScope()
@@ -156,13 +161,13 @@ internal fun BookDetails(
                             // The series button wraps below the author when the row is too narrow. Right moves
                             // only from the author to the series, never down to the ratings.
                             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                if (onShowShelf != null) DetailChip(book.author, "Show your books by this author",
+                                if (onShowShelf != null) ShelfFilterChip(ShelfFilter.Author(book.author), "Show your books by this author",
                                     Modifier.testTag("detail-author").focusProperties { right = if (series != null) seriesFocus else FocusRequester.Cancel },
-                                    Icons.Default.Person, MaterialTheme.typography.titleMedium) { onShowShelf(ShelfFilter.Author(book.author)) }
+                                    entryFilter, onShowShelf, Icons.Default.Person, MaterialTheme.typography.titleMedium)
                                 else Text(book.author, style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onBackground.copy(alpha = .72f))
                                 series?.let { info ->
                                     val position = book.seriesPosition ?: info.books.firstOrNull { it.id == book.id }?.position
-                                    DetailChip(listOfNotNull(position?.let(::positionLabel), info.name).joinToString(" · "), "Show every book in the series",
+                                    DetailChip(seriesLabel(info.name, position, book.seriesSize), "Show every book in the series",
                                         Modifier.testTag("detail-series").focusRequester(seriesFocus).focusProperties { right = FocusRequester.Cancel },
                                         Icons.AutoMirrored.Filled.LibraryBooks) { showsSeries = true }
                                 }
@@ -173,7 +178,7 @@ internal fun BookDetails(
                             Modifier.testTag("detail-hardcover-qr"), captionColor = MaterialTheme.colorScheme.onBackground.copy(alpha = .72f))
                     }
                 }
-                item { DetailOverview(book, state, onShowShelf, if (offersReviews) openReviews else null) }
+                item { DetailOverview(book, state, onShowShelf, entryFilter, if (offersReviews) openReviews else null) }
                 // Reviews load right below the ratings that request them, above any friends' cards.
                 when (val current = reviews) {
                     ReviewsState.Idle -> Unit
@@ -182,12 +187,12 @@ internal fun BookDetails(
                     is ReviewsState.Loaded -> {
                         item { Text("Reviews", style = MaterialTheme.typography.titleLarge, modifier = Modifier.semantics { heading() }) }
                         if (current.reviews.isEmpty()) item { FocusableParagraph("No written reviews on Hardcover yet.") }
-                        items(current.reviews, key = { it.id }) { review -> ReviewCard(review, book, state.revealsSpoilers(book), state, artwork) }
+                        items(current.reviews, key = { it.id }) { review -> ReviewCard(review, book, revealed, state, artwork) }
                     }
                 }
                 if (friends.isNotEmpty()) {
                     item { Text("Friends who read this", style = MaterialTheme.typography.titleLarge, modifier = Modifier.semantics { heading() }) }
-                    items(friends, key = { "friend-${it.reader.id}" }) { friend -> FriendCard(friend, book, state.revealsSpoilers(book), state, artwork) }
+                    items(friends, key = { "friend-${it.reader.id}" }) { friend -> FriendCard(friend, book, revealed, state, artwork) }
                 }
                 item { Text("About this book", style = MaterialTheme.typography.titleLarge, modifier = Modifier.semantics { heading() }) }
                 item { FocusableParagraph(description, Modifier.testTag("description-preview"), maxLines = 6, onOverflow = { truncated = it }, book = book) }
@@ -206,68 +211,90 @@ internal fun BookDetails(
         // The pop-up closes first; details then switch to the chosen book with Back focused.
         if (chosen.id != book.id) onOpenBook(chosen)
     }
-    LaunchedEffect(book.key()) { initialFocus.requestFocus() }
-}
-
-/** A community review showing five lines; selecting it opens the complete review. */
-@Composable
-private fun ReviewCard(review: CommunityReview, book: Book, revealed: Boolean, state: LibraryState, artwork: ArtworkRepository) {
-    var reading by remember { mutableStateOf(false) }
-    var focused by remember { mutableStateOf(false) }
-    val hidden = review.spoiler && !revealed
-    Column(
-        Modifier.fillMaxWidth()
-            .border(2.dp, if (focused) MaterialTheme.colorScheme.primary else Color.Transparent, RoundedCornerShape(12.dp))
-            .background(MaterialTheme.colorScheme.surface, RoundedCornerShape(12.dp))
-            .onFocusChanged { focused = it.isFocused }
-            .clickable { reading = true }
-            .padding(14.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(review.reader.name, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
-            StarRating(review.rating, size = 16.dp)
-            LikesLabel(review.likes)
-        }
-        BookText(if (hidden) "Contains spoilers. Select to read." else review.text, book, style = MaterialTheme.typography.bodyMedium, maxLines = 5, overflow = TextOverflow.Ellipsis)
-    }
-    if (reading) {
-        // Selecting the card is the spoiler confirmation; the review opens with spoilers shown.
-        LongTextDialog(review.text, dismiss = { reading = false }, book = book) {
-            BylineRow(Byline(review.reader.name, review.reader, review.rating, review.likes), state, artwork)
-        }
-    }
+    LaunchedEffect(book.key()) { if (entryFilter.value == null) initialFocus.requestFocus() }
 }
 
 /**
- * A followed reader's rating, finish date, and up to three lines of their review, from their synced
- * library. Every card takes focus so the list scrolls with the remote; one with a review opens it
- * in full, which is the spoiler confirmation, as on community review cards.
+ * A card in details that a primary border marks while focused. With `review`, selecting the card
+ * opens it in full under `byline`, which is the spoiler confirmation; without one, the card still
+ * takes focus so the list scrolls with the remote.
  */
 @Composable
-private fun FriendCard(friend: FriendRead, book: Book, revealed: Boolean, state: LibraryState, artwork: ArtworkRepository) {
+private fun ReviewCardFrame(review: Review?, book: Book, byline: Byline, state: LibraryState, artwork: ArtworkRepository, modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
     var reading by remember { mutableStateOf(false) }
     var focused by remember { mutableStateOf(false) }
-    val review = friend.read.review?.takeIf { it.text.isNotBlank() }
-    val byline = Byline(friend.reader.name, friend.reader, friend.read.rating, friend.read.likes)
     Column(
-        Modifier.fillMaxWidth().testTag("friend-${friend.reader.id}")
+        modifier.fillMaxWidth()
             .border(2.dp, if (focused) MaterialTheme.colorScheme.primary else Color.Transparent, RoundedCornerShape(12.dp))
             .background(MaterialTheme.colorScheme.surface, RoundedCornerShape(12.dp))
             .onFocusChanged { focused = it.isFocused }
             .then(if (review != null) Modifier.clickable(onClickLabel = "Read review") { reading = true } else Modifier.semantics(mergeDescendants = true) {}.focusable())
             .padding(14.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
+        content = content,
+    )
+    if (reading && review != null) ReviewDialog(review.text, book, byline, state, artwork) { reading = false }
+}
+
+/** A community review showing five lines; selecting it opens the complete review. */
+@Composable
+private fun ReviewCard(review: CommunityReview, book: Book, revealed: Boolean, state: LibraryState, artwork: ArtworkRepository) {
+    val shown = Review(review.text, review.spoiler)
+    ReviewCardFrame(shown, book, Byline(review.reader.name, review.reader, review.rating, review.likes), state, artwork) {
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(review.reader.name, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+            StarRating(review.rating, size = 16.dp)
+            LikesLabel(review.likes)
+        }
+        BookText(if (shown.isHidden(revealed)) SPOILER_CARD_TEXT else review.text, book, style = MaterialTheme.typography.bodyMedium, maxLines = 5, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+/**
+ * A followed reader's rating, finish date, and up to three lines of their review, from their synced
+ * library. Every card takes focus so the list scrolls with the remote; one with a review opens it.
+ */
+@Composable
+private fun FriendCard(friend: FriendRead, book: Book, revealed: Boolean, state: LibraryState, artwork: ArtworkRepository) {
+    val review = friend.read.review?.takeIf { it.text.isNotBlank() }
+    val byline = Byline(friend.reader.name, friend.reader, friend.read.rating, friend.read.likes)
+    ReviewCardFrame(review, book, byline, state, artwork, Modifier.testTag("friend-${friend.reader.id}")) {
         BylineRow(byline, state, artwork)
         friend.read.readAt?.let { Text("Finished ${state.preferences.dateStyle.format(it)}", style = MaterialTheme.typography.bodySmall, color = LocalContentColor.current.copy(alpha = .72f)) }
-        review?.let { BookText(if (it.spoiler && !revealed) "Contains spoilers. Select to read." else it.text, book, style = MaterialTheme.typography.bodyMedium, maxLines = 3, overflow = TextOverflow.Ellipsis) }
+        review?.let { BookText(if (it.isHidden(revealed)) SPOILER_CARD_TEXT else it.text, book, style = MaterialTheme.typography.bodyMedium, maxLines = 3, overflow = TextOverflow.Ellipsis) }
     }
-    if (reading && review != null) LongTextDialog(review.text, dismiss = { reading = false }, book = book) { BylineRow(byline, state, artwork) }
+}
+
+/**
+ * A series label as the Apple apps write it: the name, then the book's place, such as "The Island
+ * Cycle 2 of 3", or "Book 2" when the size is unknown or doesn't include the position.
+ */
+internal fun seriesLabel(name: String, position: Double?, size: Int?): String {
+    val place = position?.let { if (size != null && it >= 1 && it <= size) "${it.score()} of $size" else "Book ${it.score()}" }
+    return listOfNotNull(name, place).joinToString(" ")
 }
 
 /** "#3" or "#2.5", a book's place in its series. */
 private fun positionLabel(position: Double) = "#${position.score()}"
+
+/**
+ * A button named for `filter` that filters My Shelf by it. When `entry` holds `filter`, the button
+ * takes focus as it first composes, which in the details list is as the list lays out, then clears
+ * `entry`.
+ */
+@Composable
+private fun ShelfFilterChip(
+    filter: ShelfFilter, action: String, modifier: Modifier, entry: MutableState<ShelfFilter?>, onShowShelf: (ShelfFilter) -> Unit,
+    icon: ImageVector? = null, style: TextStyle = MaterialTheme.typography.labelLarge,
+) {
+    val focus = remember { FocusRequester() }
+    val takesFocus = entry.value == filter
+    DetailChip(filter.name, action, if (takesFocus) modifier.focusRequester(focus) else modifier, icon, style) { onShowShelf(filter) }
+    if (takesFocus) LaunchedEffect(Unit) {
+        focus.requestFocus()
+        entry.value = null
+    }
+}
 
 /**
  * A compact capsule in details that filters My Shelf or opens the series. TalkBack names its
@@ -287,13 +314,12 @@ private fun DetailChip(text: String, action: String, modifier: Modifier, icon: I
 
 /**
  * Format, publication year, length, such as "Length: 743 minutes" for an audiobook, and how many
- * times you finished the book when it's more than once; missing facts are left out. Each fact
- * takes focus only for TalkBack, which on TV reads what has focus.
+ * times you finished the book when it's more than once; missing facts are left out. Each fact is a
+ * [talkBackStop].
  */
 @Composable
 private fun FactsLine(book: Book) {
     val caption = MaterialTheme.colorScheme.onBackground.copy(alpha = .72f)
-    val talkBack = LocalAccessibilityPreferences.current?.talkBack == true
     val facts = listOfNotNull(
         book.formatLabel?.let { Triple(if (book.formatParts.size > 1) Icons.AutoMirrored.Filled.LibraryBooks else formatIcon(it), "Format", it) },
         book.publicationYear?.let { Triple(Icons.Default.CalendarMonth, "Published", it.toString()) },
@@ -302,7 +328,7 @@ private fun FactsLine(book: Book) {
     )
     FlowRow(horizontalArrangement = Arrangement.spacedBy(13.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         facts.forEach { (icon, label, value) ->
-            Row(Modifier.testTag("detail-fact-$label").semantics(mergeDescendants = true) {}.focusable(talkBack), horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.testTag("detail-fact-$label").talkBackStop(), horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
                 Icon(icon, contentDescription = null, modifier = Modifier.size(16.dp), tint = caption)
                 Text("$label: $value", style = MaterialTheme.typography.titleSmall, color = caption, maxLines = 1)
             }
@@ -316,7 +342,7 @@ private fun FactsLine(book: Book) {
  * description enter at the first genre button.
  */
 @Composable
-private fun DetailOverview(book: Book, state: LibraryState, onShowShelf: ((ShelfFilter) -> Unit)?, openReviews: (() -> Unit)?) {
+private fun DetailOverview(book: Book, state: LibraryState, onShowShelf: ((ShelfFilter) -> Unit)?, entryFilter: MutableState<ShelfFilter?>, openReviews: (() -> Unit)?) {
     val fontScale = LocalDensity.current.fontScale
     val genres = remember(book.genres) { book.englishGenres().take(3) }
     val firstGenre = remember { FocusRequester() }
@@ -331,14 +357,14 @@ private fun DetailOverview(book: Book, state: LibraryState, onShowShelf: ((Shelf
                 facts = if (finished != null || genres.isNotEmpty()) { {
                     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         finished?.let { MetadataItem("Finished", it, Icons.Default.CheckCircle) }
-                        Genres(genres, onShowShelf, firstGenre)
+                        Genres(genres, onShowShelf, firstGenre, entryFilter)
                     }
                 } } else null,
             ) { Ratings(book, openReviews) }
         } else {
             Column(Modifier.testTag("book-metadata").then(entry), verticalArrangement = Arrangement.spacedBy(16.dp)) {
                 finished?.let { MetadataItem("Finished", it, Icons.Default.CheckCircle) }
-                Genres(genres, onShowShelf, firstGenre)
+                Genres(genres, onShowShelf, firstGenre, entryFilter)
                 Ratings(book, openReviews, Modifier.height(IntrinsicSize.Min))
             }
         }
@@ -371,7 +397,7 @@ private fun BesideRatings(modifier: Modifier, facts: (@Composable () -> Unit)?, 
 
 /** Up to three genres: buttons that filter My Shelf, or text when `onShowShelf` is `null`. */
 @Composable
-private fun Genres(genres: List<String>, onShowShelf: ((ShelfFilter) -> Unit)?, first: FocusRequester, modifier: Modifier = Modifier) {
+private fun Genres(genres: List<String>, onShowShelf: ((ShelfFilter) -> Unit)?, first: FocusRequester, entryFilter: MutableState<ShelfFilter?>, modifier: Modifier = Modifier) {
     if (genres.isEmpty()) return
     // A non-breaking space keeps each dot with the genre before it.
     if (onShowShelf == null) MetadataItem("Genres", genres.joinToString(" · "), Icons.Default.Sell, modifier, lines = 3)
@@ -380,9 +406,8 @@ private fun Genres(genres: List<String>, onShowShelf: ((ShelfFilter) -> Unit)?, 
         MetadataLabel("Genres", Icons.Default.Sell, Modifier.clearAndSetSemantics {})
         FlowRow(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
             genres.forEachIndexed { index, genre ->
-                DetailChip(genre, "Show your books in this genre", Modifier.testTag("detail-genre-$genre").then(if (index == 0) Modifier.focusRequester(first) else Modifier)) {
-                    onShowShelf(ShelfFilter.Genre(genre))
-                }
+                ShelfFilterChip(ShelfFilter.Genre(genre), "Show your books in this genre",
+                    Modifier.testTag("detail-genre-$genre").then(if (index == 0) Modifier.focusRequester(first) else Modifier), entryFilter, onShowShelf)
             }
         }
     }
@@ -397,11 +422,10 @@ private fun MetadataLabel(label: String, icon: ImageVector, modifier: Modifier =
     }
 }
 
-/** A labeled value in the metadata row, read as one item; it takes focus only for TalkBack. */
+/** A labeled value in the metadata row, a [talkBackStop]. */
 @Composable
 private fun MetadataItem(label: String, value: String, icon: ImageVector, modifier: Modifier = Modifier, lines: Int = 2) {
-    val talkBack = LocalAccessibilityPreferences.current?.talkBack == true
-    Column(modifier.semantics(mergeDescendants = true) {}.focusable(talkBack), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+    Column(modifier.talkBackStop(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         MetadataLabel(label, icon)
         Text(value, style = MaterialTheme.typography.titleSmall, maxLines = lines, overflow = TextOverflow.Ellipsis)
     }
@@ -423,10 +447,10 @@ private fun Ratings(book: Book, openReviews: (() -> Unit)?, modifier: Modifier =
             List(10) { book.ratingDistribution.getOrElse(it) { 0 } }
         }
     }
-    val locale = LocalConfiguration.current.locales[0]
+    // The whole ratings line formats numbers in the reader's locale, as averageScore does.
     val mine = book.personalRating?.score()
-    val average = book.communityRating?.let { String.format(locale, "%.1f", it) }
-    val count = book.communityRating?.let { "${NumberFormat.getIntegerInstance(locale).format(book.ratingsCount ?: 0)} ratings" }
+    val average = book.communityRating?.averageScore()
+    val count = book.communityRating?.let { "${NumberFormat.getIntegerInstance().format(book.ratingsCount ?: 0)} ratings" }
     // The half-star bin that holds your rating.
     val yours = book.personalRating?.let { (it * 2).roundToInt() - 1 }?.takeIf { it in distribution.indices }
     val summary = buildString {
@@ -512,7 +536,6 @@ private fun SeriesPopup(series: SeriesInfo, current: Book, state: LibraryState, 
     val pager = rememberPagerState(series.books.indexOfFirst { it.id == current.id }.coerceAtLeast(0) / (columns * 2)) { pages.size }
     val initialFocus = remember { FocusRequester() }
     var focusPlaced by remember { mutableStateOf(false) }
-    fun read(book: Book?) = book != null && !book.isReading && (book.isRead || book.finishedDate != null)
     Dialog(onDismissRequest = dismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurface, LocalDensity provides density) {
             val caption = LocalContentColor.current.copy(alpha = .72f)
@@ -520,7 +543,7 @@ private fun SeriesPopup(series: SeriesInfo, current: Book, state: LibraryState, 
                 .padding(horizontal = 30.dp, vertical = 20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Column(Modifier.padding(horizontal = 36.dp)) {
                     Text(series.name, style = MaterialTheme.typography.headlineSmall, modifier = Modifier.semantics { heading() })
-                    Text("${series.books.count { read(owned[it.id]) }} of ${series.books.size} read", style = MaterialTheme.typography.titleMedium, color = caption)
+                    Text("${series.books.count { owned[it.id]?.isFinished == true }} of ${series.books.size} read", style = MaterialTheme.typography.titleMedium, color = caption)
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, contentDescription = null, tint = if (pager.currentPage > 0) caption else Color.Transparent)
@@ -538,7 +561,7 @@ private fun SeriesPopup(series: SeriesInfo, current: Book, state: LibraryState, 
                                                 onClick = { mine?.let(open) }, onFocus = {}, columnWidth = 72.dp, onShelf = false,
                                                 description = "$position, ${entry.title}${if (mine == null) ", not in your library" else ""}",
                                                 modifier = Modifier.testTag("series-book-${entry.id}")
-                                                    .then(if (isCurrent || read(mine)) Modifier else Modifier.graphicsLayer { alpha = .4f; compositingStrategy = CompositingStrategy.ModulateAlpha })
+                                                    .then(if (isCurrent || mine?.isFinished == true) Modifier else Modifier.graphicsLayer { alpha = .4f; compositingStrategy = CompositingStrategy.ModulateAlpha })
                                                     .then(if (isCurrent) Modifier.focusRequester(initialFocus) else Modifier))
                                             // The pager composes covers as it lays out, so the current one takes focus when it first appears.
                                             if (isCurrent) LaunchedEffect(Unit) { if (!focusPlaced) { focusPlaced = true; initialFocus.requestFocus() } }

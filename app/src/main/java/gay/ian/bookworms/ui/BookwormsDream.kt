@@ -3,7 +3,6 @@ package gay.ian.bookworms.ui
 import android.service.dreams.DreamService
 import androidx.compose.runtime.*
 import androidx.compose.ui.platform.ComposeView
-import androidx.compose.ui.text.font.FontFamily
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.LifecycleRegistry
@@ -16,10 +15,7 @@ import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.darkColorScheme
 import gay.ian.bookworms.BookwormsApplication
-import gay.ian.bookworms.domain.FontStyle
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
-import java.time.LocalDate
+import gay.ian.bookworms.domain.currentDate
 
 /**
  * The system screensaver: the ambient presentation of the saved library, started by the TV's own
@@ -59,21 +55,18 @@ class BookwormsDream : DreamService(), LifecycleOwner, SavedStateRegistryOwner {
                 // The TV's timers end the dream, so the in-app session limit does not apply.
                 val state = library.copy(preferences = library.preferences.copy(sessionMinutes = 0))
                 // Read once, so a dream that runs past midnight keeps its on-this-day books.
-                val today = remember { LocalDate.now() }
-                val preparation = remember(library.books, library.social, library.preferences, today) { Any() }
-                val data by produceState(DisplayCollections(), preparation) {
-                    value = withContext(Dispatchers.Default) { library.displayCollections(preparation, today) }
+                val today = remember { currentDate() }
+                val prepared = rememberDisplayCollections(library, today)
+                val canDisplay = prepared.data.ambientViews(library.preferences, library.social).isNotEmpty()
+                LaunchedEffect(library.isLoading, prepared.ready, canDisplay) {
+                    if (!library.isLoading && prepared.ready && !canDisplay) finish()
                 }
-                val collectionsReady = data.preparedFor === preparation
-                val canDisplay = data.canDisplayAmbient(library.preferences, library.social)
-                LaunchedEffect(library.isLoading, collectionsReady, canDisplay) {
-                    if (!library.isLoading && collectionsReady && !canDisplay) finish()
-                }
-                val typography = MaterialTheme.typography.let { if (library.preferences.font == FontStyle.SERIF) it.withFamily(FontFamily.Serif) else it }
+                val systemTypography = MaterialTheme.typography
+                val typography = remember(library.preferences.font) { systemTypography.forFont(library.preferences.font) }
                 MaterialTheme(colorScheme = darkColorScheme(), typography = typography) {
                     CompositionLocalProvider(LocalMotionEnabled provides accessibility.animations) {
-                        if (!library.isLoading && collectionsReady && !accessibility.talkBack && canDisplay) {
-                            AmbientDisplay(state, data, container.artwork, ::finish)
+                        if (!library.isLoading && prepared.ready && !accessibility.talkBack && canDisplay) {
+                            AmbientDisplay(state, prepared.data, container.artwork, ::finish)
                         }
                     }
                 }

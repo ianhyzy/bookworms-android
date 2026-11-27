@@ -3,21 +3,30 @@
 import argparse
 import pathlib
 import struct
+import sys
 import zipfile
+
+# Matches the signing material that .gitignore keeps out of the repository.
+SIGNING_SUFFIXES = ('.jks', '.keystore', '.p12', '.pfx', '.key', '.pem')
+
+
+def require(condition, message):
+    if not condition:
+        sys.exit(message)
 
 
 def verify(path):
     with zipfile.ZipFile(path) as archive:
         names = archive.namelist()
-        assert any(n.endswith('baseline.prof') for n in names), 'Missing packaged Baseline Profile'
-        assert not any(n.endswith(('.jks', '.keystore')) for n in names), 'Private signing material in artifact'
+        require(any(n.endswith('baseline.prof') for n in names), 'Missing packaged Baseline Profile')
+        require(not any(n.lower().endswith(SIGNING_SUFFIXES) for n in names), 'Private signing material in artifact')
         libraries = [n for n in names if '/lib/' in '/' + n and n.endswith('.so')]
         abis = {n.split('/lib/')[-1].split('/')[0] for n in ('/' + x for x in libraries)}
         if libraries:
-            assert {'armeabi-v7a', 'arm64-v8a'} <= abis, 'Native libraries must support both ARM architectures'
+            require({'armeabi-v7a', 'arm64-v8a'} <= abis, 'Native libraries must support both ARM architectures')
         for name in libraries:
             raw = archive.read(name)
-            assert raw[:4] == b'\x7fELF', f'Invalid ELF: {name}'
+            require(raw[:4] == b'\x7fELF', f'Invalid ELF: {name}')
             is64 = raw[4] == 2
             order = '<' if raw[5] == 1 else '>'
             if not is64:
@@ -29,7 +38,7 @@ def verify(path):
                 kind = struct.unpack_from(order + 'I', raw, offset)[0]
                 alignment = struct.unpack_from(order + 'Q', raw, offset + 48)[0]
                 if kind == 1:
-                    assert alignment >= 16384, f'ELF load segment lacks 16 KB alignment: {name}'
+                    require(alignment >= 16384, f'ELF load segment lacks 16 KB alignment: {name}')
         print(f'{path.name}: Baseline Profile present; {len(libraries)} native libraries checked.')
         if not libraries:
             print('No app-bundled native code: the managed app has no ABI split or ELF page-size dependency.')

@@ -2,9 +2,9 @@ package gay.ian.bookworms.data.network
 
 import gay.ian.bookworms.domain.Book
 import gay.ian.bookworms.domain.CwaGateway
-import gay.ian.bookworms.domain.RequestRecord
 import gay.ian.bookworms.domain.Source
 import gay.ian.bookworms.domain.SourceFailure
+import gay.ian.bookworms.domain.UNKNOWN_AUTHOR
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
@@ -22,25 +22,20 @@ import org.xml.sax.helpers.DefaultHandler
 import java.io.IOException
 import java.io.StringReader
 import java.security.MessageDigest
-import java.util.concurrent.TimeUnit
 import java.util.concurrent.ConcurrentHashMap
 import javax.xml.parsers.SAXParserFactory
 import kotlin.coroutines.coroutineContext
 
 /** Fetches complete OPDS snapshots with Basic credentials confined to the configured HTTPS origin. */
-class CwaClient(
-    client: OkHttpClient = OkHttpClient(),
-    private val onRequest: (RequestRecord) -> Unit = {},
-) : CwaGateway {
-    private val http = client.newBuilder().followRedirects(false).followSslRedirects(false)
-        .callTimeout(30, TimeUnit.SECONDS).build()
+class CwaClient(client: OkHttpClient = OkHttpClient()) : CwaGateway {
+    private val http = client.noRedirects()
     private val retryAt = ConcurrentHashMap<String, Long>()
 
     override suspend fun library(server: String, username: String, password: String): List<Book> = withContext(Dispatchers.IO) {
         val canonical = canonicalServer(server)
         val base = canonical.toHttpUrl()
         if (username.isBlank() || ':' in username || username.any { it.isISOControl() } || password.isEmpty())
-            throw problem(SourceFailure.Kind.INVALID_INPUT, "Enter a CWA username and password. The username cannot contain a colon.")
+            throw SourceFailure(SourceFailure.Kind.INVALID_INPUT, "Enter a CWA username and password. The username cannot contain a colon.")
         val authorization = Credentials.basic(username, password, Charsets.UTF_8)
         var next: HttpUrl? = (canonical + "/opds/new").toHttpUrl()
         val visited = hashSetOf<String>()
@@ -61,53 +56,48 @@ class CwaClient(
 
     private data class Page(val body: String, val url: HttpUrl)
     private suspend fun request(page: HttpUrl, base: HttpUrl, authorization: String): Page {
-        var url = page
         val redirected = hashSetOf<String>()
+        /** `target` when it is a new address within the base; credentials go only there. */
+        fun checked(target: HttpUrl) = target.takeIf { safeWithinBase(base, it) && redirected.add(it.toString()) } ?: throw unsafe()
+        var url = checked(page)
         repeat(6) {
-            if (!safeWithinBase(base, url) || !redirected.add(url.toString())) throw unsafe()
             coroutineContext.ensureActive()
             if (System.currentTimeMillis() < (retryAt[base.toString()] ?: 0L))
-                throw problem(SourceFailure.Kind.RATE_LIMIT, "CWA is limiting requests. Retry later.")
+                throw SourceFailure(SourceFailure.Kind.RATE_LIMIT, "CWA is limiting requests. Retry later.")
             val request = Request.Builder().url(url).header("Authorization", authorization)
                 .header("Accept", "application/atom+xml, application/xml")
                 .header("User-Agent", "Bookworms/1.0 (read-only OPDS client)").build()
-            val started = System.currentTimeMillis()
             try {
                 http.newCall(request).awaitResponse().use { response ->
-                    onRequest(RequestRecord("CWA", response.code.toString(), System.currentTimeMillis() - started, started))
                     when (response.code) {
-                        401 -> throw problem(SourceFailure.Kind.AUTHENTICATION, "CWA rejected the login. Use a local CWA account with OPDS access.")
-                        403 -> throw problem(SourceFailure.Kind.PERMISSION, "CWA denied catalog access. Check OPDS permissions.")
-                        404 -> throw problem(SourceFailure.Kind.INVALID_INPUT, "The OPDS catalog was not found. Check the CWA address and OPDS settings.")
+                        401 -> throw SourceFailure(SourceFailure.Kind.AUTHENTICATION, "CWA rejected the login. Use a local CWA account with OPDS access.")
+                        403 -> throw SourceFailure(SourceFailure.Kind.PERMISSION, "CWA denied catalog access. Check OPDS permissions.")
+                        404 -> throw SourceFailure(SourceFailure.Kind.INVALID_INPUT, "The OPDS catalog was not found. Check the CWA address and OPDS settings.")
                         429 -> {
                             retryAt[base.toString()] = System.currentTimeMillis() + retryDelayMillis(response.header("Retry-After"), System.currentTimeMillis())
-                            throw problem(SourceFailure.Kind.RATE_LIMIT, "CWA is limiting requests. Retry later.")
+                            throw SourceFailure(SourceFailure.Kind.RATE_LIMIT, "CWA is limiting requests. Retry later.")
                         }
-                        301, 302, 303, 307, 308 -> {
-                            url = response.header("Location")?.let(url::resolve) ?: throw unsafe()
-                            if (!safeWithinBase(base, url)) throw unsafe()
-                        }
+                        301, 302, 303, 307, 308 -> url = checked(response.header("Location")?.let(url::resolve) ?: throw unsafe())
                         200 -> return Page(response.boundedBody(20_000_000), url)
-                        else -> throw problem(SourceFailure.Kind.NETWORK, "CWA could not complete the request (HTTP ${response.code}).")
+                        else -> throw SourceFailure(SourceFailure.Kind.NETWORK, "CWA could not complete the request (HTTP ${response.code}).")
                     }
                 }
             } catch (_: IOException) {
                 coroutineContext.ensureActive()
-                onRequest(RequestRecord("CWA", "NETWORK", System.currentTimeMillis() - started, started))
-                throw problem(SourceFailure.Kind.NETWORK, "CWA could not be reached. Check your connection.")
+                throw SourceFailure(SourceFailure.Kind.NETWORK, "CWA could not be reached. Check your connection.")
             }
         }
-        throw unsafe()
+        throw SourceFailure(SourceFailure.Kind.INVALID_DATA, "CWA redirected too many times. Check the server address.")
     }
 
     companion object {
         fun canonicalServer(server: String): String {
             val url = server.trim().toHttpUrlOrNull() ?: throw invalidServer()
-            if (!url.isHttps || url.username.isNotEmpty() || url.password.isNotEmpty() || url.query != null || url.fragment != null)
+            if (!url.isSafeHttps() || url.query != null || url.fragment != null)
                 throw invalidServer()
             return url.toString().trimEnd('/')
         }
-        fun sameOrigin(a: HttpUrl, b: HttpUrl): Boolean = a.isHttps && b.isHttps && a.host == b.host && a.port == b.port && b.username.isEmpty() && b.password.isEmpty()
+        fun sameOrigin(a: HttpUrl, b: HttpUrl): Boolean = a.isHttps && b.isSafeHttps() && a.host == b.host && a.port == b.port
         fun safeWithinBase(base: HttpUrl, target: HttpUrl): Boolean {
             val path = base.encodedPath.trimEnd('/')
             return sameOrigin(base, target) && (path.isEmpty() || target.encodedPath == path || target.encodedPath.startsWith("$path/"))
@@ -116,7 +106,7 @@ class CwaClient(
             val digest = MessageDigest.getInstance("SHA-256").digest("cwa:${canonicalServer(server)}:$identifier".toByteArray(Charsets.UTF_8))
             return digest.take(6).fold(0L) { value, byte -> (value shl 8) or (byte.toLong() and 255L) } + 1_000_000_000_000_000L
         }
-        private fun invalidServer() = problem(SourceFailure.Kind.INVALID_INPUT, "Enter an HTTPS server address without credentials, a query, or a fragment.")
+        private fun invalidServer() = SourceFailure(SourceFailure.Kind.INVALID_INPUT, "Enter an HTTPS server address without credentials, a query, or a fragment.")
     }
 }
 
@@ -197,10 +187,11 @@ private class FeedHandler(private val page: HttpUrl, private val base: HttpUrl) 
         }
         if (localName == "entry" && stack.size == 2) {
             val item = entry ?: throw invalidFeed()
-            if (item.id.isBlank() || item.title.isBlank() || !item.acquisition) throw invalidFeed()
-            books.add(Book(
+            if (item.id.isBlank() || item.title.isBlank()) throw invalidFeed()
+            // An entry without an acquisition link is a book without files; the library leaves it out.
+            if (item.acquisition) books.add(Book(
                 id = CwaClient.bookId(base.toString(), item.id), title = item.title,
-                author = item.authors.map { it.collapseWhitespace() }.filter { it.isNotEmpty() }.distinct().joinToString(", ").ifBlank { "Unknown author" },
+                author = item.authors.map { it.collapseWhitespace() }.filter { it.isNotEmpty() }.distinct().joinToString(", ").ifBlank { UNKNOWN_AUTHOR },
                 description = cleanReview(item.summary), coverUrl = item.cover, publicationYear = item.year,
                 format = "Ebook", genres = item.tags.distinct(), sources = setOf(Source.CWA), coverSource = Source.CWA, isOwned = true,
             ))
@@ -212,7 +203,6 @@ private class FeedHandler(private val page: HttpUrl, private val base: HttpUrl) 
     }
 }
 
-private fun problem(kind: SourceFailure.Kind, message: String) = SourceFailure(kind, message)
-private fun unsafe() = problem(SourceFailure.Kind.INVALID_DATA, "The catalog linked outside its HTTPS server or base path. The request was stopped to protect your login.")
-private fun incomplete() = problem(SourceFailure.Kind.INVALID_DATA, "The catalog could not be loaded completely. Saved books are unchanged.")
-private fun invalidFeed() = problem(SourceFailure.Kind.INVALID_DATA, "The server did not return a valid OPDS book catalog. Check the address and OPDS access.")
+private fun unsafe() = SourceFailure(SourceFailure.Kind.INVALID_DATA, "The catalog linked outside its HTTPS server or base path. The request was stopped to protect your login.")
+private fun incomplete() = SourceFailure(SourceFailure.Kind.INVALID_DATA, "The catalog could not be loaded completely. Saved books are unchanged.")
+private fun invalidFeed() = SourceFailure(SourceFailure.Kind.INVALID_DATA, "The server did not return a valid OPDS book catalog. Check the address and OPDS access.")

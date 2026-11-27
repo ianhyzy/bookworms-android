@@ -1,11 +1,17 @@
 package gay.ian.bookworms.data.network
 
-import gay.ian.bookworms.domain.RequestRecord
 import gay.ian.bookworms.domain.SourceFailure
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.*
+import gay.ian.bookworms.data.HardcoverSession
+import gay.ian.bookworms.domain.CredentialRepository
+import gay.ian.bookworms.domain.HardcoverLogin
+import gay.ian.bookworms.domain.Source
+import okhttp3.HttpUrl
+import okhttp3.OkHttpClient
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
+import okhttp3.mockwebserver.SocketPolicy
 import org.junit.After
 import org.junit.Assert.*
 import org.junit.Before
@@ -13,11 +19,22 @@ import org.junit.Test
 
 class HardcoverClientTest {
     private lateinit var server: MockWebServer
+    /** Trusts the mock server's certificate. */
+    private lateinit var transport: OkHttpClient
     private lateinit var client: HardcoverClient
-    private val records = mutableListOf<RequestRecord>()
     private val token = "hc_pat_fixture_only"
-    @Before fun setup() { server = MockWebServer(); server.start(); client = HardcoverClient(onRequest = { records.add(it) }, endpoint = server.url("/graphql").toString(), pacingMillis = 0) }
+    @Before fun setup() {
+        val (https, trusting) = httpsMockServer()
+        server = https
+        transport = trusting
+        client = HardcoverClient(transport, endpoint = endpoint(), pacingMillis = 0)
+    }
+    private fun endpoint() = server.httpsUrl("/graphql")
     @After fun cleanup() { server.shutdown() }
+    private fun image(name: String, width: Int?, height: Int?) = buildJsonObject {
+        put("url", "https://images.test/$name.jpg"); width?.let { put("width", it) }; height?.let { put("height", it) }
+    }
+    private fun url(name: String) = "https://images.test/$name.jpg"
     private fun enqueue(data: String) { server.enqueue(MockResponse().setHeader("Content-Type", "application/json").setBody("{\"data\":$data}")) }
     private fun owner() = enqueue("""{"me":[{"id":9007199254740991,"username":"reader","name":"Test Reader"}]}""")
     private fun row(id: Int, bookId: Long = id.toLong()) = """{"id":$id,"book":{"id":$bookId,"title":"Book $id"}}"""
@@ -87,7 +104,7 @@ class HardcoverClientTest {
     @Test fun `following leaves out blocked readers after reading the complete block list`() = runBlocking {
         enqueue("{\"user_blocks\":[" + (1..100).joinToString(",") { "{\"id\":$it,\"blocked_user_id\":${1000 + it}}" } + "]}")
         enqueue("""{"user_blocks":[{"id":101,"blocked_user_id":3},{"id":102,"blocked_user_id":null}]}""")
-        enqueue("""{"followed_users":[{"followed_user":{"id":2,"username":"b"}},{"followed_user":{"id":3,"username":"c"}},{"followed_user":{"id":4,"username":"d"}}]}""")
+        enqueue("""{"followed_users":[{"id":502,"followed_user":{"id":2,"username":"b"}},{"id":503,"followed_user":{"id":3,"username":"c"}},{"id":504,"followed_user":{"id":4,"username":"d"}}]}""")
         assertEquals(listOf(2L, 4L), client.following(token, 1).map { it.id })
         val first = body()
         val second = body()
@@ -100,12 +117,10 @@ class HardcoverClientTest {
         expectFailure(SourceFailure.Kind.INVALID_DATA) { client.following(token, 1) }
         server.enqueue(MockResponse().setResponseCode(403))
         expectFailure(SourceFailure.Kind.PERMISSION) { client.reviews(token, 42, 1) }
-        server.enqueue(MockResponse().setResponseCode(403))
-        expectFailure(SourceFailure.Kind.PERMISSION) { client.activities(token, 1) }
-        assertEquals(3, server.requestCount)
+        assertEquals(2, server.requestCount)
     }
     @Test fun `social library requests device language editions and preserves review likes`() = runBlocking {
-        val localized = HardcoverClient(endpoint = server.url("/graphql").toString(), pacingMillis = 0, language = "fr")
+        val localized = HardcoverClient(transport, endpoint = endpoint(), pacingMillis = 0, language = "fr")
         enqueue("""{"user_books":[{"id":1,"rating":4,"review":"Good","likes_count":7,
           "book":{"id":42,"title":"Example","editions":[{"image":{"url":"https://images.test/french.jpg","width":600,"height":900}}]},
           "edition":{"language":{"code2":"en"},"image":{"url":"https://images.test/english.jpg","width":1000,"height":1500}}}]}""")
@@ -117,17 +132,30 @@ class HardcoverClientTest {
         assertTrue(request["query"]!!.jsonPrimitive.content.contains("limit: 5"))
     }
     @Test fun `server errors and dropped responses retry, then give up`() = runBlocking {
-        val retrying = HardcoverClient(endpoint = server.url("/graphql").toString(), pacingMillis = 0, retryDelaysMillis = listOf(0, 0))
+        val retrying = HardcoverClient(transport, endpoint = endpoint(), pacingMillis = 0, retryDelaysMillis = listOf(0, 0))
         server.enqueue(MockResponse().setResponseCode(503))
-        server.enqueue(MockResponse().setResponseCode(502))
+        // The connection drops after the headers, partway through the body.
+        server.enqueue(MockResponse().setHeader("Content-Type", "application/json").setBody("""{"data":{"me":[{"id":1}]}}""")
+            .setSocketPolicy(SocketPolicy.DISCONNECT_DURING_RESPONSE_BODY))
         owner()
         assertEquals(9007199254740991L, retrying.verify(token).id)
         repeat(3) { server.enqueue(MockResponse().setResponseCode(500)) }
         expectFailure(SourceFailure.Kind.NETWORK) { retrying.verify(token) }
         assertEquals(6, server.requestCount)
     }
+    @Test fun `queries reach Hardcover's GraphQL endpoint by default`() = runBlocking {
+        val seen = mutableListOf<HttpUrl>()
+        owner()
+        assertEquals(9007199254740991L, HardcoverClient(transport.routedTo(server, seen), pacingMillis = 0).verify(token).id)
+        assertEquals(listOf("https://api.hardcover.app/v1/graphql"), seen.map { it.toString() })
+        assertEquals("POST", server.takeRequest().method)
+    }
+    @Test fun `only HTTPS endpoints receive tokens`() {
+        for (insecure in listOf("http://127.0.0.1/graphql", "http://api.hardcover.app/v1/graphql", "not a URL"))
+            assertThrows(IllegalArgumentException::class.java) { HardcoverClient(endpoint = insecure) }
+    }
     @Test fun `short rate limits retry after their wait and long ones end the request`() = runBlocking {
-        val retrying = HardcoverClient(endpoint = server.url("/graphql").toString(), pacingMillis = 0, retryDelaysMillis = listOf(0, 0))
+        val retrying = HardcoverClient(transport, endpoint = endpoint(), pacingMillis = 0, retryDelaysMillis = listOf(0, 0))
         server.enqueue(MockResponse().setResponseCode(429).setHeader("Retry-After", "1"))
         owner()
         assertEquals(9007199254740991L, retrying.verify(token).id)
@@ -136,10 +164,6 @@ class HardcoverClientTest {
         assertEquals(3, server.requestCount)
     }
     @Test fun `covers consider other editions, demote foreign logged editions, and fall back to square art`() {
-        fun image(name: String, width: Int?, height: Int?) = buildJsonObject {
-            put("url", "https://images.test/$name.jpg"); width?.let { put("width", it) }; height?.let { put("height", it) }
-        }
-        val url = { name: String -> "https://images.test/$name.jpg" }
         // A popular edition's portrait cover beats square audiobook art on the reader's edition.
         assertEquals(url("popular"), HardcoverClient.coverUrls(image("edition", 1000, 1000), image("book", 100, 100), listOf(image("popular", 600, 900))).first)
         // A logged edition in another language loses to any other usable cover.
@@ -255,8 +279,24 @@ class HardcoverClientTest {
         assertNull(finished.progress); assertNull(finished.startedDate); assertNull(finished.seriesId)
         server.takeRequest()
         val query = Json.parseToJsonElement(server.takeRequest().body.readUtf8()).jsonObject["query"]!!.jsonPrimitive.content
-        assertTrue(query.contains("current_read: user_book_reads") && query.contains("audio_seconds") && query.contains("book_series { featured position series { id name } }"))
+        assertTrue(query.contains("current_read: user_book_reads") && query.contains("audio_seconds") && query.contains("book_series { featured position series { id name books_count primary_books_count } }"))
         assertFalse(query.contains("mutation"))
+    }
+    @Test fun `details name a book's shortest series, featured first on a tie`() = runBlocking {
+        owner()
+        enqueue("""{"user_books":[
+          {"id":1,"status_id":3,"book":{"id":42,"title":"In three series","book_series":[
+            {"featured":true,"position":7,"series":{"id":1,"name":"The Long Fictional Saga","books_count":41,"primary_books_count":40}},
+            {"featured":false,"position":2,"series":{"id":2,"name":"A Fictional Trio","books_count":5,"primary_books_count":3}},
+            {"featured":false,"position":1,"series":{"id":3,"name":"A Fictional Pair","books_count":3,"primary_books_count":0}}]}},
+          {"id":2,"status_id":3,"book":{"id":43,"title":"Tied","book_series":[
+            {"featured":false,"position":1,"series":{"id":4,"name":"Another Trio","primary_books_count":3}},
+            {"featured":true,"position":2,"series":{"id":5,"name":"Featured Trio","primary_books_count":3}}]}}
+        ]}""")
+        val books = client.library(token).associateBy { it.id }
+        // The pair has no primary count, so its total of 3 ties the trio's 3; neither is featured, so the name decides.
+        assertEquals(Triple(3L, "A Fictional Pair", 3), books.getValue(42).let { Triple(it.seriesId, it.seriesName, it.seriesSize) })
+        assertEquals(5L to 2.0, books.getValue(43).let { it.seriesId to it.seriesPosition })
     }
     @Test fun `another reader's current read is never kept`() = runBlocking {
         enqueue("""{"user_books":[{"id":1,"rating":4,"status_id":2,"book":{"id":42,"title":"A Book"},"current_read":[{"progress":50}]}]}""")
@@ -309,10 +349,6 @@ class HardcoverClientTest {
         assertEquals(2, server.requestCount)
     }
     @Test fun `covers prefer sharp portrait images and reject photos and square art`() {
-        fun image(name: String, width: Int?, height: Int?) = buildJsonObject {
-            put("url", "https://images.test/$name.jpg"); width?.let { put("width", it) }; height?.let { put("height", it) }
-        }
-        val url = { name: String -> "https://images.test/$name.jpg" }
         // The edition wins unless the default image is clearly taller.
         assertEquals(url("edition") to url("book"), HardcoverClient.coverUrls(image("edition", 400, 600), image("book", 440, 660)))
         assertEquals(url("book") to url("edition"), HardcoverClient.coverUrls(image("edition", 400, 600), image("book", 1000, 1500)))
@@ -341,30 +377,42 @@ class HardcoverClientTest {
     @Test fun `HTTP and GraphQL permission failures remain distinct`() = runBlocking {
         server.enqueue(MockResponse().setResponseCode(401))
         expectFailure(SourceFailure.Kind.AUTHENTICATION) { client.verify(token) }
+        // A denial's message never repeats the response body.
         server.enqueue(MockResponse().setResponseCode(403).setBody(token))
-        expectFailure(SourceFailure.Kind.PERMISSION) { client.verify(token) }
+        val denied = try { client.verify(token); null } catch (failure: SourceFailure) { failure }
+        assertEquals(SourceFailure.Kind.PERMISSION, denied?.kind)
+        assertFalse(denied?.message.orEmpty().contains(token))
         server.enqueue(MockResponse().setBody("""{"errors":[{"message":"insufficient scope"}],"data":{"me":[]}}"""))
         expectFailure(SourceFailure.Kind.PERMISSION) { client.verify(token) }
-        assertFalse(records.toString().contains(token))
     }
     @Test fun `a rejected token is renewed once and later requests use the renewal`() = runBlocking {
-        val rejected = mutableListOf<String>()
-        val renewing = HardcoverClient(endpoint = server.url("/graphql").toString(), pacingMillis = 0, renew = { rejected += it; "fixture-renewed" })
+        val vault = object : CredentialRepository {
+            var saved: String? = HardcoverLogin("fixture-access-1", "fixture-refresh-1", Long.MAX_VALUE).encoded()
+            override suspend fun read(source: Source) = saved
+            override suspend fun write(source: Source, secret: String) { saved = secret }
+            override suspend fun remove(source: Source) { saved = null }
+            override suspend fun replace(source: Source, expected: String, secret: String) = (saved == expected).also { if (it) saved = secret }
+        }
+        val spent = mutableListOf<String>()
+        val session = HardcoverSession(vault, { refresh -> spent += refresh; HardcoverLogin("fixture-access-${spent.size + 1}", "fixture-refresh-${spent.size + 1}", Long.MAX_VALUE) }, revoke = {})
+        val renewing = HardcoverClient(transport, endpoint = endpoint(), pacingMillis = 0, latest = session::latest, renew = session::renew)
         server.enqueue(MockResponse().setResponseCode(401))
         owner()
         owner()
-        assertEquals(9007199254740991L, renewing.verify(token).id)
-        assertEquals(9007199254740991L, renewing.verify(token).id)
-        assertEquals(listOf(token), rejected)
-        assertEquals(listOf("Bearer $token", "Bearer fixture-renewed", "Bearer fixture-renewed"), List(3) { server.takeRequest().getHeader("Authorization") })
-        server.enqueue(MockResponse().setResponseCode(401))
-        expectFailure(SourceFailure.Kind.AUTHENTICATION) { renewing.verify(token) }
-        assertEquals("A renewal that returns the rejected token ends the request", listOf(token, "fixture-renewed"), rejected)
-        assertEquals(4, server.requestCount)
+        // The sync holds the token it started with; after the renewal, later requests send the replacement.
+        assertEquals(9007199254740991L, renewing.verify("fixture-access-1").id)
+        assertEquals(9007199254740991L, renewing.verify("fixture-access-1").id)
+        assertEquals(listOf("fixture-refresh-1"), spent)
+        assertEquals(listOf("fixture-access-1", "fixture-access-2", "fixture-access-2"), List(3) { server.takeRequest().getHeader("Authorization")!!.removePrefix("Bearer ") })
+        // Each request renews once at most: a renewed token that is rejected too ends it.
+        repeat(2) { server.enqueue(MockResponse().setResponseCode(401)) }
+        expectFailure(SourceFailure.Kind.AUTHENTICATION) { renewing.verify("fixture-access-1") }
+        assertEquals(listOf("fixture-refresh-1", "fixture-refresh-2"), spent)
+        assertEquals(listOf("fixture-access-2", "fixture-access-3"), List(2) { server.takeRequest().getHeader("Authorization")!!.removePrefix("Bearer ") })
     }
     @Test fun `Hasura token errors and a token without an account are renewed like a 401`() = runBlocking {
         val rejected = mutableListOf<String>()
-        val renewing = HardcoverClient(endpoint = server.url("/graphql").toString(), pacingMillis = 0, renew = { rejected += it; "fixture-renewed-$it" })
+        val renewing = HardcoverClient(transport, endpoint = endpoint(), pacingMillis = 0, renew = { rejected += it; "fixture-renewed-$it" })
         server.enqueue(MockResponse().setBody("""{"errors":[{"message":"Could not verify JWT: JWTExpired","extensions":{"code":"invalid-jwt","path":"$"}}]}"""))
         owner()
         assertEquals(9007199254740991L, renewing.verify("fixture-a").id)
@@ -387,12 +435,10 @@ class HardcoverClientTest {
         assertEquals(1, server.requestCount)
     }
     @Test fun `feed reads status review and conservatively hides unknown spoilers`() = runBlocking {
-        noBlocks()
-        enqueue("""{"followed_users":[{"followed_user":{"id":2,"username":"friend"}}]}""")
         enqueue("""{"activities":[{"id":5,"created_at":"2026-09-01","event":"UserBookActivity","likes_count":3,
           "user":{"id":2,"username":"friend"},"book":{"id":10,"title":"Ten"},
           "data":{"userBook":{"statusId":2,"progress":35,"rating":4.5,"review":"<p>A good book</p>"}}}]}""")
-        val activity = client.activities(token, 1).single()
+        val activity = client.activities(token, listOf(2L)).single()
         assertEquals("Reading progress: 35%", activity.summary)
         assertEquals(3, activity.likes)
         assertEquals(4.5, activity.rating)
@@ -400,18 +446,15 @@ class HardcoverClientTest {
         assertTrue(activity.review!!.spoiler)
     }
     @Test fun `feed books carry catalog details and edition covers from a fixed document`() = runBlocking {
-        val localized = HardcoverClient(endpoint = server.url("/graphql").toString(), pacingMillis = 0, language = "fr")
-        noBlocks()
-        enqueue("""{"followed_users":[{"followed_user":{"id":2,"username":"friend"}}]}""")
+        val localized = HardcoverClient(transport, endpoint = endpoint(), pacingMillis = 0, language = "fr")
         enqueue("""{"activities":[{"id":5,"created_at":"2026-09-01","event":"RatingActivity","user":{"id":2,"username":"friend"},"data":{"rating":4},
           "book":{"id":10,"title":"Ten","release_year":2024,"rating":4.2,"ratings_count":12,"ratings_distribution":[{"rating":4,"count":12}],
             "cached_tags":{"Genre":[{"tag":"Fiction","count":9},{"tag":"Fantasy","count":5}]},
             "editions":[{"image":{"url":"https://images.test/edition.jpg","width":600,"height":900}}]}}]}""")
-        val book = localized.activities(token, 1).single().book!!
+        val book = localized.activities(token, listOf(2L)).single().book!!
         assertEquals(listOf<Any?>(2024, 4.2, 12, listOf("Fantasy")), listOf(book.publicationYear, book.communityRating, book.ratingsCount, book.genres))
         assertEquals(12, book.ratingDistribution[7])
         assertEquals("https://images.test/edition.jpg", book.coverUrl)
-        repeat(2) { server.takeRequest() }
         val feed = body()
         assertEquals("fr", feed["variables"]!!.jsonObject["language"]!!.jsonPrimitive.content)
         val query = feed["query"]!!.jsonPrimitive.content
@@ -419,21 +462,27 @@ class HardcoverClientTest {
         assertFalse(query.contains("mutation"))
     }
     @Test fun `feed keeps the newest event per book and leaves out events without a book`() = runBlocking {
-        noBlocks()
-        enqueue("""{"followed_users":[{"followed_user":{"id":2,"username":"friend"}}]}""")
         fun event(id: Int, date: String, book: Int?) = "{\"id\":$id,\"created_at\":\"$date\",\"event\":\"RatingActivity\",\"user\":{\"id\":2,\"username\":\"friend\"}," +
             "\"data\":{\"rating\":5},\"book\":" + (book?.let { "{\"id\":$it,\"title\":\"Book $it\"}" } ?: "null") + "}"
         val events = listOf(event(1, "2026-09-01", 10), event(2, "2026-09-03", 10), event(3, "2026-09-05", null), event(4, "2026-09-03", 11)) +
             (5..30).map { event(it, "2026-01-01", it + 100) }
         enqueue("{\"activities\":[" + events.joinToString(",") + "]}")
         // Ties order by ID; the limit of 20 applies after older events for the same book are dropped.
-        assertEquals(listOf(4L, 2L) + (30L downTo 13L), client.activities(token, 1).map { it.id })
+        assertEquals(listOf(4L, 2L) + (30L downTo 13L), client.activities(token, listOf(2L)).map { it.id })
     }
-    @Test fun `empty follow list does not issue feed query`() = runBlocking {
+    @Test fun `no followed readers issue no feed query`() = runBlocking {
+        assertTrue(client.activities(token, emptyList()).isEmpty())
+        assertEquals(0, server.requestCount)
+    }
+    @Test fun `readers and feed events whose profile Hardcover withholds are left out`() = runBlocking {
         noBlocks()
-        enqueue("""{"followed_users":[]}""")
-        assertTrue(client.activities(token, 1).isEmpty())
-        assertEquals(2, server.requestCount)
+        enqueue("""{"followed_users":[{"id":501,"followed_user":null},{"id":502,"followed_user":{"id":2,"username":"friend"}},
+          {"id":503,"followed_user":{"id":3,"username":null,"name":"Private Reader"}},{"id":504,"followed_user":{"id":4,"username":" "}}]}""")
+        assertEquals(listOf(2L), client.following(token, 1).map { it.id })
+        enqueue("""{"activities":[{"id":5,"created_at":"2026-09-02","event":"RatingActivity","user":null,"data":{"rating":4},"book":{"id":10,"title":"Ten"}},
+          {"id":6,"created_at":"2026-09-01","event":"RatingActivity","user":{"id":3,"name":"Private Reader"},"data":{"rating":4},"book":{"id":11,"title":"Eleven"}},
+          {"id":7,"created_at":"2026-08-01","event":"RatingActivity","user":{"id":2,"username":"friend"},"data":{"rating":4},"book":{"id":12,"title":"Twelve"}}]}""")
+        assertEquals(listOf(7L), client.activities(token, listOf(2L, 3L)).map { it.id })
     }
     @Test fun `social library retains full rated collection and review spoiler flag`() = runBlocking {
         enqueue("""{"user_books":[{"id":1,"rating":5,"review":"<p>Hello &amp; goodbye.</p>","review_has_spoilers":false,"last_read_date":"2026-01-01","book":{"id":4,"title":"Four"}}]}""")
@@ -477,22 +526,19 @@ class HardcoverClientTest {
         expectFailure(SourceFailure.Kind.INVALID_DATA) { client.ratedBooks(token, 1) }
     }
     @Test fun `large following list retains newest activities from every feed chunk`() = runBlocking {
-        fun followers(ids: IntRange) = "{\"followed_users\":[" + ids.joinToString(",") { "{\"followed_user\":{\"id\":$it,\"username\":\"reader$it\"}}" } + "]}"
-        noBlocks()
-        enqueue(followers(1..100))
-        enqueue(followers(101..200))
-        enqueue(followers(201..201))
         fun event(id: Int, date: String) = "{\"id\":$id,\"created_at\":\"$date\",\"event\":\"RatingActivity\",\"user\":{\"id\":$id,\"username\":\"reader$id\"},\"data\":{\"rating\":5},\"book\":{\"id\":$id,\"title\":\"Book $id\"}}"
         enqueue("{\"activities\":[" + (1..20).joinToString(",") { event(it, "2026-01-01") } + "]}")
         enqueue("{\"activities\":[" + event(201, "2026-09-01") + "]}")
-        val activities = client.activities(token, 999)
+        val activities = client.activities(token, (1L..201L).toList())
         assertEquals(20, activities.size)
         assertEquals(201L, activities.first().id)
-        assertEquals(6, server.requestCount)
+        assertEquals(2, server.requestCount)
     }
     @Test fun `reviews are bounded inert text without image or link markup`() {
         assertEquals("A link and image", cleanReview("A [link](https://example.test) and ![image](https://example.test/private.jpg)<script>ignored()</script>"))
         assertEquals(30_000, cleanReview("x".repeat(40_000))!!.length)
+        // An escaped entity decodes once, so it stays literal text.
+        assertEquals("Write &lt;b&gt; for bold & more", cleanReview("Write &amp;lt;b&amp;gt; for bold &amp; more"))
     }
     @Test fun `redirect cannot send Hardcover authorization to another server`() = runBlocking {
         server.enqueue(MockResponse().setResponseCode(307).setHeader("Location", "https://elsewhere.invalid/graphql"))

@@ -10,9 +10,12 @@ import stat
 import subprocess
 from urllib.parse import urlsplit
 
+# The snapshot limits. PrivateHardcoverFixtureTool.kt writes within them and
+# PrivateLibraryReview.kt enforces them again on the emulator; change all three together.
 MAX_FIXTURE_BYTES = 32 * 1024 * 1024
 MAX_COVER_BYTES = 8 * 1024 * 1024
 MAX_ARTWORK_BYTES = 160 * 1024 * 1024
+MAX_COVERS = 200
 LONG_MAX = 2**63 - 1
 SECRET_KEYS = frozenset({
     "secret", "secrets", "credential", "credentials", "password", "accesstoken",
@@ -189,8 +192,7 @@ def _validate_private_fixture(folder: Path, root: Path) -> dict:
     books = _array(fixture.get("books"), "books")
     for book in books:
         _book(book)
-    # Optional, so snapshots prepared before series were saved still load.
-    series = _array(fixture.get("series", []), "series")
+    series = _array(fixture.get("series"), "series")
     for item in series:
         _positive_long(item.get("id"), "series ID")
         if not isinstance(item.get("name"), str) or not item["name"].strip():
@@ -218,6 +220,8 @@ def _validate_private_fixture(folder: Path, root: Path) -> dict:
         _book(rated.get("book"))
 
     artwork = _object(fixture.get("artwork"), "artwork")
+    if len(artwork) > MAX_COVERS:
+        raise PrivateFixtureError(f"Private fixture has more than {MAX_COVERS} covers")
     files = set()
     for url, filename in artwork.items():
         parsed = urlsplit(url)

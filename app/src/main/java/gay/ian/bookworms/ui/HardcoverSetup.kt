@@ -2,7 +2,6 @@
 
 package gay.ian.bookworms.ui
 
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.focusable
@@ -17,7 +16,6 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
@@ -58,7 +56,7 @@ internal fun HardcoverConnectionContent(
     reverify: Boolean,
     model: BookwormsViewModel,
     onConnected: () -> Unit,
-    onCancel: (() -> Unit)? = null,
+    onCancel: () -> Unit,
 ) {
     var usingToken by remember { mutableStateOf(!model.canLink) }
     if (usingToken) {
@@ -68,7 +66,7 @@ internal fun HardcoverConnectionContent(
             onConnected = onConnected,
             onCancel = {
                 if (model.canLink) usingToken = false
-                else onCancel?.invoke()
+                else onCancel()
             },
         )
     } else {
@@ -205,13 +203,9 @@ private fun HardcoverLinkContent(
                     .padding(12.dp)
                     .testTag("hardcover-token-qr")
             ) {
-                // A prefilled page saves typing the code; the bundled code opens the plain link page.
+                // A prefilled page saves typing the code; until Hardcover offers one, the code opens the plain link page.
                 link?.pageUrl?.let { QrCode(it, stringResource(R.string.hardcover_link_code_qr_description), Modifier.size(200.dp)) }
-                    ?: Image(
-                        painterResource(R.drawable.hardcover_link_qr),
-                        contentDescription = stringResource(R.string.hardcover_link_qr_description),
-                        modifier = Modifier.size(200.dp),
-                    )
+                    ?: QrCode(HARDCOVER_LINK_PAGE, stringResource(R.string.hardcover_link_qr_description), Modifier.size(200.dp))
             }
         }
         LaunchedEffect(Unit) { initialFocus.requestFocus() }
@@ -227,7 +221,7 @@ private fun HardcoverTokenContent(
     onCancel: () -> Unit,
 ) {
     var enteringToken by remember { mutableStateOf(false) }
-    // Secrets never enter saved instance state, URLs, or the QR resource.
+    // Secrets never enter saved instance state, URLs, or QR codes.
     var token by remember { mutableStateOf("") }
     var visible by remember { mutableStateOf(false) }
     val initialFocus = remember { FocusRequester() }
@@ -236,12 +230,8 @@ private fun HardcoverTokenContent(
     if (!enteringToken) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(24.dp)) {
             Column(Modifier.width(180.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Image(
-                    painterResource(R.drawable.hardcover_api_qr),
-                    contentDescription = stringResource(R.string.hardcover_qr_description),
-                    modifier = Modifier.size(180.dp),
-                )
-                Text("hardcover.app/account/api", style = MaterialTheme.typography.bodyMedium)
+                QrCode(HARDCOVER_API_PAGE, stringResource(R.string.hardcover_qr_description), Modifier.size(180.dp))
+                Text(stringResource(R.string.hardcover_api_address), style = MaterialTheme.typography.bodyMedium)
             }
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 FocusableParagraph(stringResource(R.string.hardcover_create_help), Modifier.focusRequester(initialFocus).testTag("hardcover-create-help"))
@@ -251,22 +241,22 @@ private fun HardcoverTokenContent(
         }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Button(onClick = { enteringToken = true }) { Text(stringResource(R.string.hardcover_enter_token)) }
-            Button(onClick = onCancel) { Text("Cancel") }
+            Button(onClick = onCancel) { Text(stringResource(R.string.hardcover_cancel)) }
         }
     } else {
         FocusableParagraph(stringResource(R.string.hardcover_phone_help), Modifier.focusRequester(initialFocus).testTag("hardcover-phone-help"))
         FocusableParagraph(stringResource(R.string.hardcover_paste_help), Modifier.testTag("hardcover-paste-help"))
-        NativeTextField("Personal access token", token, { token = it }, password = !visible)
+        NativeTextField(stringResource(R.string.hardcover_token_field), token, { token = it }, password = !visible)
         Text(stringResource(R.string.hardcover_token_help), style = MaterialTheme.typography.bodyMedium)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Button(onClick = { visible = !visible }, enabled = !busy) { Text(if (visible) "Hide secret" else "Show secret") }
+            Button(onClick = { visible = !visible }, enabled = !busy) { Text(stringResource(if (visible) R.string.hardcover_hide_token else R.string.hardcover_show_token)) }
             Button(onClick = {
                 val submitted = token.trim()
                 token = ""
                 visible = false
                 model.hardcover(submitted, onConnected)
-            }, enabled = !busy && token.isNotBlank()) { Text(if (busy) "Verifying…" else "Verify and connect") }
-            Button(onClick = onCancel, enabled = !busy) { Text("Cancel") }
+            }, enabled = !busy && token.isNotBlank()) { Text(stringResource(if (busy) R.string.hardcover_verifying else R.string.hardcover_verify)) }
+            Button(onClick = onCancel, enabled = !busy) { Text(stringResource(R.string.hardcover_cancel)) }
         }
         Button(onClick = { enteringToken = false; visible = false }, enabled = !busy) { Text(stringResource(R.string.hardcover_setup_instructions)) }
     }

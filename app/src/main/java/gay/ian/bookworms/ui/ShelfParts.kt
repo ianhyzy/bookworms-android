@@ -27,6 +27,7 @@ import androidx.compose.material.icons.filled.TabletAndroid
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.BlendMode
@@ -44,7 +45,6 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -57,8 +57,6 @@ import androidx.tv.material3.Icon
 import androidx.tv.material3.LocalContentColor
 import androidx.tv.material3.MaterialTheme
 import coil3.compose.AsyncImage
-import coil3.request.ImageRequest
-import gay.ian.bookworms.R
 import gay.ian.bookworms.domain.*
 import java.io.File
 
@@ -91,31 +89,6 @@ internal fun ShelfBoard(modifier: Modifier = Modifier, compact: Boolean = false,
         Box(Modifier.fillMaxWidth().height(surface).background(Brush.verticalGradient(listOf(lerp(color, Color.Black, .35f), lerp(color, Color.Black, .1f)))))
         Box(Modifier.fillMaxWidth().height(edge).background(Brush.verticalGradient(listOf(lerp(color, Color.White, .08f), lerp(color, Color.Black, .12f)))))
         Box(Modifier.fillMaxWidth().height(8.dp).background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = .18f), Color.Transparent))))
-    }
-}
-
-/**
- * Whether mostly empty shelves show a framed photo. Off for now; [ShelfPhoto], its assets, and the
- * layout that places it remain.
- */
-internal const val SHOWS_SHELF_PHOTOS = false
-
-/** The framed shelf photos, in a fixed order; a seed picks the first. */
-private val shelfPhotos = listOf(R.drawable.shelf_photo_1, R.drawable.shelf_photo_2, R.drawable.shelf_photo_3)
-
-/**
- * Every photo, starting at a position chosen by `seed`. Views pick a random seed when they appear;
- * a two-shelf view gives its shelves the first two photos, which always differ.
- */
-internal fun shelfPhotos(seed: Int): List<Int> = shelfPhotos.indices.map { shelfPhotos[(seed + it).mod(shelfPhotos.size)] }
-
-/** A decorative framed photo standing on the shelf, bottom aligned and centered in its width. */
-@Composable
-internal fun ShelfPhoto(photo: Int, height: Dp, modifier: Modifier = Modifier) {
-    val context = LocalContext.current
-    val request = remember(photo) { ImageRequest.Builder(context).data(photo).size(600).build() }
-    Box(modifier.testTag("shelf-photo").clearAndSetSemantics {}, contentAlignment = Alignment.BottomCenter) {
-        AsyncImage(request, contentDescription = null, contentScale = ContentScale.Fit, modifier = Modifier.height(height))
     }
 }
 
@@ -203,7 +176,7 @@ internal fun StarRating(rating: Double?, size: Dp = 22.dp) {
  */
 @Composable
 internal fun ReaderLabel(name: String, reader: Reader?, state: LibraryState, artwork: ArtworkRepository, style: TextStyle = MaterialTheme.typography.titleMedium, modifier: Modifier = Modifier) {
-    val avatar = reader?.avatarArtwork()?.let { artwork.cachedPath(it, state.configurations) }
+    val avatar = reader?.avatarArtwork()?.let { rememberCachedCover(it, state, artwork)?.path }
     var failed by remember(avatar, state.isPreparingArtwork) { mutableStateOf(false) }
     val size = with(androidx.compose.ui.platform.LocalDensity.current) { (style.fontSize * 1.5f).toDp() }
     Row(modifier, horizontalArrangement = Arrangement.spacedBy(size * .3f), verticalAlignment = Alignment.CenterVertically) {
@@ -222,8 +195,34 @@ internal fun LikesLabel(count: Int?) {
     if (count == null || count <= 0) return
     Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
         Icon(Icons.Default.FavoriteBorder, contentDescription = null, modifier = Modifier.size(14.dp), tint = LocalContentColor.current.copy(alpha = .7f))
-        Text(if (count == 1) "1 like" else "${NumberFormat.getIntegerInstance().format(count)} likes", style = MaterialTheme.typography.bodySmall, color = LocalContentColor.current.copy(alpha = .7f))
+        Text(likesText(count), style = MaterialTheme.typography.bodySmall, color = LocalContentColor.current.copy(alpha = .7f))
     }
+}
+
+/** "1 like" or "1,234 likes". */
+internal fun likesText(count: Int) = if (count == 1) "1 like" else "${NumberFormat.getIntegerInstance().format(count)} likes"
+
+/** Whether this review's text stays hidden: it's a spoiler, and `revealed` doesn't show spoilers automatically. */
+internal fun Review.isHidden(revealed: Boolean) = spoiler && !revealed
+
+/** A hidden spoiler review's text on a details card, which opens the review when selected. */
+internal const val SPOILER_CARD_TEXT = "Contains spoilers. Select to read."
+
+/** A hidden spoiler review's text in the Feed and Book Club panels, above their **Reveal spoilers** button. */
+internal const val SPOILER_PANEL_TEXT = "This review contains spoilers."
+
+/** A complete review under its byline. Opening it is the spoiler confirmation, so spoilers show. */
+@Composable
+internal fun ReviewDialog(text: String, book: Book?, byline: Byline, state: LibraryState, artwork: ArtworkRepository, dismiss: () -> Unit) {
+    LongTextDialog(text, dismiss = dismiss, book = book) { BylineRow(byline, state, artwork) }
+}
+
+/**
+ * Makes text that isn't a control, such as a statistic or a book fact, one item that takes focus
+ * only for TalkBack, which on TV reads what has focus.
+ */
+internal fun Modifier.talkBackStop() = composed {
+    semantics(mergeDescendants = true) {}.focusable(LocalAccessibilityPreferences.current?.talkBack == true)
 }
 
 @Composable

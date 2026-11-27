@@ -66,15 +66,16 @@ async function main() {
     if (spec.name === 'icon') assert(bytes <= 1024 * 1024, 'Play icon exceeds 1 MB');
     console.log(`${relative}: ${meta.width}×${meta.height}, ${meta.channels * 8}-bit PNG, sRGB, ${bytes} bytes`);
   }
-  // Launcher resources are regenerated only when explicitly running the full asset workflow.
+  // A launcher-size preview of the TV banner, for checking legibility at its smallest size.
+  await sharp(path.join(root, 'docs/store/banner-1280x720.png'))
+    .resize(320, 180).removeAlpha().withIccProfile('srgb').png()
+    .toFile(path.join(root, 'docs/store/banner-320x180.png'));
+  // Launcher resources ship inside the app, so they're regenerated unless --store-only is passed.
   if (!args.includes('--store-only')) {
     const foreground = svg(`<g transform="translate(-76 50) scale(.83)">${artwork}</g>`,
       512, 512, 'Bookworms adaptive icon foreground');
     await exportPng(foreground, 'app/src/main/res/drawable-nodpi/launcher_foreground.png', true);
     await exportPng(banner, 'app/src/main/res/drawable-nodpi/tv_banner.png', false);
-    await sharp(path.join(root, 'docs/store/banner-1280x720.png'))
-      .resize(320, 180).removeAlpha().withIccProfile('srgb').png()
-      .toFile(path.join(root, 'docs/store/banner-320x180.png'));
   }
 }
 main().catch(error => { console.error(error.message); process.exitCode = 1; });
