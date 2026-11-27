@@ -274,6 +274,20 @@ class RepositoryStorageTest {
         assertEquals(source.books.map { it.id }, source.previousLibraries.last().map { it.id })
         assertEquals(source.books.map { it.coverUrl }, source.previousLibraries.last().map { it.coverUrl })
     }
+    @Test fun keptCoversStayWithTheirOwnAccount() = runBlocking {
+        // Another account, after Disconnect, starts without the last account's covers, as on tvOS.
+        repository.connectHardcover(HardcoverLogin("fixture"))
+        repository.disconnect(Source.HARDCOVER)
+        source.reader = Reader(99, "another")
+        repository.connectHardcover(HardcoverLogin("fixture-another"))
+        assertEquals(emptyList<Book>(), source.previousLibraries.last())
+        // So does a connection that ends the example profile, whose covers are never the account's.
+        repository.disconnect(Source.HARDCOVER)
+        readExample = { ExampleProfile(listOf(Book(501, "The Moth Cartographer", coverUrl = "https://covers.test/moth.jpg", isRead = true)), emptyList()) }
+        assertTrue(repository.showExample())
+        repository.connectHardcover(HardcoverLogin("fixture"))
+        assertEquals(emptyList<Book>(), source.previousLibraries.last())
+    }
     @Test fun linksTheTvNoLongerKeepsAreRevoked() = runBlocking {
         repository.connectHardcover(HardcoverLogin("fixture-access-1", "fixture-refresh-1", time + 7 * DAY))
         assertTrue(revoked.isEmpty())
@@ -774,7 +788,7 @@ class RepositoryStorageTest {
         val ratedFailures = mutableMapOf<Long, Exception>()
         var readers = listOf(Reader(8, "reader"))
         var rated = listOf(RatedBook(Book(1, "Fictional shared book"), rating = 4.0))
-        var books = listOf(Book(1, "Fictional test book", isRead = true))
+        var books = listOf(Book(1, "Fictional test book", coverUrl = "https://covers.test/fictional.jpg", isRead = true))
         var series = emptyList<SeriesInfo>()
         var seriesFailure: Exception? = null
         var beforeReviews: suspend () -> Unit = {}

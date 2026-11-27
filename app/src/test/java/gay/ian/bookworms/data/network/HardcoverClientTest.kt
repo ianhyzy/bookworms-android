@@ -1,5 +1,6 @@
 package gay.ian.bookworms.data.network
 
+import gay.ian.bookworms.domain.Book
 import gay.ian.bookworms.domain.SeriesInfo
 import gay.ian.bookworms.domain.SeriesMembership
 import gay.ian.bookworms.domain.SourceFailure
@@ -383,7 +384,7 @@ class HardcoverClientTest {
         val square = image("audio", 3000, 3000)
         val portrait = image("print", 978, 1500)
         assertEquals(url("print"), HardcoverClient.coverUrls(small, square, listOf(portrait)).first)
-        assertEquals("Square art and thumbnails are not covers", null to null, HardcoverClient.coverUrls(null, small))
+        assertEquals("A thumbnail is not a cover", null to null, HardcoverClient.coverUrls(null, small))
         assertNull(HardcoverClient.coverUrls(null, image("author", 200, 202)).first)
 
         val edition = image("edition", 850, 1300)
@@ -428,7 +429,7 @@ class HardcoverClientTest {
           {"id":1,"book":{"id":42,"title":"A Book","image":{"url":"https://images.test/sharp.jpg","width":1000,"height":1500}}},
           {"id":2,"book":{"id":43,"title":"New Book","image":{"url":"https://images.test/new.jpg","width":1000,"height":1500}}}
         ]}""")
-        val previous = listOf(gay.ian.bookworms.domain.Book(42, "A Book", coverUrl = url("kept"), alternateCoverUrl = url("kept-alternate")))
+        val previous = listOf(Book(42, "A Book", coverUrl = url("kept"), alternateCoverUrl = url("kept-alternate")))
         val books = client.library(token, previous).associateBy { it.id }
         assertEquals(url("kept") to url("kept-alternate"), books.getValue(42).let { it.coverUrl to it.alternateCoverUrl })
         assertEquals(url("new"), books.getValue(43).coverUrl)

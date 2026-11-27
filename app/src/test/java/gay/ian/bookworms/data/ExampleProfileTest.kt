@@ -18,8 +18,8 @@ class ExampleProfileTest {
         {"source": "hardcover", "accountID": "$account", "syncedAt": 815000000.5, "books": $books,
          "series": [{"id": 5, "name": "The Lantern Maps", "books": [{"id": 11, "title": "The Moth Cartographer", "position": 1, "releaseYear": 2021,
             "coverURL": "https://images.test/moth.jpg"}, {"id": 12, "title": "The Salt Atlas", "position": 2}]}]}]}"""
-    private fun choice(url: String, bookId: Long = 11, account: String = "example") =
-        """{"version": 1, "accountID": "$account", "bookID": $bookId, "coverURL": "$url", "chosenAt": 815000000.5}"""
+    private fun choice(url: String, bookId: Long = 11, account: String = "example", editionId: Long? = null) =
+        """{"version": 1, "accountID": "$account", "bookID": $bookId, "coverURL": "$url", "chosenAt": 815000000.5${editionId?.let { ", \"editionID\": $it" }.orEmpty()}}"""
 
     @Test fun `reads the archive's books and series onto Android's models`() {
         val profile = ExampleProfile.decode(library(), null)!!
@@ -36,8 +36,13 @@ class ExampleProfileTest {
         assertEquals(listOf(11L, 12L), profile.series.single().books.map { it.id })
     }
 
+    @Test fun `a repeated book ID keeps its first copy`() {
+        val copy = book.replace("The Moth Cartographer", "A Later Copy")
+        assertEquals("The Moth Cartographer", ExampleProfile.decode(library(books = "[$book, $copy]"), null)!!.books.single().title)
+    }
+
     @Test fun `a valid chosen cover comes first, as on the Apple TV`() {
-        val choices = """{"cover-choice-v1-a": ${choice("https://covers.test/chosen.jpg")}}"""
+        val choices = """{"cover-choice-v1-a": ${choice("https://covers.test/chosen.jpg", editionId = 3)}}"""
         val read = ExampleProfile.decode(library(), choices)!!.books.single()
         assertEquals("https://covers.test/chosen.jpg", read.coverUrl)
         assertEquals("https://images.test/moth.jpg", read.alternateCoverUrl)
@@ -46,7 +51,8 @@ class ExampleProfileTest {
     @Test fun `invalid chosen covers are left out`() {
         val invalid = listOf(choice("http://covers.test/a.jpg"), choice("https://covers.test:8443/a.jpg"), choice("https://192.168.1.4/a.jpg"),
             choice("https://nas.local/a.jpg"), choice("https://covers.test/a.jpg#x"), choice("https://user@covers.test/a.jpg"),
-            choice("https://covers.test/a.jpg", bookId = 99), choice("https://covers.test/a.jpg", account = "7"))
+            choice("https://covers.test/a.jpg", bookId = 99), choice("https://covers.test/a.jpg", account = "7"),
+            choice("https://covers.test/a.jpg", editionId = 0))
         val choices = invalid.withIndex().joinToString(prefix = "{", postfix = "}") { (index, value) -> "\"c$index\": $value" }
         assertEquals("https://images.test/moth.jpg", ExampleProfile.decode(library(), choices)!!.books.single().coverUrl)
         // Unreadable choices read as none.

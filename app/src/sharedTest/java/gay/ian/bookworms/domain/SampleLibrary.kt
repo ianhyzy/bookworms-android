@@ -2,10 +2,7 @@ package gay.ian.bookworms.domain
 
 import java.time.Year
 
-/**
- * A fictional library with no account data or network artwork, which the JVM and instrumented
- * tests share. The app itself never shows it; without a source it offers the example profile.
- */
+/** A fictional library with no account data or network artwork, which the JVM and instrumented tests share. */
 object SampleLibrary {
     val books: List<Book> = listOf(
         "The Orchard at Night" to "Alex Rowan", "A Field Guide to Elsewhere" to "Morgan Vale",
