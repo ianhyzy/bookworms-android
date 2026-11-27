@@ -262,7 +262,8 @@ private fun ReviewCard(review: CommunityReview, book: Book, revealed: Boolean, s
             StarRating(review.rating, size = 16.dp)
             LikesLabel(review.likes)
         }
-        BookText(if (shown.isHidden(revealed)) SPOILER_CARD_TEXT else review.text, book, style = MaterialTheme.typography.bodyMedium, maxLines = 5, overflow = TextOverflow.Ellipsis)
+        if (shown.isHidden(revealed)) HiddenSpoiler()
+        else BookText(review.text, book, style = MaterialTheme.typography.bodyMedium, maxLines = 5, overflow = TextOverflow.Ellipsis)
     }
 }
 
@@ -277,7 +278,7 @@ private fun FriendCard(friend: FriendRead, book: Book, revealed: Boolean, state:
     ReviewCardFrame(review, book, byline, state, artwork, Modifier.testTag("friend-${friend.reader.id}")) {
         BylineRow(byline, state, artwork)
         friend.read.readAt?.let { Text("Finished ${state.preferences.dateStyle.format(it)}", style = MaterialTheme.typography.bodySmall, color = LocalContentColor.current.copy(alpha = .72f)) }
-        review?.let { BookText(if (it.isHidden(revealed)) SPOILER_CARD_TEXT else it.text, book, style = MaterialTheme.typography.bodyMedium, maxLines = 3, overflow = TextOverflow.Ellipsis) }
+        review?.let { if (it.isHidden(revealed)) HiddenSpoiler() else BookText(it.text, book, style = MaterialTheme.typography.bodyMedium, maxLines = 3, overflow = TextOverflow.Ellipsis) }
     }
 }
 

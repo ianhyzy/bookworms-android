@@ -3,8 +3,6 @@
 package gay.ian.bookworms.ui
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
@@ -13,7 +11,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -263,18 +260,8 @@ private fun HardcoverTokenContent(
     LaunchedEffect(enteringToken) { initialFocus.requestFocus() }
 }
 
+/** The read scopes to enable, one per line, as one focusable paragraph with its soft platter. */
 @Composable
 private fun HardcoverScopes() {
-    var focused by remember { mutableStateOf(false) }
-    Column(
-        Modifier.fillMaxWidth()
-            .semantics(mergeDescendants = true) { }
-            .border(if (focused) 2.dp else 0.dp, if (focused) MaterialTheme.colorScheme.primary else Color.Transparent, RoundedCornerShape(6.dp))
-            .onFocusChanged { focused = it.isFocused }.focusable().padding(8.dp),
-        verticalArrangement = Arrangement.spacedBy(2.dp),
-    ) {
-        listOf("read:me:content", "read:library", "read:catalog:data", "read:social", "read:users").forEach { scope ->
-            Text(scope, style = MaterialTheme.typography.bodyLarge)
-        }
-    }
+    FocusableParagraph(listOf("read:me:content", "read:library", "read:catalog:data", "read:social", "read:users").joinToString("\n"))
 }

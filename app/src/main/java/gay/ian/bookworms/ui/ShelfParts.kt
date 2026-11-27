@@ -227,11 +227,23 @@ internal fun likesText(count: Int) = if (count == 1) "1 like" else "${NumberForm
 /** Whether this review's text stays hidden: it's a spoiler, and `revealed` doesn't show spoilers automatically. */
 internal fun Review.isHidden(revealed: Boolean) = spoiler && !revealed
 
-/** A hidden spoiler review's text on a details card, which opens the review when selected. */
-internal const val SPOILER_CARD_TEXT = "Contains spoilers. Select to read."
+/** What shows in place of a hidden spoiler review, in every view, as on tvOS. */
+internal const val SPOILER_TEXT = "Review contains spoilers"
 
-/** A hidden spoiler review's text in the Feed and Book Club panels, above their **Reveal spoilers** button. */
-internal const val SPOILER_PANEL_TEXT = "This review contains spoilers."
+/** The action that shows a hidden spoiler review: the Feed and Book Club panels' button, and a details card's label. */
+internal const val REVEAL_REVIEW = "Reveal review"
+
+/**
+ * A details card's hidden spoiler review, as on tvOS: the notice, then [REVEAL_REVIEW] in the
+ * accent color, since selecting the card opens the review.
+ */
+@Composable
+internal fun HiddenSpoiler() {
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(SPOILER_TEXT, style = MaterialTheme.typography.bodyMedium.copy(fontStyle = androidx.compose.ui.text.font.FontStyle.Italic), color = LocalContentColor.current.copy(alpha = .72f))
+        Text(REVEAL_REVIEW, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+    }
+}
 
 /** A complete review under its byline. Opening it is the spoiler confirmation, so spoilers show. */
 @Composable

@@ -646,8 +646,8 @@ private fun ReviewPreview(review: Review?, book: Book?, byline: Byline, state: L
     Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
         val hidden = review.isHidden(revealed)
         // Fills the card's free height; the button opens the complete review.
-        BookText(if (hidden) SPOILER_PANEL_TEXT else review.text, book, style = MaterialTheme.typography.bodyMedium, maxLines = maxLines, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
-        Button(onClick = { reading = true }, modifier = if (focus != null) Modifier.focusRequester(focus) else Modifier) { Text(if (hidden) "Reveal spoilers" else "Read review") }
+        BookText(if (hidden) SPOILER_TEXT else review.text, book, style = MaterialTheme.typography.bodyMedium, maxLines = maxLines, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+        Button(onClick = { reading = true }, modifier = if (focus != null) Modifier.focusRequester(focus) else Modifier) { Text(if (hidden) REVEAL_REVIEW else "Read review") }
     }
     if (reading) ReviewDialog(review.text, book, byline, state, artwork) { reading = false }
 }

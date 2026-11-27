@@ -273,7 +273,8 @@ class BookwormsRemoteTest {
         launch()
         compose.onNodeWithContentDescription("Feed").remoteSelect()
         compose.onNodeWithText("The ending is a surprise.").assertDoesNotExist()
-        compose.onNodeWithText("Reveal spoilers").remoteSelect()
+        compose.onNodeWithText("Review contains spoilers").assertIsDisplayed()
+        compose.onNodeWithText("Reveal review").remoteSelect()
         compose.onNodeWithText("The ending is a surprise.").assertIsDisplayed().assertIsFocused()
         // The review dialog has no close button; Back closes it.
         UiDevice.getInstance(InstrumentationRegistry.getInstrumentation()).pressBack()
@@ -373,7 +374,7 @@ class BookwormsRemoteTest {
     @Test fun switchingYearsEntersTheNewYearsShelfAtItsFirstBook() {
         launch()
         compose.onNodeWithContentDescription("Year in Review").remoteSelect()
-        compose.onNodeWithText("2026 in books").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Year: 2026").assertIsDisplayed()
         // The 2026 shelf starts with Small Wonders. The Last Lightkeeper, its fifth book, was also
         // reread in 2025, where it's the third book, so a shelf that kept its focus would return there.
         compose.onNodeWithContentDescription("Small Wonders, Jamie Brook. Open details").performSemanticsAction(SemanticsActions.RequestFocus)
@@ -397,7 +398,7 @@ class BookwormsRemoteTest {
         pressWithoutDrawerFocus({ pressBack() }) { compose.onAllNodesWithTag("book-details").fetchSemanticsNodes().isNotEmpty() }
         pressWithoutDrawerFocus({ pressBack() }) { compose.onAllNodesWithTag("book-details").fetchSemanticsNodes().isEmpty() }
         awaitFocus(lightkeeper)
-        compose.onNodeWithText("2026 in books").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Year: 2026").assertIsDisplayed()
         // 2025's shelf also holds the entry book, but starts at its own first book.
         enterTheYear2025()
     }
@@ -408,7 +409,7 @@ class BookwormsRemoteTest {
         compose.onNode(hasText("2026 ✓") and isFocused()).assertExists()
         press { pressDPadDown() }
         press { pressDPadCenter() }
-        compose.onNodeWithText("2025 in books").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Year: 2025").assertIsDisplayed()
         press { pressDPadDown() }
         val first = "The Glass Meadow, Noor Ashby. Open details"
         awaitFocus(first)
@@ -420,7 +421,7 @@ class BookwormsRemoteTest {
         launch()
         compose.onNodeWithContentDescription("Year in Review").remoteSelect()
         compose.onNodeWithText("Books read").assertIsDisplayed()
-        compose.onNodeWithText("2026 in books").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Year: 2026").assertIsDisplayed()
         compose.onAllNodesWithContentDescription(firstBook).onFirst().remoteSelect()
         compose.onNodeWithText("Back to shelf").assertIsDisplayed().assertIsFocused()
     }
@@ -467,7 +468,7 @@ class BookwormsRemoteTest {
         // Reviews load right below the ratings, above the followed reader's card, so they show without scrolling.
         compose.onNode(hasText("Reviews") and isHeading()).assertIsDisplayed()
         compose.onNodeWithTag("book-details-list").performScrollToNode(hasText("Jo Park"))
-        compose.onNodeWithText("Contains spoilers. Select to read.").assertIsDisplayed()
+        compose.onNodeWithText("Review contains spoilers").assertIsDisplayed()
         compose.onNodeWithText("The archive belonged to the narrator all along.").assertDoesNotExist()
     }
 

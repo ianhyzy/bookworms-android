@@ -37,7 +37,8 @@ internal fun YearInReviewScreen(state: LibraryState, years: List<YearInReview>, 
     val review = years.firstOrNull { it.year == chosen } ?: years.firstOrNull()
     var picking by remember { mutableStateOf(false) }
     if (review == null) {
-        StatusPanel("Your year in books", "Finished books with a recorded date appear here, grouped by year.")
+        StatusPanel("Your year in books", if (state.isConnected || state.sample) "Books with a recorded finish date appear here, grouped by year."
+            else "Connect Hardcover in Settings to see what you read each year.")
         return
     }
     // Fixed for the view's lifetime, as entryFocus requires.
@@ -51,7 +52,8 @@ internal fun YearInReviewScreen(state: LibraryState, years: List<YearInReview>, 
     val selected = review.shelf.firstOrNull { it.id == selectedId } ?: review.shelf.firstOrNull()
     Column(Modifier.fillMaxSize().entryFocus(shelfFocus.takeIf { start != null }), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("${review.year} in books", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
+            // The year button alone names the year, as on tvOS.
+            Spacer(Modifier.weight(1f))
             Button(onClick = { picking = true }, modifier = Modifier.semantics { contentDescription = "Year: ${review.year}" }) { Text("${review.year} ▾") }
         }
         Totals(review, Modifier.talkBackStop())

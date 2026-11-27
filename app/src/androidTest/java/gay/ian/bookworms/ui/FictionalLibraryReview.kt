@@ -76,9 +76,9 @@ internal class FictionalLibraryReview(
         captureDetailVariants()
 
         destination("Feed")
-        compose.onNodeWithText("Reveal spoilers").focus()
-        capture("04-feed", hasText("This review contains spoilers."))
-        compose.onNodeWithText("Reveal spoilers").remoteSelect()
+        compose.onNodeWithText("Reveal review").focus()
+        capture("04-feed", hasText("Review contains spoilers"))
+        compose.onNodeWithText("Reveal review").remoteSelect()
         capture("05-spoiler-review", hasText(SPOILER_REVIEW))
         device.pressBack()
         compose.waitForIdle()
