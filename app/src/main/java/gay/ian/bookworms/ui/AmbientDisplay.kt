@@ -39,7 +39,7 @@ internal fun AmbientScreen(state: LibraryState, model: BookwormsViewModel, canSt
     Row(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(48.dp)) {
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(20.dp)) {
             Text("Ambient mode", style = MaterialTheme.typography.headlineMedium)
-            FocusableParagraph("Shows books from the views you choose here and changes them every minute. Press a direction, Select, or Back to return. Reviews with spoilers stay hidden, and TalkBack turns ambient mode off.")
+            FocusableParagraph("Shows books from the views you choose here and changes them every minute. Press a direction, Select, or Back to return. TalkBack turns ambient mode off.")
             Button(onClick = start, enabled = canStart) {
                 Icon(Icons.Default.PlayArrow, contentDescription = null, Modifier.size(18.dp))
                 Spacer(Modifier.width(6.dp))
@@ -112,7 +112,7 @@ internal fun AmbientDisplay(state: LibraryState, data: DisplayCollections, artwo
                                 Text(it.reader.name, color = Color(0xFFD9D0BF), style = MaterialTheme.typography.headlineSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 Text(it.summary, color = Color(0xFFD9D0BF), style = MaterialTheme.typography.bodyLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
                                 it.book?.let { book -> BookText(book.title, book, color = Color(0xFFD9D0BF), style = MaterialTheme.typography.titleLarge, maxLines = 2, overflow = TextOverflow.Ellipsis) }
-                                it.review?.let { review -> BookText(if (review.spoiler) "Review hidden because it contains spoilers" else review.text, it.book, color = Color(0xFFBBAF9B), style = MaterialTheme.typography.bodyMedium, maxLines = 3, overflow = TextOverflow.Ellipsis) }
+                                it.review?.let { review -> BookText(if (review.isHidden(state.revealsSpoilers(it.book))) SPOILER_TEXT else review.text, it.book, color = Color(0xFFBBAF9B), style = MaterialTheme.typography.bodyMedium, maxLines = 3, overflow = TextOverflow.Ellipsis) }
                             }
                         }
                     }
@@ -133,9 +133,9 @@ internal fun AmbientDisplay(state: LibraryState, data: DisplayCollections, artwo
                             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                                 BookText(it.book.title, it.book, color = Color(0xFFD9D0BF), style = MaterialTheme.typography.headlineSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
                                 Text(it.book.author, color = Color(0xFFBBAF9B), style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                                Text("You: ${it.mine.rating?.stars() ?: "Not rated"}", color = Color(0xFFD9D0BF))
-                                Text("${state.readerName() ?: "Reader"}: ${it.theirs.rating?.stars() ?: "Not rated"}", color = Color(0xFFD9D0BF), maxLines = 2, overflow = TextOverflow.Ellipsis)
-                                Text("Reviews remain hidden in display mode", color = Color(0xFFBBAF9B))
+                                val revealed = state.revealsSpoilers(it.book)
+                                AmbientReview("You", it.mine, it.book, revealed)
+                                AmbientReview(state.readerName() ?: "Reader", it.theirs, it.book, revealed)
                             }
                         }
                     }
@@ -170,6 +170,20 @@ internal fun AmbientDisplay(state: LibraryState, data: DisplayCollections, artwo
         // Dims everything beneath it, the covers and the white profile code included, which the
         // hand-picked text colors alone can't do.
         Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = .16f)))
+    }
+}
+
+/** One reader's rating and review of a Book Club book, as on tvOS; spoilers follow the spoiler setting. */
+@Composable
+private fun AmbientReview(name: String, read: RatedBook, book: Book, revealed: Boolean) {
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text("$name · ${read.rating?.stars() ?: "Not rated"}", color = Color(0xFFD9D0BF), maxLines = 1, overflow = TextOverflow.Ellipsis)
+        val review = read.review?.takeIf { it.text.isNotBlank() }
+        BookText(when {
+            review == null -> "No written review"
+            review.isHidden(revealed) -> SPOILER_TEXT
+            else -> review.text
+        }, book, color = Color(0xFFBBAF9B), style = MaterialTheme.typography.bodyMedium, maxLines = 5, overflow = TextOverflow.Ellipsis)
     }
 }
 
