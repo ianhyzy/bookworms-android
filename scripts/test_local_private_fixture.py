@@ -72,11 +72,6 @@ class PrivateFixtureTests(unittest.TestCase):
         self.write()
         self.assertEqual(self.load()["artworkCount"], 0)
 
-    def test_snapshot_without_series_is_valid(self):
-        del self.fixture["series"]
-        self.write()
-        self.assertEqual(self.load()["series"], 0)
-
     def test_rejects_invalid_series(self):
         for change in ({"id": 0}, {"id": True}, {"name": " "}, {"name": None}, {"books": None},
                        {"books": [{"id": -1, "title": "Invalid"}]}, {"books": [{"id": 101, "title": ""}]}):
@@ -190,6 +185,18 @@ class PrivateFixtureTests(unittest.TestCase):
         self.fixture["artwork"]["https://example.invalid/cover.png"] = "../outside.image"
         self.write()
         with self.assertRaisesRegex(PrivateFixtureError, "basenames"):
+            self.load()
+
+    def test_rejects_missing_series(self):
+        del self.fixture["series"]
+        self.write()
+        with self.assertRaisesRegex(PrivateFixtureError, "series"):
+            self.load()
+
+    def test_rejects_more_covers_than_the_emulator_loads(self):
+        self.fixture["artwork"] = {f"https://example.invalid/{index}.png": self.cover.name for index in range(201)}
+        self.write()
+        with self.assertRaisesRegex(PrivateFixtureError, "more than 200 covers"):
             self.load()
 
     def test_rejects_missing_cover(self):

@@ -35,7 +35,7 @@ class PrivateModeTests(unittest.TestCase):
         self.document = {
             "schemaVersion": 1, "preparedAt": 1700000000000,
             "owner": {"id": 42, "username": "fictional-reader-not-for-reports"},
-            "preferences": {"count": 20}, "books": [{"id": 100, "title": "Fictional Book"}],
+            "preferences": {"count": 20}, "books": [{"id": 100, "title": "Fictional Book"}], "series": [],
             "social": {"ownerId": "42"}, "artwork": {},
         }
         (self.original / "fixture.json").write_text(json.dumps(self.document))

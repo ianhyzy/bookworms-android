@@ -38,9 +38,9 @@ import kotlin.system.exitProcess
 /** Explicit developer tool, never a test or an application entry point. */
 object PrivateHardcoverFixtureTool {
     private val json = Json { encodeDefaults = true }
+    // The snapshot limits that scripts/private_fixture.py defines and the host and emulator enforce.
     private const val MAX_IMAGE_BYTES = 8 * 1024 * 1024
     private const val MAX_ARTWORK_BYTES = 160L * 1024 * 1024
-    /** Matches the review's artwork bound in PrivateLibraryReview. */
     private const val MAX_COVERS = 200
     private val directoryPermissions = PosixFilePermissions.fromString("rwx------")
     private val filePermissions = PosixFilePermissions.fromString("rw-------")
