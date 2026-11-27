@@ -20,7 +20,7 @@ Bookworms is a Kotlin and Compose for TV app for Android 12/API 31 and later. Us
 | Ambient presentation | [AmbientDisplay.kt](app/src/main/java/gay/ian/bookworms/ui/AmbientDisplay.kt), [DisplayTimeline.kt](app/src/main/java/gay/ian/bookworms/ui/DisplayTimeline.kt) |
 | Build, versions, and profiles | [app/build.gradle.kts](app/build.gradle.kts), [dependency catalog](gradle/libs.versions.toml), [baselineprofile](baselineprofile) |
 
-Read [development](docs/DEVELOPMENT.md), [architecture](docs/ARCHITECTURE.md), [UI design](docs/UI_REVIEW.md), [testing](docs/TESTING.md), and [privacy](docs/PRIVACY.md) before changing the corresponding behavior. Use [releasing](docs/RELEASING.md) and [release readiness](docs/RELEASE_READINESS.md) for distribution through GitHub Releases. Preserve [asset attribution](docs/ASSETS.md).
+Read [development](docs/DEVELOPMENT.md), [architecture](docs/ARCHITECTURE.md), [UI design](docs/UI_REVIEW.md), [testing](docs/TESTING.md), and [privacy](docs/PRIVACY.md) before changing the corresponding behavior. Use [releasing](docs/RELEASING.md) and [release readiness](docs/RELEASE_READINESS.md) for distribution through GitHub Releases, and [Google Play closed test](docs/GOOGLE_PLAY.md) for the same version on Google Play. Preserve [asset attribution](docs/ASSETS.md).
 
 Run commands from this repository root:
 

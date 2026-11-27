@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Sign a previously verified AAB on macOS; keep its password in login Keychain."""
+"""Sign an unsigned release AAB with the Play upload key on macOS; keep its password in login Keychain."""
 import argparse
 import ctypes
 import hashlib

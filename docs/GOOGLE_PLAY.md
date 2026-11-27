@@ -2,13 +2,13 @@
 
 Each release that GitHub publishes also goes to Google Play's closed test for Android TV, with the same version. Testers join the Google group [`bookworms-beta`](https://groups.google.com/g/bookworms-beta), whose members are the test's tester list. Google approves an app from a new personal developer account for production only after at least 12 testers have been opted in to its closed test continuously for 14 days; see [Google's testing requirements](https://support.google.com/googleplay/android-developer/answer/14151465). An internal test doesn't count toward them.
 
-Play and GitHub builds carry different signing certificates: Google signs Play's copies with its app signing key, and GitHub's carry the release key in [Releasing](RELEASING.md). Neither can update the other, so a TV that switches between them must uninstall first, which deletes its saved login and library. Don't uninstall a populated installation to work around a mismatch.
+Google signs Play's copies with its app signing key, and GitHub's carry the release key in [Releasing](RELEASING.md). Neither can update the other, so a TV that switches between them must uninstall first, which deletes its saved login and library. Don't uninstall a populated installation to work around a mismatch.
 
 ## Build the bundle
 
 Build the bundle from the release's tag, after the GitHub release, so that both channels ship the same source and the same example profile:
 
-1. Check out the tag, and download the example profile into the Git-ignored `ExampleProfile/` folder, as the release workflow does:
+1. Check out the tag in the main `android` checkout, whose `.local/signing` holds the upload key (the signing script reads the key from its own checkout, so a worktree can't sign), and download the example profile into the Git-ignored `ExampleProfile/` folder, as the release workflow does:
 
    ```sh
    gh release download example-profile --pattern '*.json' --dir ExampleProfile --clobber
@@ -22,12 +22,13 @@ Build the bundle from the release's tag, after the GitHub release, so that both 
    python3 scripts/sign-play-bundle.py \
      app/build/outputs/bundle/release/app-release.aab \
      releases/Bookworms-VERSION.aab
+   java -jar /path/to/bundletool-all.jar validate --bundle=releases/Bookworms-VERSION.aab  # if installed
    python3 scripts/verify-release.py releases/Bookworms-VERSION.aab
    ```
 
-   Replace `VERSION`. The signing helper requires macOS and the existing key and password pair. It refuses to overwrite output, replace a key, or sign an already signed bundle. `--initialize` is only for a new, never-uploaded application; never use it for Bookworms.
+   Replace `VERSION` and the bundletool path. Beside the bundle, the script writes the upload certificate, `Bookworms-VERSION.upload-certificate.pem`. The signing helper requires macOS and the existing key and password pair. It refuses to overwrite output, replace a key, or sign an already signed bundle. `--initialize` is only for a new, never-uploaded application; never use it for Bookworms.
 
-3. Delete the downloaded profile. Record the source commit, version and code, the bundle's checksum, and Console's outcome in ignored release artifacts; see [Verification](VERIFICATION.md).
+3. Delete the downloaded profile. Record the source commit, version and code, the bundle's checksum, and Console's outcome in a note beside the bundle in the ignored `releases/` folder.
 
 ## Upload it
 
@@ -46,7 +47,7 @@ Join the Google group with the Google account that the TV uses, then open the [o
 
 Keep `android.software.leanback` required and the touchscreen optional in the manifest. Use the dedicated Android TV track; a default or mobile track doesn't become a TV release. If Play reports that the Leanback feature can't be required, the release is on the wrong track: return to the Android TV track and add the uploaded bundle from the library. Never broaden the manifest to phones to get past a track problem; Google's [track documentation](https://developers.google.com/android-publisher/tracks) describes form-factor tracks.
 
-The store listing's text and artwork live in Play Console. The launcher icon's layers in `design/icon/layers` are the source for new listing art in the 3D style.
+The TV quality guidelines ask for the app's name in the launch banner (TV-BN), and Bookworms' banner has none, to match the Apple TV icon; if Play's TV review rejects it for that, the banner needs the owner's decision before the next upload. The store listing's text and artwork live in Play Console. The launcher icon's layers in `design/icon/layers` are the source for new listing art in the 3D style.
 
 ## Native debug symbols
 
@@ -58,7 +59,6 @@ The signing helper uses `.local/signing/bookworms-upload.p12` and the macOS logi
 
 ## Official references
 
-- [App testing requirements for new personal developer accounts](https://support.google.com/googleplay/android-developer/answer/14151465)
 - [Set up an open, closed, or internal test](https://support.google.com/googleplay/android-developer/answer/9845334)
 - [Prepare and roll out a release](https://support.google.com/googleplay/android-developer/answer/9859348)
 - [TV form-factor tracks](https://support.google.com/googleplay/android-developer/answer/13295490)
