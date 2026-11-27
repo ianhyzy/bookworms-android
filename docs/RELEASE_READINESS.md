@@ -49,7 +49,7 @@ Use fictional fixtures for automated failure and interruption scenarios. Do not 
 
 - Confirm that the release workflow published the APK, marked the release latest, and linked its notes to the install prompt. See [check the release](RELEASING.md#check-the-release).
 - Build, sign, and validate the bundle for Google Play's closed test from the release's tag, and confirm that Play Console accepts it on the Android TV track. See [Google Play closed test](GOOGLE_PLAY.md).
-- Recheck Google's [TV app quality requirements](https://developer.android.com/docs/quality-guidelines/tv-app-quality) for the Play release and the sideloaded APK, including target SDK, native ABIs, 16 KB support, launcher icon and banner (whose missing app name breaks TV-BN on purpose; see [Google Play closed test](GOOGLE_PLAY.md#android-tv-form-factor)), and device compatibility.
+- Recheck Google's [TV app quality requirements](https://developer.android.com/docs/quality-guidelines/tv-app-quality) for the Play release and the sideloaded APK, including target SDK, native ABIs, 16 KB support, launcher icon and banner, and device compatibility.
 - Install the published APK with the README's [install prompt](../README.md) on a TV with no earlier copy, and with `adb install -r` over the previous GitHub release. Install the Play release through the closed test on a TV that has the previous Play release.
 - Confirm that the example profile in the APK is the intended one, because every reader can see it.
 
