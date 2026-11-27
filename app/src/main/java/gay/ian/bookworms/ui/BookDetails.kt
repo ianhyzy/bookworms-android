@@ -388,7 +388,7 @@ private fun DetailOverview(book: Book, onShowShelf: ((ShelfFilter) -> Unit)?, en
         } else {
             Column(Modifier.testTag("book-metadata").then(entry), verticalArrangement = Arrangement.spacedBy(16.dp)) {
                 genreCard?.invoke(Modifier.fillMaxWidth())
-                ratingsCard?.invoke(Modifier.height(IntrinsicSize.Min))
+                ratingsCard?.invoke(Modifier.fillMaxWidth().height(IntrinsicSize.Min))
             }
         }
     }
