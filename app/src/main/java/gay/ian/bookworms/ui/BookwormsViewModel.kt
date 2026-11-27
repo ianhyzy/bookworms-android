@@ -6,9 +6,12 @@ import androidx.lifecycle.viewModelScope
 import gay.ian.bookworms.domain.*
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 /** Owns user operations without retaining activities or credential entry text. */
@@ -58,7 +61,6 @@ class BookwormsViewModel(private val repository: LibraryRepository, private val 
         exclusive {
             mutableNotice.value = null
             repository.initialize()
-            if (!library.value.isLoading) mutableInitializationFailed.value = false
             if (!displaying) repository.refresh()
         }
     }
@@ -74,7 +76,8 @@ class BookwormsViewModel(private val repository: LibraryRepository, private val 
     /**
      * Requests a hardcover.app/link code and polls until the user approves, denies, or cancels.
      * Expired codes are replaced automatically. Approval connects through the same verified path
-     * as a pasted token.
+     * as a pasted token, as the one account operation in flight. Every failure, including one
+     * while connecting, ends on a status that offers a new code.
      */
     fun startHardcoverLink(complete: () -> Unit) {
         val gateway = linkGateway ?: return
@@ -86,29 +89,34 @@ class BookwormsViewModel(private val repository: LibraryRepository, private val 
                     val code = gateway.requestCode()
                     mutableLink.value = HardcoverLinkState(code.userCode, "Waiting for approval…", pageUrl = code.pageUrl)
                     var interval = code.intervalSeconds * 1000L
-                    var outcome: LinkPoll
-                    do {
+                    while (true) {
                         delay(interval)
-                        outcome = gateway.poll(code.deviceCode)
-                        if (outcome == LinkPoll.SlowDown) interval += 5_000
-                    } while (outcome == LinkPoll.Pending || outcome == LinkPoll.SlowDown)
-                    when (outcome) {
-                        LinkPoll.Expired -> continue
-                        LinkPoll.Denied -> { mutableLink.value = HardcoverLinkState(null, "Hardcover authorization was denied. Request a new code to try again."); return@launch }
-                        is LinkPoll.Approved -> {
-                            mutableLink.value = HardcoverLinkState(null, "Approved. Loading your Hardcover library…", connecting = true)
-                            mutableBusy.value = true
-                            try { repository.connectHardcover(outcome.login) } finally { mutableBusy.value = false }
-                            mutableLink.value = null
-                            complete()
-                            return@launch
+                        when (val outcome = gateway.poll(code.deviceCode)) {
+                            LinkPoll.Pending -> continue
+                            LinkPoll.SlowDown -> interval += 5_000
+                            LinkPoll.Expired -> break
+                            LinkPoll.Denied -> {
+                                mutableLink.value = HardcoverLinkState(null, "Hardcover authorization was denied. Request a new code to try again.")
+                                return@launch
+                            }
+                            is LinkPoll.Approved -> {
+                                mutableLink.value = HardcoverLinkState(null, "Approved. Loading your Hardcover library…", connecting = true)
+                                // The approved login waits for any other account operation, then claims busy atomically,
+                                // rather than being dropped, which would leave it live at Hardcover.
+                                mutableBusy.first { busy -> !busy && mutableBusy.compareAndSet(false, true) }
+                                try { repository.connectHardcover(outcome.login) } finally { mutableBusy.value = false }
+                                mutableLink.value = null
+                                complete()
+                                return@launch
+                            }
                         }
-                        else -> return@launch
                     }
                 }
-            } catch (cancel: CancellationException) { throw cancel }
-            catch (error: SourceFailure) { mutableLink.value = HardcoverLinkState(null, error.message ?: "Hardcover could not be linked. Request a new code.") }
-            catch (_: Exception) { mutableLink.value = HardcoverLinkState(null, "Hardcover could not be linked. Request a new code.") }
+            } catch (error: Exception) {
+                // Only this job's own cancellation ends quietly; cancelHardcoverLink clears the card.
+                currentCoroutineContext().ensureActive()
+                mutableLink.value = HardcoverLinkState(null, (error as? SourceFailure)?.message ?: LINK_FAILED)
+            }
         }
     }
     fun cancelHardcoverLink() { linkJob?.cancel(); linkJob = null; mutableLink.value = null }
@@ -127,20 +135,18 @@ class BookwormsViewModel(private val repository: LibraryRepository, private val 
     private suspend fun guarded(block: suspend () -> Unit) {
         try { block() }
         catch (cancel: CancellationException) { throw cancel }
-        catch (error: SourceFailure) {
-            if (library.value.isLoading) mutableInitializationFailed.value = true
-            message(error.message ?: "The source could not complete this request.")
-        }
         catch (error: Exception) {
             if (library.value.isLoading) mutableInitializationFailed.value = true
-            // Local diagnostics deliberately omit exception messages and values, which can contain secrets.
-            android.util.Log.e("BookwormsDiagnostic", buildString {
-                append(error.javaClass.name)
-                error.stackTrace.take(12).forEach { frame ->
-                    append("\n  at ${frame.className}.${frame.methodName}(${frame.fileName}:${frame.lineNumber})")
-                }
+            message(if (error is SourceFailure) error.message ?: "The source could not complete this request." else {
+                // Local diagnostics deliberately omit exception messages and values, which can contain secrets.
+                android.util.Log.e("BookwormsDiagnostic", buildString {
+                    append(error.javaClass.name)
+                    error.stackTrace.take(12).forEach { frame ->
+                        append("\n  at ${frame.className}.${frame.methodName}(${frame.fileName}:${frame.lineNumber})")
+                    }
+                })
+                "Could not complete this operation. Check the source and try again."
             })
-            message("Could not complete this operation. Check the source and try again.")
         } finally {
             // Dismissing an alert does not repair storage; only a published library clears retry state.
             if (!library.value.isLoading) mutableInitializationFailed.value = false
@@ -148,6 +154,7 @@ class BookwormsViewModel(private val repository: LibraryRepository, private val 
     }
 
     companion object {
+        private const val LINK_FAILED = "Hardcover could not be linked. Request a new code."
         fun factory(repository: LibraryRepository, link: HardcoverLinkGateway?) = object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
             override fun <T : ViewModel> create(modelClass: Class<T>): T = BookwormsViewModel(repository, link) as T
