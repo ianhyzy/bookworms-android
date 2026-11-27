@@ -239,14 +239,14 @@ private fun ReviewCardFrame(review: Review?, book: Book, byline: Byline, state: 
 /** A community review showing five lines; selecting it opens the complete review. */
 @Composable
 private fun ReviewCard(review: CommunityReview, book: Book, revealed: Boolean, state: LibraryState, artwork: ArtworkRepository) {
-    val text = Review(review.text, review.spoiler)
-    ReviewCardFrame(text, book, Byline(review.reader.name, review.reader, review.rating, review.likes), state, artwork) {
+    val shown = Review(review.text, review.spoiler)
+    ReviewCardFrame(shown, book, Byline(review.reader.name, review.reader, review.rating, review.likes), state, artwork) {
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(review.reader.name, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
             StarRating(review.rating, size = 16.dp)
             LikesLabel(review.likes)
         }
-        BookText(if (text.isHidden(revealed)) SPOILER_CARD_TEXT else review.text, book, style = MaterialTheme.typography.bodyMedium, maxLines = 5, overflow = TextOverflow.Ellipsis)
+        BookText(if (shown.isHidden(revealed)) SPOILER_CARD_TEXT else review.text, book, style = MaterialTheme.typography.bodyMedium, maxLines = 5, overflow = TextOverflow.Ellipsis)
     }
 }
 
