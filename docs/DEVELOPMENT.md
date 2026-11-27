@@ -84,7 +84,7 @@ Automated tests use fictional libraries and fake network responses by default. R
 
 Use the owner's authorized TV and select its ADB serial explicitly. Devices supporting Wireless debugging use pairing and connection ports shown in Developer options; other TVs may expose network ADB after enabling debugging. Accept the authorization prompt on the TV. Do not assume one port or pairing flow works for every model.
 
-An authorized local APK update must use the same signing certificate as the installed app. Compare the candidate certificate with the recorded installation certificate before updating. The GitHub release key, the retired Google Play keys, and local debug signing are separate identities; an APK signed with one can't update an app installed with another.
+An authorized local APK update must use the same signing certificate as the installed app. Compare the candidate certificate with the recorded installation certificate before updating. GitHub releases, Google Play's copies, and local debug builds carry separate signing identities; an APK signed with one can't update an app installed with another ([Releasing](RELEASING.md) and [Google Play closed test](GOOGLE_PLAY.md) explain the keys).
 
 ```sh
 source scripts/android-env.sh

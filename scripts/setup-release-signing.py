@@ -7,7 +7,7 @@ Passwords and key bytes travel only through standard input and environment varia
 through command arguments or output. The script prints the certificate's SHA-256 fingerprint,
 which is public.
 
-The key is separate from the retired Google Play upload key. Replacing it means installed copies
+The key is separate from the Google Play upload key. Replacing it means installed copies
 can't update in place, so the script refuses to replace an existing 1Password item or secret
 unless `--replace` is passed; `--replace` archives the old item instead of deleting it.
 """
