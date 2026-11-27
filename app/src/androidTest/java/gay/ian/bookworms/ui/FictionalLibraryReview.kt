@@ -12,6 +12,7 @@ import androidx.compose.ui.unit.Density
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.UiDevice
 import gay.ian.bookworms.domain.*
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.MutableStateFlow
 import java.io.File
 
@@ -32,6 +33,11 @@ internal class FictionalLibraryReview(
         override suspend fun invalidate(source: Source) = Unit
     }
     private val fontScale = mutableFloatStateOf(1f)
+    /** A fictional device-link service that never approves its code, so the sign-in card stays on it. */
+    private val link = object : HardcoverLinkGateway {
+        override suspend fun requestCode() = LinkCode("fictional-device-code", "BOOK-WORM", 5)
+        override suspend fun poll(deviceCode: String): LinkPoll = awaitCancellation()
+    }
 
     fun capture() {
         startCaptures(InstrumentationRegistry.getArguments().getString("uiReviewRunId"), "Bookworms fictional fixture review")
@@ -44,7 +50,7 @@ internal class FictionalLibraryReview(
                 LocalAccessibilityPreferences provides AccessibilityPreferences(talkBack = false, animations = false),
                 LocalDensity provides Density(density.density, fontScale.floatValue),
             ) {
-                BookwormsApp(repository, artwork)
+                BookwormsApp(repository, artwork, link)
             }
         }
         compose.waitUntil { compose.onAllNodesWithContentDescription(FIRST_BOOK).fetchSemanticsNodes().isNotEmpty() }
@@ -111,6 +117,9 @@ internal class FictionalLibraryReview(
         compose.onNodeWithText("Connect Hardcover").focus()
         capture("10-settings-sources", hasText("Hardcover"))
         compose.onNodeWithText("Connect Hardcover").remoteSelect()
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("BOOK-WORM").fetchSemanticsNodes().isNotEmpty() }
+        capture("40-hardcover-link", hasText("BOOK-WORM"))
+        compose.onNodeWithText("Use an access token instead").remoteSelect()
         capture("11-hardcover-qr", hasTestTag("hardcover-create-help"))
         compose.onNodeWithContentDescription("QR code: open hardcover.app/account/api on your phone").assertIsDisplayed()
         compose.onNodeWithText("Enter token").remoteSelect()
@@ -252,6 +261,8 @@ internal class FictionalLibraryReview(
             // Enlarged text scrolls the panel heading away; the focused Connect Hardcover button stays visible.
             capture("25-large-text-settings", hasText("Connect Hardcover") and isFocused())
             compose.onNodeWithText("Connect Hardcover").remoteSelect()
+            compose.waitUntil(5_000) { compose.onAllNodesWithText("BOOK-WORM").fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithText("Use an access token instead").remoteSelect()
             assertTextScale("Enter token", 1.5f)
             compose.onNodeWithContentDescription("QR code: open hardcover.app/account/api on your phone").assertIsDisplayed()
             capture("26-large-text-hardcover-qr", hasTestTag("hardcover-create-help"))
