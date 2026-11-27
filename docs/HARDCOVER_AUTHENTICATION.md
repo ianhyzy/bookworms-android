@@ -54,7 +54,7 @@ See Google’s [Android instructions](https://support.google.com/googletv/answer
 
 ## QR resources
 
-`app/src/main/res/drawable/hardcover_link_qr.xml` (hardcover.app/link) and `hardcover_api_qr.xml` (hardcover.app/account/api) are bundled, opaque black-and-white vectors with a four-module quiet zone. They render offline without a runtime QR library or image request. Regenerate or check them from this Android repository:
+`app/src/main/res/drawable/hardcover_link_qr.xml` (hardcover.app/link) and `hardcover_api_qr.xml` (hardcover.app/account/api) are bundled, opaque black-and-white vectors with a four-module quiet zone. They render offline without an image request. QR codes with changing content, such as the prefilled link page, use the app's ZXing encoder (`QrCode.kt`). Regenerate or check them from this Android repository:
 
 ```sh
 uv run scripts/generate-hardcover-qr.py
