@@ -9,7 +9,11 @@ import java.time.Year
 import java.util.Locale
 import kotlin.math.abs
 
-/** Prepares collections outside composition and preserves unknown values at the end of either order. */
+/**
+ * Prepares collections outside composition and preserves unknown values at the end of either order.
+ * Counts and limits are used as given: preferences arrive validated ([Preferences.validated]), and
+ * other limits are the rules' own constants.
+ */
 object LibraryRules {
     /**
      * Books from every snapshot, one per Hardcover ID. Hardcover books never merge with each other,
@@ -101,7 +105,7 @@ object LibraryRules {
         return mine.filter { it.rating != null }.distinctBy { it.book.id }.mapNotNull { own ->
             other[own.book.id]?.let { SharedRead(own.book, own, it) }
         }.sortedWith(ratings.thenBy(textOrder()) { it.book.title }.thenBy { it.book.id })
-            .take(limit.coerceIn(1, BOOK_LIMIT))
+            .take(limit)
     }
 
     /** The lowest rating, out of 5, that makes a followed reader a fan of a Friends' Pick. */
@@ -146,7 +150,7 @@ object LibraryRules {
             val fans = byReader.entries.sortedWith(compareByDescending<Map.Entry<Long, Double>> { it.value }.thenBy { it.key })
             FriendPick(books.getValue(id), fans.map { following.getValue(it.key) }, byReader.values.average())
         }.sortedWith(compareByDescending<FriendPick> { it.fans.size }.thenByDescending { it.averageRating }
-            .thenBy(textOrder()) { it.book.title }.thenBy { it.book.id }).take(limit.coerceAtLeast(0))
+            .thenBy(textOrder()) { it.book.title }.thenBy { it.book.id }).take(limit)
     }
 
     /**
