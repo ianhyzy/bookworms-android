@@ -1,5 +1,6 @@
 package gay.ian.bookworms.domain
 
+import java.text.CollationKey
 import java.text.Collator
 import java.text.Normalizer
 import java.time.Instant
@@ -211,13 +212,15 @@ object LibraryRules {
  * A new comparator for text as readers expect it: by the default locale's alphabet, ignoring
  * case, with each run of digits by its value, so "Volume 2" sorts before "Volume 10". Shelf title
  * and author sorts, title tie-breaks, and reader names all use it. Each call makes its own
- * collator, because collators aren't safe to share between threads.
+ * collator and key cache, because neither is safe to share between threads; the cache builds each
+ * text's collation key once per sort instead of at every comparison.
  */
 fun textOrder(): Comparator<String> {
     val collator = Collator.getInstance().apply { strength = Collator.SECONDARY }
+    val keys = hashMapOf<String, CollationKey>()
     // ponytail: a number longer than 20 digits compares digit by digit; no title or name needs more.
-    fun key(text: String) = DIGITS.replace(text) { it.value.trimStart('0').padStart(20, '0') }
-    return Comparator { a, b -> collator.compare(key(a), key(b)) }
+    fun key(text: String) = keys.getOrPut(text) { collator.getCollationKey(DIGITS.replace(text) { it.value.trimStart('0').padStart(20, '0') }) }
+    return Comparator { a, b -> key(a).compareTo(key(b)) }
 }
 
 private val DIGITS = Regex("\\d+")
