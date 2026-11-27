@@ -778,6 +778,9 @@ internal fun Modifier.restoringFocusGroup(target: FocusRequester?) = composed {
 }
 
 internal fun LibraryState.selectedReader() = social?.following?.firstOrNull { it.id == preferences.readerId }
+/** A followed reader other than the selected one, else the selected one, as tvOS's `pickRandomReader`; null when the reader follows no one. */
+internal fun LibraryState.randomReader(random: kotlin.random.Random = kotlin.random.Random): Reader? =
+    social?.following.orEmpty().let { readers -> readers.filter { it.id != preferences.readerId }.ifEmpty { readers }.randomOrNull(random) }
 internal fun LibraryState.readerName() = selectedReader()?.name
 internal fun Book.key() = "${sources.sortedBy { it.name }.joinToString { it.name }}:$id"
 /** A rating with at most one decimal in the reader's locale, such as "4.5" or "4", as on the Apple apps. */

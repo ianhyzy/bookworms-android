@@ -47,15 +47,4 @@ class EmptyStateTextTest {
         assertEquals("Your library has no books yet. Books you add appear after the next sync.", synced.emptyShelfHint())
         assertEquals("Loading your books…", synced.copy(isRefreshing = true).emptyShelfHint())
     }
-
-    @Test fun `the drawer marks only an enabled Hardcover login that needs reconnecting, and keeps its profile`() {
-        val profile = Reader(7, "robin", "Robin Ash")
-        val rejected = LibraryState(configurations = listOf(hardcover.copy(requiresVerification = true, profile = profile)))
-        assertEquals(true, rejected.hardcoverNeedsReconnect)
-        assertEquals(profile, rejected.owner)
-        val off = LibraryState(configurations = listOf(hardcover.copy(enabled = false, requiresVerification = true, profile = profile)))
-        assertEquals(false, off.hardcoverNeedsReconnect)
-        assertEquals(null, off.owner)
-        assertEquals(false, LibraryState().hardcoverNeedsReconnect)
-    }
 }

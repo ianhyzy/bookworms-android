@@ -362,18 +362,19 @@ internal fun NativeTextField(label: String, value: String, change: (String) -> U
     }
 }
 
-@Composable
 /**
  * Picks the reader Compare Shelves and Book Club show: Random reader, as on the Apple TV, then each
- * followed reader. The views offer it only while the reader follows someone.
+ * followed reader. The views offer it only while the reader follows someone, but a sync can empty
+ * the list while it is open; Random reader then does nothing.
  */
+@Composable
 internal fun ReaderDialog(state: LibraryState, model: BookwormsViewModel, artwork: ArtworkRepository, dismiss: () -> Unit) {
     val initialFocus = remember { FocusRequester() }
     val readers = state.social?.following.orEmpty()
     fun choose(reader: Reader) { model.preferences { it.copy(readerId = reader.id) }; dismiss() }
     TvDialog(dismiss) {
         Text("Choose a followed reader", style = MaterialTheme.typography.headlineSmall)
-        Button(onClick = { choose(readers.filter { it.id != state.preferences.readerId }.ifEmpty { readers }.random()) },
+        Button(onClick = { state.randomReader()?.let(::choose) },
             scale = ButtonDefaults.scale(focusedScale = 1f), modifier = Modifier.fillMaxWidth().focusRequester(initialFocus)) {
             Icon(Icons.Default.Shuffle, contentDescription = null, modifier = Modifier.size(20.dp))
             Spacer(Modifier.width(10.dp))
