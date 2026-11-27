@@ -470,18 +470,15 @@ class DefaultLibraryRepository(
         mutateAccounts {
             if (generation != expected) throw Stale()
             val oldRow = dao.sources().firstOrNull { it.source == connected.source.name }
+            val oldConfig = oldRow?.let { json.decodeFromString<SourceConfiguration>(it.configuration) }
             // Reconnecting the same account keeps its saved profile until the next social sync replaces it.
-            val config = connected.copy(profile = oldRow?.let { json.decodeFromString<SourceConfiguration>(it.configuration) }
-                ?.takeIf { it.accountId == connected.accountId }?.profile)
+            val config = connected.copy(profile = oldConfig?.takeIf { it.accountId == connected.accountId }?.profile)
             // A vault that can't be read must not keep the new login from replacing it.
             val oldSecret = try { credentials.read(config.source) } catch (cancelled: CancellationException) { throw cancelled } catch (_: Exception) { null }
             artwork.invalidate(config.source)
             // A process death between vault and Room commits must never pair a new password
             // with the previous server. The old snapshot stays readable but cannot make requests.
-            if (oldRow != null) {
-                val oldConfig = json.decodeFromString<SourceConfiguration>(oldRow.configuration)
-                dao.putSource(oldRow.copy(configuration = json.encodeToString(oldConfig.copy(requiresVerification = true))))
-            }
+            if (oldRow != null && oldConfig != null) dao.putSource(oldRow.copy(configuration = json.encodeToString(oldConfig.copy(requiresVerification = true))))
             try {
                 credentials.write(config.source, secret)
                 database.withTransaction {
@@ -734,13 +731,12 @@ class DefaultLibraryRepository(
         if (failure is UnreadableVault) return "Bookworms couldn't read the saved $name login on this TV. Previously saved books remain available."
         if (failure is Stale) return "Sources changed while $name was connecting. Connect again."
         return when ((failure as? SourceFailure)?.kind) {
-            SourceFailure.Kind.AUTHENTICATION -> if (hardcover) "The Hardcover login is invalid or expired."
+            SourceFailure.Kind.AUTHENTICATION -> if (hardcover) SourceFailure.REJECTED_HARDCOVER_LOGIN
                 else "Reconnect CWA to refresh. Previously saved books remain available."
             SourceFailure.Kind.PERMISSION -> if (hardcover) HardcoverClient.PERMISSION_MESSAGE
                 else "CWA denied access to this data. Previously saved books remain available."
-            // Other servers' addresses are the reader's to check; Hardcover's isn't.
-            SourceFailure.Kind.TIMEOUT -> if (hardcover) "Hardcover did not respond in time. Check your network and try again."
-                else "The server did not respond in time. Check that it's reachable and try again."
+            // Only the Hardcover client tells a timeout apart; CWA reports every connection failure as NETWORK.
+            SourceFailure.Kind.TIMEOUT -> HardcoverClient.TIMEOUT_MESSAGE
             SourceFailure.Kind.RATE_LIMIT -> "$name is limiting requests. Try again in five minutes."
             SourceFailure.Kind.INVALID_INPUT -> "Check the $name connection details."
             SourceFailure.Kind.INVALID_DATA -> "$name returned incomplete or invalid data. The previous snapshot was kept."

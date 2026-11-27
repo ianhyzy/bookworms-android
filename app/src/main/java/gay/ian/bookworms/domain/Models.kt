@@ -476,6 +476,9 @@ class SourceFailure(val kind: Kind, message: String) : Exception(message) {
     enum class Kind { AUTHENTICATION, PERMISSION, NETWORK, TIMEOUT, RATE_LIMIT, INVALID_DATA, INVALID_INPUT }
 
     companion object {
+        /** What every view and Settings say when Hardcover rejects the saved login. */
+        const val REJECTED_HARDCOVER_LOGIN = "The Hardcover login is invalid or expired."
+
         /**
          * Whether a failed social dataset means Feed and the comparison views couldn't load, as
          * tvOS's `loadFailed`: Following or the feed failed for a reason a new sign-in wouldn't fix.

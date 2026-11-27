@@ -177,7 +177,7 @@ private fun SourcePanel(source: Source, state: LibraryState, busy: Boolean, mode
         config?.let { Note(it.username.ifBlank { it.accountId }) }
         // Sync marks a login Hardcover rejected as needing verification; the saved login stays until a new link replaces it.
         if (source == Source.HARDCOVER && config?.requiresVerification == true) {
-            Text("The Hardcover login is invalid or expired.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary)
+            Text(SourceFailure.REJECTED_HARDCOVER_LOGIN, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary)
         // A rejected login fails social syncs too; the status above covers both.
         } else if (source == Source.HARDCOVER && state.socialFailures.isNotEmpty()) Note(state.socialFailures.joinToString(" "))
         if (config != null) ToggleRow("Enabled", config.enabled, enabled = !busy) { model.enable(source, !config.enabled) }

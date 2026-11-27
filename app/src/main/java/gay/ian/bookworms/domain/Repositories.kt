@@ -127,7 +127,7 @@ data class HardcoverLogin(val accessToken: String, val refreshToken: String? = n
         /** Reads [encoded] output; a saved login that cannot be read must be reconnected. */
         fun decode(saved: String): HardcoverLogin = if (!saved.startsWith("{")) HardcoverLogin(saved) else
             runCatching { json.decodeFromString<HardcoverLogin>(saved) }.getOrElse {
-                throw SourceFailure(SourceFailure.Kind.AUTHENTICATION, "The Hardcover login is invalid or expired.")
+                throw SourceFailure(SourceFailure.Kind.AUTHENTICATION, SourceFailure.REJECTED_HARDCOVER_LOGIN)
             }
     }
 }
