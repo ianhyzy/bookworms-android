@@ -11,6 +11,7 @@ import coil3.request.ImageRequest
 import coil3.request.allowHardware
 import gay.ian.bookworms.domain.*
 import gay.ian.bookworms.data.network.CwaClient
+import gay.ian.bookworms.data.network.isSafeHttps
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
@@ -63,6 +64,11 @@ class DefaultArtworkRepository(
      * [MAX_ENTRIES] bounds it.
      */
     private val prepared = ConcurrentHashMap<CoverKey, CachedCover>()
+    /**
+     * The browsing tier's covers by URL, so composition finds a series cover without hashing or disk
+     * access. Like [prepared], only code holding [gate] writes it, and entries leave before their files do.
+     */
+    private val browsed = ConcurrentHashMap<String, CachedCover>()
     // Automatic redirects are disabled because CWA authorization must never follow another origin.
     private val http = client.newBuilder().followRedirects(false).followSslRedirects(false)
         .connectTimeout(12, TimeUnit.SECONDS).readTimeout(15, TimeUnit.SECONDS).callTimeout(20, TimeUnit.SECONDS).build()
@@ -77,7 +83,8 @@ class DefaultArtworkRepository(
 
     override fun cachedCover(book: Book, configurations: List<SourceConfiguration>): CachedCover? {
         key(book, configurations)?.let { key -> prepared[key]?.let { return it } }
-        // Not indexed yet, such as during this process's first preparation, or a browsing cover.
+        if (book.coverSource == Source.HARDCOVER) book.coverUrl?.let(browsed::get)?.let { return it }
+        // Not indexed yet: before this process's first preparation, or in the screensaver, which never prepares.
         return diskPath(book, configurations)?.let { CachedCover(it, ratio = null) }
     }
 
@@ -106,7 +113,7 @@ class DefaultArtworkRepository(
         if (freeSpace() > BROWSE_FREE_SPACE) for (value in urls.distinct()) {
             if (bytes >= BROWSE_DISK || !current()) break
             ensureActive()
-            val url = value.toHttpUrlOrNull()?.takeIf { it.isHttps && it.username.isEmpty() && it.password.isEmpty() } ?: continue
+            val url = value.toHttpUrlOrNull()?.takeIf { it.isSafeHttps() } ?: continue
             // A public Hardcover cover the library tier already holds needs no second copy.
             if (target(Book(0, "", coverUrl = value), configurations)?.isFile == true) continue
             val destination = browseTarget(value)
@@ -117,11 +124,19 @@ class DefaultArtworkRepository(
                 gate.withLock { if (current()) writePrepared(downloaded, destination, if (lowMemory) 600 else 900) }
             } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
             catch (_: Exception) { browseFailures[value] = System.currentTimeMillis() }
-            if (destination.isFile) { kept += destination; bytes += destination.length() }
+            if (destination.isFile) {
+                kept += destination
+                bytes += destination.length()
+                gate.withLock { if (current()) browsed[value] = CachedCover(destination.absolutePath, ratio = null) }
+            }
         }
         gate.withLock {
             ensureActive()
-            if (current()) browseDirectory.listFiles()?.filter { it !in kept }?.forEach { it.delete() }
+            if (current()) {
+                val paths = kept.mapTo(HashSet()) { it.absolutePath }
+                browsed.values.removeAll { it.path !in paths }
+                browseDirectory.listFiles()?.filter { it !in kept }?.forEach { it.delete() }
+            }
         }
     }
 
@@ -163,18 +178,15 @@ class DefaultArtworkRepository(
      */
     private suspend fun store(book: Book, destination: File, configurations: List<SourceConfiguration>, current: (Book) -> Boolean): Stored {
         var result = Stored.NO
+        // [target] accepted `book`, so its cover URL passed the policy, and a CWA book's configuration is enabled and verified.
         val config = configurations.firstOrNull { it.source == book.coverSource && it.enabled }
+        // Only Hardcover books have an alternate, and it's public, so it needs only the URL check.
         for (candidate in listOfNotNull(book.coverUrl, book.alternateCoverUrl.takeIf { book.coverSource == Source.HARDCOVER })) {
             coroutineContext.ensureActive()
             try {
-                val url = candidate.toHttpUrlOrNull() ?: continue
-                if (!url.isHttps || url.username.isNotEmpty() || url.password.isNotEmpty()) continue
+                val url = candidate.toHttpUrlOrNull()?.takeIf { it.isSafeHttps() } ?: continue
                 val authorization = if (book.coverSource == Source.CWA) {
-                    if (config == null || config.requiresVerification) return Stored.NO
-                    val origin = config.server.toHttpUrlOrNull() ?: return Stored.NO
-                    if (!CwaClient.safeWithinBase(origin, url)) return Stored.NO
-                    val secret = credentials.read(Source.CWA) ?: return Stored.NO
-                    Credentials.basic(config.username, secret, Charsets.UTF_8)
+                    Credentials.basic(checkNotNull(config).username, credentials.read(Source.CWA) ?: return Stored.NO, Charsets.UTF_8)
                 } else null
                 val bytes = download(url, authorization, config?.server?.toHttpUrlOrNull())
                 coroutineContext.ensureActive()
@@ -196,6 +208,7 @@ class DefaultArtworkRepository(
                 directory.listFiles()?.filter { it.name.startsWith(source.name.lowercase() + "_") }?.forEach { it.delete() }
                 if (source == Source.HARDCOVER) {
                     browseFailures.clear()
+                    browsed.clear()
                     browseDirectory.listFiles()?.forEach { it.delete() }
                 }
                 imageLoader.memoryCache?.clear()
@@ -203,23 +216,24 @@ class DefaultArtworkRepository(
         }
     }
 
+    /**
+     * The library-tier file for `book`'s cover, or `null` when policy forbids it: [key]'s account
+     * checks, plus an HTTPS URL without credentials that, for CWA, stays within the configured server.
+     */
     private fun target(book: Book, configurations: List<SourceConfiguration>): File? {
-        val url = book.coverUrl?.toHttpUrlOrNull() ?: return null
-        if (!url.isHttps || url.username.isNotEmpty() || url.password.isNotEmpty()) return null
-        val config = configurations.firstOrNull { it.source == book.coverSource && it.enabled }
-        if (book.coverSource == Source.CWA) {
-            if (config == null || config.requiresVerification) return null
-            val origin = config.server.toHttpUrlOrNull() ?: return null
-            if (!CwaClient.safeWithinBase(origin, url)) return null
-        }
-        val account = config?.accountId ?: "public"
-        return File(directory, book.coverSource.name.lowercase() + "_" + sha256(account + "\n" + url) + ".jpg")
+        val key = key(book, configurations) ?: return null
+        val url = key.url.toHttpUrlOrNull()?.takeIf { it.isSafeHttps() } ?: return null
+        if (key.source == Source.CWA && key.server.toHttpUrlOrNull()?.let { CwaClient.safeWithinBase(it, url) } != true) return null
+        return File(directory, key.source.name.lowercase() + "_" + sha256(key.account + "\n" + url) + ".jpg")
     }
 
     /** A library-tier cover's identity: its source, the account and server that partition it, and its URL as the book gives it. */
     private data class CoverKey(val source: Source, val account: String, val server: String, val url: String)
 
-    /** The policy checks [target] makes without parsing or hashing; `null` means the book shows substitute art. */
+    /**
+     * The account checks of the cover policy, without parsing or hashing: a CWA cover needs its
+     * account enabled and verified. `null` means the book shows substitute art.
+     */
     private fun key(book: Book, configurations: List<SourceConfiguration>): CoverKey? {
         val url = book.coverUrl ?: return null
         val config = configurations.firstOrNull { it.source == book.coverSource && it.enabled }
@@ -241,7 +255,7 @@ class DefaultArtworkRepository(
     }
 
     private fun browseTarget(url: String) = File(browseDirectory, "hardcover_browse_" + sha256(url) + ".jpg")
-    // Runs on the main thread while covers compose. The hex form must match existing cache file names.
+    // Runs on the main thread when a cover isn't indexed yet.
     private fun sha256(value: String) = MessageDigest.getInstance("SHA-256").digest(value.toByteArray()).toHexString()
 
     private suspend fun download(original: HttpUrl, authorization: String?, credentialBase: HttpUrl?): ByteArray {
@@ -251,7 +265,7 @@ class DefaultArtworkRepository(
             val result = fetch(request)
             result.bytes?.let { return it }
             val next = result.redirect?.let { url.resolve(it) } ?: error("Missing redirect")
-            require(next.isHttps && next.username.isEmpty() && next.password.isEmpty())
+            require(next.isSafeHttps())
             require(authorization == null || credentialBase != null && CwaClient.safeWithinBase(credentialBase, next))
             url = next
         }
@@ -322,15 +336,22 @@ class DefaultArtworkRepository(
         }
     }
 
+    /** Deletes the oldest covers outside `retained` until the tier fits its bounds; their index entries leave first. */
     private fun trim(retained: Set<String>) {
-        val all = directory.listFiles()?.filter { it.isFile }?.sortedBy { it.lastModified() }.orEmpty().toMutableList()
+        val all = directory.listFiles()?.filter { it.isFile }?.sortedBy { it.lastModified() }.orEmpty()
         var bytes = all.sumOf { it.length() }
         var count = all.size
+        val doomed = mutableListOf<File>()
         for (file in all.sortedBy { if (it.absolutePath in retained) 1 else 0 }) {
             if (count <= MAX_ENTRIES && bytes <= MAX_DISK) break
-            val size = file.length()
-            if (file.delete()) { bytes -= size; count-- }
+            doomed += file
+            bytes -= file.length()
+            count--
         }
+        val paths = doomed.mapTo(HashSet()) { it.absolutePath }
+        prepared.values.removeAll { it.path in paths }
+        doomed.forEach { it.delete() }
+        // The system can clear the cache folder as well, so entries whose files are gone leave too.
         val remaining = directory.listFiles()?.mapTo(HashSet()) { it.absolutePath }.orEmpty()
         prepared.values.removeAll { it.path !in remaining }
     }
@@ -347,6 +368,5 @@ class DefaultArtworkRepository(
         const val BROWSE_DISK = 80 * 1024 * 1024L
         const val BROWSE_FREE_SPACE = 1_000_000_000L
         const val BROWSE_RETRY = 5 * 60 * 1000L
-        fun sameOrigin(a: HttpUrl, b: HttpUrl) = a.scheme == b.scheme && a.host == b.host && a.port == b.port
     }
 }
