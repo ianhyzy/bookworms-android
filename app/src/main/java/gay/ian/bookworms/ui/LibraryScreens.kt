@@ -548,7 +548,8 @@ internal fun SharedScreen(state: LibraryState, shared: List<SharedRead>, artwork
     val start = remember { shared.firstOrNull { it.book.isEntry(entry) }?.book }
     val shelfFocus = remember { FocusRequester() }
     val readerId = state.preferences.readerId
-    // Another reader's shared reads start over at the first book, or at `entry` when they hold it.
+    // The shelf starts at the first book, or at the entry book when the view opened on a shelf that
+    // holds it; another reader's shelf starts at that same book when it holds it, else at the first.
     var selectedId by rememberSaveable(readerId) { mutableStateOf(start?.id) }
     val selected = shared.firstOrNull { it.book.id == selectedId } ?: shared.firstOrNull()
     val books = remember(shared) { shared.map { it.book } }
