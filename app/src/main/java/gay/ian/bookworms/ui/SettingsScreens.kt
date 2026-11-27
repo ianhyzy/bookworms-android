@@ -36,6 +36,7 @@ import androidx.compose.foundation.ScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Remove
+import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.Canvas
@@ -362,19 +363,28 @@ internal fun NativeTextField(label: String, value: String, change: (String) -> U
 }
 
 @Composable
+/**
+ * Picks the reader Compare Shelves and Book Club show: Random reader, as on the Apple TV, then each
+ * followed reader. The views offer it only while the reader follows someone.
+ */
 internal fun ReaderDialog(state: LibraryState, model: BookwormsViewModel, artwork: ArtworkRepository, dismiss: () -> Unit) {
     val initialFocus = remember { FocusRequester() }
     val readers = state.social?.following.orEmpty()
+    fun choose(reader: Reader) { model.preferences { it.copy(readerId = reader.id) }; dismiss() }
     TvDialog(dismiss) {
         Text("Choose a followed reader", style = MaterialTheme.typography.headlineSmall)
-        // Compare Shelves and Book Club say the same without a reader.
-        if (readers.isEmpty()) Text(state.noReaderMessage(), style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        readers.forEachIndexed { index, reader ->
-            Button(onClick = { model.preferences { it.copy(readerId = reader.id) }; dismiss() }, scale = ButtonDefaults.scale(focusedScale = 1f), modifier = Modifier.fillMaxWidth().then(if (index == 0) Modifier.focusRequester(initialFocus) else Modifier)) {
+        Button(onClick = { choose(readers.filter { it.id != state.preferences.readerId }.ifEmpty { readers }.random()) },
+            scale = ButtonDefaults.scale(focusedScale = 1f), modifier = Modifier.fillMaxWidth().focusRequester(initialFocus)) {
+            Icon(Icons.Default.Shuffle, contentDescription = null, modifier = Modifier.size(20.dp))
+            Spacer(Modifier.width(10.dp))
+            Text("Random reader")
+        }
+        readers.forEach { reader ->
+            Button(onClick = { choose(reader) }, scale = ButtonDefaults.scale(focusedScale = 1f), modifier = Modifier.fillMaxWidth()) {
                 ReaderLabel("${reader.name} · @${reader.username}${if (reader.id == state.preferences.readerId) " ✓" else ""}", reader, state, artwork, MaterialTheme.typography.labelLarge)
             }
         }
-        Button(onClick = dismiss, modifier = if (readers.isEmpty()) Modifier.focusRequester(initialFocus) else Modifier) { Text("Cancel") }
+        Button(onClick = dismiss) { Text("Cancel") }
     }
     LaunchedEffect(Unit) { initialFocus.requestFocus() }
 }

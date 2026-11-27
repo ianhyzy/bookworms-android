@@ -408,7 +408,8 @@ internal fun ComparisonScreen(state: LibraryState, data: DisplayCollections, art
         // The controls share the first row label's line so the two shelves keep their height.
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
             if (reader == null) Spacer(Modifier.weight(1f)) else ReaderLabel("You", state.owner, state, artwork, MaterialTheme.typography.bodyMedium, Modifier.weight(1f))
-            ReaderButton(state, artwork) { picker = true }
+            // As on the Apple TV, there is no picker while the reader follows no one.
+            if (!state.social?.following.isNullOrEmpty()) ReaderButton(state, artwork) { picker = true }
             OptionButton(state.preferences.comparisonOrder.label(), busy = data.preferences?.comparisonOrder != state.preferences.comparisonOrder) { ordering = true }
         }
         // With a reader, both shelves show even while empty, as on tvOS.
@@ -548,7 +549,8 @@ internal fun SharedScreen(state: LibraryState, shared: List<SharedRead>, artwork
     Column(Modifier.fillMaxSize().entryFocus(shelfFocus.takeIf { start != null }), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
             BookText(selected?.book?.title.orEmpty(), selected?.book, modifier = Modifier.weight(1f), style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            ReaderButton(state, artwork) { picker = true }
+            // As on the Apple TV, there is no picker while the reader follows no one.
+            if (!state.social?.following.isNullOrEmpty()) ReaderButton(state, artwork) { picker = true }
             OptionButton(state.preferences.sharedSort.label(), busy = sorting) { ordering = true }
         }
         if (selected == null) StatusPanel("Book Club", state.emptySharedMessage())
