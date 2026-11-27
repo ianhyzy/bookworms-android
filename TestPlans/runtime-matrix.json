@@ -6,6 +6,7 @@
       "label": "Android TV 12 · 1080p",
       "api": 31,
       "image": "system-images;android-31;android-tv;{abi}",
+      "abiOverrides": {"x86_64": "x86"},
       "width": 1920,
       "height": 1080,
       "density": 320,

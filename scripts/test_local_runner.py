@@ -7,6 +7,7 @@ import contextlib
 import copy
 import importlib.util
 import io
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -25,7 +26,7 @@ def matrix() -> dict:
     return {
         "schemaVersion": 1,
         "runtimes": [
-            {"id": "api31", "label": "Android TV 12", "api": 31, "image": "system-images;android-31;android-tv;{abi}", "width": 1920, "height": 1080, "density": 320, "pageSize": 4096},
+            {"id": "api31", "label": "Android TV 12", "api": 31, "image": "system-images;android-31;android-tv;{abi}", "abiOverrides": {"x86_64": "x86"}, "width": 1920, "height": 1080, "density": 320, "pageSize": 4096},
             {"id": "api36", "label": "Google TV 16", "api": 36, "image": "system-images;android-36;google-tv-ps16k;{abi}", "width": 3840, "height": 2160, "density": 640, "pageSize": 16384},
         ],
     }
@@ -119,6 +120,21 @@ class MatrixTests(unittest.TestCase):
         self.assertEqual(before, config)
         intel = runner.validate_matrix(config, "x86_64", False)
         self.assertEqual("system-images;android-36;google-tv-ps16k;x86_64", intel[1]["image"])
+        # The matrix declares API 31's x86 image for x86_64 hosts.
+        self.assertEqual("x86", intel[0]["abi"])
+        self.assertEqual("system-images;android-31;android-tv;x86", intel[0]["image"])
+
+    def test_the_checked_in_matrix_uses_x86_for_api31_on_an_x86_64_host(self) -> None:
+        config = json.loads((Path(__file__).resolve().parent.parent / "TestPlans/runtime-matrix.json").read_text(encoding="utf-8"))
+        self.assertEqual("system-images;android-31;android-tv;x86", runner.validate_matrix(config, "x86_64", False)[0]["image"])
+
+    def test_invalid_abi_overrides_are_blocked(self) -> None:
+        for overrides in ["x86", {"x86_64": 86}, {"x86_64": "../x86"}]:
+            with self.subTest(overrides=overrides):
+                config = matrix()
+                config["runtimes"][0]["abiOverrides"] = overrides
+                with self.assertRaises(runner.Blocked):
+                    runner.validate_matrix(config, "x86_64", False)
 
     def test_invalid_schema_and_empty_matrix_are_blocked(self) -> None:
         for config in [None, [], {}, {"schemaVersion": 2, "runtimes": []}, {"schemaVersion": True, "runtimes": matrix()["runtimes"]}, {"schemaVersion": 1, "runtimes": []}, {"schemaVersion": 1, "runtimes": "api31"}]:
