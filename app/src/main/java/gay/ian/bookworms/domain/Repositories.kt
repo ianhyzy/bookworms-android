@@ -87,8 +87,12 @@ interface HardcoverGateway {
     suspend fun ignoredBooks(token: String, ownerId: Long): Set<Long>
     /** Community reviews of `bookId`, leaving out readers `ownerId` blocked; a block-list failure fails the request. */
     suspend fun reviews(token: String, bookId: Long, ownerId: Long): List<CommunityReview>
-    /** The series with these IDs and their main books, fetched in batches during a library sync. */
-    suspend fun series(token: String, ids: Set<Long>): List<SeriesInfo>
+    /**
+     * The series with these IDs and their main books, fetched in batches during a library sync.
+     * When a batch fails after earlier ones succeeded, the fetched series come back with
+     * `previous`'s copies of the series still to fetch; a failed first batch throws.
+     */
+    suspend fun series(token: String, ids: Set<Long>, previous: List<SeriesInfo>?): List<SeriesInfo>
 }
 interface CwaGateway {
     suspend fun library(server: String, username: String, password: String): List<Book>

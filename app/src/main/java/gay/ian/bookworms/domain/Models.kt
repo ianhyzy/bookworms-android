@@ -87,18 +87,15 @@ data class Book(
     val progress: Double? = null,
     /** The current read's start date, `yyyy-MM-dd`. */
     val startedDate: String? = null,
-    /** The Hardcover ID of the series that details name, [seriesName]. */
-    val seriesId: Long? = null,
-    /** The book's position in [seriesId]; companion works can have fractional positions such as 2.5. */
-    val seriesPosition: Double? = null,
     /**
-     * The name of the series details show: the shortest of the book's Hardcover series, the
-     * featured one first on a tie, as on the Apple apps.
+     * Every Hardcover series the book belongs to, once each in Hardcover's order. Snapshots saved
+     * before memberships were fetched decode it as empty until the next sync.
      */
-    val seriesName: String? = null,
-    /** How many main books [seriesId] has (Hardcover's primary book count, else its total), when known. */
-    val seriesSize: Int? = null,
+    val seriesMemberships: List<SeriesMembership> = emptyList(),
 ) {
+    /** The IDs of [seriesMemberships], which a sync downloads. */
+    val seriesIds: List<Long> get() = seriesMemberships.map { it.seriesId }
+
     /** The reading format's display name. Hardcover records Read, Listened, Both, or Ebook. */
     val formatLabel: String? get() = when (format?.lowercase()) {
         null -> null
@@ -249,6 +246,43 @@ data class SourceSnapshot(
     val series: List<SeriesInfo>? = null,
 )
 
+/** One Hardcover series a book belongs to; the Apple apps keep the same fields. */
+@Serializable
+data class SeriesMembership(
+    val seriesId: Long,
+    val name: String,
+    /** The book's position, such as 3, or 2.5 for a companion work. */
+    val position: Double? = null,
+    /** Whether Hardcover features this series for the book. */
+    val featured: Boolean = false,
+    /** The series' main books (Hardcover's primary book count, else its total), when known. */
+    val size: Int? = null,
+) {
+    companion object {
+        /**
+         * The series a book's label names: the one with the fewest main books, an unknown size
+         * last, then a featured one, then by name.
+         */
+        fun shortest(memberships: List<SeriesMembership>): SeriesMembership? = memberships.minWithOrNull(
+            compareBy<SeriesMembership> { it.size ?: Int.MAX_VALUE }.thenByDescending { it.featured }.thenBy { it.name })
+    }
+}
+
+/**
+ * A book's series as details show them, as on the Apple apps: [membership], the series the label
+ * names, among [all] the book's series, with the main books of each that the last sync fetched.
+ */
+data class ShownSeries(val membership: SeriesMembership, val all: List<SeriesMembership>, val infos: Map<Long, SeriesInfo>) {
+    /** Whether `seriesId` lists books to open. */
+    fun opens(seriesId: Long): Boolean = infos[seriesId]?.books.orEmpty().isNotEmpty()
+
+    /**
+     * Whether the label opens: the list of the book's series when it has two or more, or its one
+     * series' books when that lists two or more. Otherwise the label is text.
+     */
+    val opens: Boolean get() = all.size > 1 || infos[membership.seriesId]?.books.orEmpty().size > 1
+}
+
 /** A Hardcover series and its main books, fetched during sync so details can show it offline. */
 @Serializable
 data class SeriesInfo(val id: Long, val name: String, /** One book per whole-number position, earliest first. */ val books: List<SeriesBook>) {
@@ -339,10 +373,17 @@ data class LibraryState(
         configurations.none { it.enabled } &&
         snapshots.all { it.books.isEmpty() }
 
-    /** The series `book` belongs to. A social copy carries no series, so it uses this library's Hardcover copy. */
-    fun seriesOf(book: Book): SeriesInfo? = (book.seriesId ?: books.firstOrNull {
-        Source.HARDCOVER in book.sources && Source.HARDCOVER in it.sources && it.id == book.id
-    }?.seriesId)?.let(series::get)
+    /**
+     * The series details show for `book`, or `null` when it is in none. A social copy carries no
+     * series, so it uses this library's Hardcover copy.
+     */
+    fun shownSeries(book: Book): ShownSeries? {
+        val all = book.seriesMemberships.ifEmpty {
+            books.firstOrNull { Source.HARDCOVER in book.sources && Source.HARDCOVER in it.sources && it.id == book.id }?.seriesMemberships.orEmpty()
+        }
+        val shown = SeriesMembership.shortest(all) ?: return null
+        return ShownSeries(shown, all, all.mapNotNull { series[it.seriesId] }.associateBy { it.id })
+    }
 }
 
 class SourceFailure(val kind: Kind, message: String) : Exception(message) {

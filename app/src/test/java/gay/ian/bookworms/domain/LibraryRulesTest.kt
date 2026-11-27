@@ -17,10 +17,10 @@ class LibraryRulesTest {
         assertEquals(400, result.pageCount)
     }
     @Test fun `CWA ownership keeps Hardcover's current read and series`() {
-        val hardcover = Book(2, "A Café", "R. Writer", isReading = true, progress = 0.4, startedDate = "2026-09-01", seriesId = 3, seriesPosition = 1.0)
+        val hardcover = Book(2, "A Café", "R. Writer", isReading = true, progress = 0.4, startedDate = "2026-09-01", seriesMemberships = listOf(SeriesMembership(3, "A Fictional Cycle", 1.0)))
         val cwa = Book(1_000_000_000_000_000, "A Café", "R. Writer", sources = setOf(Source.CWA), coverSource = Source.CWA, isOwned = true)
         val result = LibraryRules.merge(listOf(SourceSnapshot(Source.CWA, "cwa", listOf(cwa), 1), SourceSnapshot(Source.HARDCOVER, "hc", listOf(hardcover), 1))).single()
-        assertEquals(listOf(true, 0.4, "2026-09-01", 3L, 1.0), listOf(result.isReading, result.progress, result.startedDate, result.seriesId, result.seriesPosition))
+        assertEquals(listOf(true, 0.4, "2026-09-01", 3L, 1.0), listOf(result.isReading, result.progress, result.startedDate, result.seriesMemberships.single().seriesId, result.seriesMemberships.single().position))
         assertTrue(result.isOwned)
     }
     @Test fun `length shows listening time only for audiobooks with a recorded length`() {
@@ -42,9 +42,34 @@ class LibraryRulesTest {
     }
     @Test fun `social copies find the series of this library's Hardcover copy`() {
         val state = LibraryState(books = SampleLibrary.books, series = mapOf(SampleLibrary.series.id to SampleLibrary.series))
-        assertEquals(SampleLibrary.series, state.seriesOf(Book(1, "The Orchard at Night")))
-        assertNull(state.seriesOf(Book(1, "The Orchard at Night", sources = setOf(Source.CWA))))
-        assertNull(state.seriesOf(Book(2, "A Field Guide to Elsewhere")))
+        val shown = state.shownSeries(Book(1, "The Orchard at Night"))!!
+        assertEquals(1L, shown.membership.seriesId)
+        assertEquals(mapOf(1L to SampleLibrary.series), shown.infos)
+        assertNull(state.shownSeries(Book(1, "The Orchard at Night", sources = setOf(Source.CWA))))
+        assertNull(state.shownSeries(Book(2, "A Field Guide to Elsewhere")))
+    }
+    @Test fun `the label names the shortest series, an unknown size last, then a featured one, then by name`() {
+        val saga = SeriesMembership(1, "The Long Fictional Saga", 7.0, featured = true, size = 40)
+        val trio = SeriesMembership(2, "A Fictional Trio", 2.0, size = 3)
+        val pair = SeriesMembership(3, "A Fictional Pair", 1.0, size = 3)
+        val unknown = SeriesMembership(4, "An Unsized Cycle", 1.0, featured = true)
+        assertEquals(pair, SeriesMembership.shortest(listOf(saga, trio, pair, unknown)))
+        assertEquals(trio.copy(featured = true), SeriesMembership.shortest(listOf(pair, trio.copy(featured = true))))
+        assertEquals(saga, SeriesMembership.shortest(listOf(unknown, saga)))
+        assertNull(SeriesMembership.shortest(emptyList()))
+    }
+    @Test fun `the series label opens a list for two series, or one series' books when it lists two`() {
+        val island = SeriesMembership(1, "The Island Cycle", 1.0, size = 3)
+        val other = SeriesMembership(2, "Tales of Elsewhere", 4.0, size = 5)
+        val infos = mapOf(1L to SampleLibrary.series)
+        assertTrue(ShownSeries(island, listOf(island), infos).opens)
+        assertTrue(ShownSeries(island, listOf(island, other), emptyMap()).opens)
+        val single = SampleLibrary.series.copy(books = SampleLibrary.series.books.take(1))
+        assertFalse(ShownSeries(island, listOf(island), mapOf(1L to single)).opens)
+        assertFalse(ShownSeries(island, listOf(island), emptyMap()).opens)
+        // In the list, a series opens only when its books were fetched.
+        assertTrue(ShownSeries(island, listOf(island, other), infos).opens(1))
+        assertFalse(ShownSeries(island, listOf(island, other), infos).opens(2))
     }
     @Test fun `shelf filters match the exact author or any genre in display form`() {
         val book = Book(1, "A", "Alex Rowan", genres = listOf("Fantasy", "Mystery", "Romance", "litrpg"))
@@ -65,9 +90,9 @@ class LibraryRulesTest {
         assertTrue(LibraryState(configurations = listOf(hardcover)).canSync)
     }
     @Test fun `sample series lists owned books and an unreleased one`() {
-        val owned = SampleLibrary.books.filter { it.seriesId == SampleLibrary.series.id }
+        val owned = SampleLibrary.books.filter { SampleLibrary.series.id in it.seriesIds }
         assertEquals(listOf(1L, 8L), owned.map { it.id })
-        assertEquals(owned.map { it.seriesPosition }, SampleLibrary.series.books.take(2).map { it.position })
+        assertEquals(owned.map { it.seriesMemberships.single().position }, SampleLibrary.series.books.take(2).map { it.position })
         val unowned = SampleLibrary.series.books.last()
         assertTrue(SampleLibrary.books.none { it.id == unowned.id })
         assertTrue(unowned.releaseYear!! > java.time.Year.now().value)

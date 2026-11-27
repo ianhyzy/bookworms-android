@@ -104,7 +104,7 @@ internal fun BookDetails(
     var reading by rememberSaveable(book.key()) { mutableStateOf(false) }
     var reviews by remember(book.key(), state.configurations) { mutableStateOf<ReviewsState>(ReviewsState.Idle) }
     // A social copy finds its series through this library's Hardcover copy.
-    val series = remember(book, state.series, state.books) { state.seriesOf(book)?.takeIf { it.books.size > 1 } }
+    val series = remember(book, state.series, state.books) { state.shownSeries(book) }
     val friends = remember(book.id, book.sources, state.social) { LibraryRules.friendsWhoRead(state.social, book) }
     val revealed = remember(book, state.books, state.social, state.preferences.spoilersForRead) { state.revealsSpoilers(book) }
     var showsSeries by remember(book.key()) { mutableStateOf(false) }
@@ -155,18 +155,23 @@ internal fun BookDetails(
                 item {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         BookText(book.title, book, style = MaterialTheme.typography.headlineMedium, modifier = Modifier.semantics { heading() })
-                        // The series button wraps below the author when the row is too narrow. Right moves
-                        // only from the author to the series, never down to the ratings.
+                        // The series label wraps below the author when the row is too narrow. Right moves
+                        // only from the author to a series button, never down to the ratings.
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             if (onShowShelf != null) ShelfFilterChip(ShelfFilter.Author(book.author), "Show your books by this author",
-                                Modifier.testTag("detail-author").focusProperties { right = if (series != null) seriesFocus else FocusRequester.Cancel },
+                                Modifier.testTag("detail-author").focusProperties { right = if (series?.opens == true) seriesFocus else FocusRequester.Cancel },
                                 entryFilter, onShowShelf, Icons.Default.Person, MaterialTheme.typography.titleMedium)
                             else Text(book.author, style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onBackground.copy(alpha = .72f))
-                            series?.let { info ->
-                                val position = book.seriesPosition ?: info.books.firstOrNull { it.id == book.id }?.position
-                                DetailChip(seriesLabel(info.name, position, book.seriesSize), "Show every book in the series",
+                            series?.let { shown ->
+                                // The label opens the book's series when there is something to list; otherwise focus skips it.
+                                if (shown.opens) DetailChip(seriesLabel(shown.membership), if (shown.all.size > 1) "Show the book's series" else "Show every book in the series",
                                     Modifier.testTag("detail-series").focusRequester(seriesFocus).focusProperties { right = FocusRequester.Cancel },
                                     Icons.AutoMirrored.Filled.LibraryBooks) { showsSeries = true }
+                                else Row(Modifier.testTag("detail-series-label").talkBackStop().padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    val caption = MaterialTheme.colorScheme.onBackground.copy(alpha = .72f)
+                                    Icon(Icons.AutoMirrored.Filled.LibraryBooks, contentDescription = null, modifier = Modifier.size(AssistChipDefaults.IconSize), tint = caption)
+                                    Text(seriesLabel(shown.membership), style = MaterialTheme.typography.labelLarge, color = caption, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
                             }
                         }
                         FactsLine(book)
@@ -200,7 +205,7 @@ internal fun BookDetails(
     if (reading) LongTextDialog(description, dismiss = { reading = false }, textTag = "description-text", book = book) {
         BookText(book.title, book, style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
-    if (showsSeries && series != null) SeriesPopup(series, book, state, artwork, dismiss = { showsSeries = false }) { chosen ->
+    if (showsSeries && series != null) SeriesBrowser(series, book, state, artwork, dismiss = { showsSeries = false }) { chosen ->
         showsSeries = false
         // The pop-up closes first; details then switch to the chosen book with Back focused.
         if (chosen.id != book.id) onOpenBook(chosen)
@@ -260,13 +265,15 @@ private fun FriendCard(friend: FriendRead, book: Book, revealed: Boolean, state:
 }
 
 /**
- * A series label as the Apple apps write it: the name, then the book's place, such as "The Island
- * Cycle 2 of 3", or "Book 2" when the size is unknown or doesn't include the position.
+ * A book's place in `series`, such as "2 of 3", or "Book 2" when the size is unknown or doesn't
+ * include the position; `null` without a position.
  */
-internal fun seriesLabel(name: String, position: Double?, size: Int?): String {
-    val place = position?.let { if (size != null && it >= 1 && it <= size) "${it.score()} of $size" else "Book ${it.score()}" }
-    return listOfNotNull(name, place).joinToString(" ")
+internal fun seriesPlace(series: SeriesMembership): String? = series.position?.let { position ->
+    if (series.size != null && position >= 1 && position <= series.size) "${position.score()} of ${series.size}" else "Book ${position.score()}"
 }
+
+/** A series label as the Apple apps write it: the name, then [seriesPlace], such as "The Island Cycle 2 of 3". */
+internal fun seriesLabel(series: SeriesMembership): String = listOfNotNull(series.name, seriesPlace(series)).joinToString(" ")
 
 /** "#3" or "#2.5", a book's place in its series. */
 private fun positionLabel(position: Double) = "#${position.score()}"
@@ -508,6 +515,62 @@ private fun RatingDistribution(distribution: List<Int>, yours: Int?) {
                     Text(if (index % 2 == 1) ((index + 1) / 2).toString() else "", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onBackground.copy(alpha = .72f))
                 }
             }
+        }
+    }
+}
+
+/**
+ * A book's series, opened from its series label: the list of every series the book belongs to
+ * ([SeriesList]), each opening its books ([SeriesPopup]). A book in one series opens straight to its
+ * books. Back from a series' books returns to the list, focused on that series; Back from the list
+ * closes it.
+ */
+@Composable
+private fun SeriesBrowser(series: ShownSeries, current: Book, state: LibraryState, artwork: ArtworkRepository, dismiss: () -> Unit, open: (Book) -> Unit) {
+    var opened by remember { mutableStateOf<Long?>(null) }
+    var lastOpened by remember { mutableStateOf<Long?>(null) }
+    val single = series.membership.seriesId.takeIf { series.all.size == 1 }
+    val info = (opened ?: single)?.let(series.infos::get)
+    if (info != null) SeriesPopup(info, current, state, artwork, dismiss = { if (opened != null) opened = null else dismiss() }, open)
+    else SeriesList(series, current, lastOpened ?: series.membership.seriesId, dismiss) { id ->
+        lastOpened = id
+        opened = id
+    }
+}
+
+/**
+ * Every series a book belongs to, one row each in Hardcover's order with the book's place in it.
+ * Selecting a series opens its books; a series the last sync couldn't fetch is text that focus
+ * skips. Focus starts on `entry`'s row, else on the first series that opens.
+ */
+@Composable
+private fun SeriesList(series: ShownSeries, current: Book, entry: Long, dismiss: () -> Unit, openSeries: (Long) -> Unit) {
+    val density = LocalDensity.current
+    val focus = remember(series) { series.all.associate { it.seriesId to FocusRequester() } }
+    Dialog(onDismissRequest = dismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurface, LocalDensity provides density) {
+            val caption = LocalContentColor.current.copy(alpha = .72f)
+            Column(Modifier.widthIn(max = 640.dp).background(MaterialTheme.colorScheme.surface, RoundedCornerShape(22.dp)).verticalScroll(rememberScrollState())
+                .padding(horizontal = 30.dp, vertical = 24.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Series", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.semantics { heading() })
+                BookText(current.title, current, style = MaterialTheme.typography.titleMedium, color = caption, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Spacer(Modifier.height(4.dp))
+                series.all.forEach { membership ->
+                    val id = membership.seriesId
+                    val text: @Composable () -> Unit = { Text(membership.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                    val place: (@Composable () -> Unit)? = seriesPlace(membership)?.let { { Text(it, style = MaterialTheme.typography.bodyMedium, color = caption) } }
+                    if (series.opens(id)) ListItem(selected = false, onClick = { openSeries(id) }, headlineContent = text, supportingContent = place,
+                        modifier = Modifier.testTag("series-row-$id").focusRequester(focus.getValue(id))
+                            .semantics { onClick(label = "Show the books in this series") { openSeries(id); true } })
+                    else Column(Modifier.testTag("series-row-$id").talkBackStop().padding(horizontal = 16.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        text()
+                        place?.invoke()
+                    }
+                }
+            }
+        }
+        LaunchedEffect(Unit) {
+            (entry.takeIf(series::opens) ?: series.all.firstOrNull { series.opens(it.seriesId) }?.seriesId)?.let { focus.getValue(it).requestFocus() }
         }
     }
 }

@@ -119,7 +119,7 @@ object PrivateHardcoverFixtureTool {
         val books = client.library(token)
         val preparedAt = System.currentTimeMillis()
         println("Private Hardcover fixture: verified account and loaded ${books.size} library books.")
-        val series = loadOrEmpty<SeriesInfo>("series", warnings) { client.series(token, books.mapNotNull { it.seriesId }.toSet()) }
+        val series = loadOrEmpty<SeriesInfo>("series", warnings) { client.series(token, books.flatMap { it.seriesIds }.toSet(), previous = null) }
         // Following and the feed leave out blocked readers; a block list that cannot load fails them, never unfiltered.
         val following = loadOrEmpty<Reader>("following", warnings) { client.following(token, owner.id) }
         // As in the app, the feed reads the readers Following loaded, so it fails with Following.
@@ -168,7 +168,7 @@ object PrivateHardcoverFixtureTool {
             addAll(finishedOnThisDay(books, LocalDate.now()).take(ON_THIS_DAY_LIMIT))
             // Series covers last, starting with the shelf's series, so the cover bound drops them first.
             val bySeries = series.values.associateBy { it.id }
-            (shelf.mapNotNull { it.seriesId } + bySeries.keys.sorted()).distinct().mapNotNull(bySeries::get).flatMap { it.books }
+            (shelf.flatMap { it.seriesIds } + bySeries.keys.sorted()).distinct().mapNotNull(bySeries::get).flatMap { it.books }
                 .forEach { entry -> add(owned[entry.id] ?: Book(entry.id, entry.title, coverUrl = entry.coverUrl)) }
         }
         val artwork = prepareArtwork(output, visibleBooks, token, warnings)

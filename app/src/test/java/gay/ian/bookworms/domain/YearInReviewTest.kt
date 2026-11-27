@@ -43,7 +43,7 @@ class YearInReviewTest {
     }
 
     @Test fun `every book of a series stands alone on the shelf`() {
-        val carl = (1..8).map { book(it.toLong(), "2026-01-%02d".format(it)).copy(seriesId = 7, seriesName = "Dungeon Crawler Carl", seriesPosition = it.toDouble()) }
+        val carl = (1..8).map { book(it.toLong(), "2026-01-%02d".format(it)).copy(seriesMemberships = listOf(SeriesMembership(7, "Dungeon Crawler Carl", it.toDouble()))) }
         val review = YearInReview.all(carl + book(9, "2026-02-01")).single()
         assertEquals((1L..9L).toList(), review.shelf.map { it.id })
     }

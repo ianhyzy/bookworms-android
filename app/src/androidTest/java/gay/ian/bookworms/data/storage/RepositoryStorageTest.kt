@@ -522,7 +522,7 @@ class RepositoryStorageTest {
         assertTrue(LibraryRules.friendPicks(repository.state.value.social!!).isEmpty())
     }
     @Test fun failedSeriesRequestKeepsTheSameAccountsSeriesQuietly() = runBlocking {
-        source.books = listOf(Book(1, "Fictional series book", isRead = true, seriesId = 5, seriesPosition = 1.0))
+        source.books = listOf(Book(1, "Fictional series book", isRead = true, seriesMemberships = listOf(SeriesMembership(5, "Fictional cycle", 1.0))))
         source.series = listOf(SeriesInfo(5, "Fictional cycle", listOf(SeriesInfo.SeriesBook(1, "Fictional series book", 1.0), SeriesInfo.SeriesBook(2, "Fictional sequel", 2.0))))
         repository.connectHardcover("fixture")
         assertEquals(setOf(5L), repository.state.value.series.keys)
@@ -686,7 +686,7 @@ class RepositoryStorageTest {
             failure?.let { throw it }
             return books
         }
-        override suspend fun series(token: String, ids: Set<Long>): List<SeriesInfo> {
+        override suspend fun series(token: String, ids: Set<Long>, previous: List<SeriesInfo>?): List<SeriesInfo> {
             seriesFailure?.let { throw it }
             return series.filter { it.id in ids }
         }

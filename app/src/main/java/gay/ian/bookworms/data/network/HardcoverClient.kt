@@ -8,9 +8,11 @@ import gay.ian.bookworms.domain.RatedBook
 import gay.ian.bookworms.domain.Reader
 import gay.ian.bookworms.domain.Review
 import gay.ian.bookworms.domain.SeriesInfo
+import gay.ian.bookworms.domain.SeriesMembership
 import gay.ian.bookworms.domain.SourceFailure
 import gay.ian.bookworms.domain.UNKNOWN_AUTHOR
 import gay.ian.bookworms.domain.textOrder
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
@@ -165,11 +167,23 @@ class HardcoverClient(
         return ids
     }
 
-    /** Requests are paced by the shared budget like library pages; any failed batch fails the whole call. */
-    override suspend fun series(token: String, ids: Set<Long>): List<SeriesInfo> = ids.sorted().chunked(50).flatMap { chunk ->
-        coroutineContext.ensureActive()
-        request(SERIES, buildJsonObject { put("ids", JsonArray(chunk.map { JsonPrimitive(it) })) }, token)
-            .requiredArray("series").mapNotNull { normalizeSeries(it.requiredObject()) }
+    /** Requests are paced by the shared budget like library pages. */
+    override suspend fun series(token: String, ids: Set<Long>, previous: List<SeriesInfo>?): List<SeriesInfo> {
+        val fetched = mutableListOf<SeriesInfo>()
+        val batches = ids.sorted().chunked(50)
+        batches.forEachIndexed { index, chunk ->
+            coroutineContext.ensureActive()
+            try {
+                fetched += request(SERIES, buildJsonObject { put("ids", JsonArray(chunk.map { JsonPrimitive(it) })) }, token)
+                    .requiredArray("series").mapNotNull { normalizeSeries(it.requiredObject()) }
+            } catch (cancelled: CancellationException) { throw cancelled }
+            catch (failure: Exception) {
+                if (index == 0) throw failure
+                val remaining = batches.drop(index).flatten().toSet()
+                return fetched + previous.orEmpty().filter { it.id in remaining }
+            }
+        }
+        return fetched
     }
 
     override suspend fun reviews(token: String, bookId: Long, ownerId: Long): List<CommunityReview> {
@@ -335,7 +349,6 @@ class HardcoverClient(
                 others = source.array("editions").orEmpty().mapNotNull { (it as? JsonObject)?.obj("image") },
                 editionInLanguage = edition?.obj("language")?.string("code2")?.equals(language, ignoreCase = true) ?: true,
             )
-            val series = shownSeries(source.array("book_series").orEmpty().mapNotNull { it as? JsonObject })
             // Status 2 is Hardcover's Currently Reading shelf.
             val reading = own && row.int("status_id") == 2
             val current = if (reading) row.array("current_read")?.firstOrNull() as? JsonObject else null
@@ -348,9 +361,7 @@ class HardcoverClient(
                 audioSeconds = edition?.int("audio_seconds")?.takeIf { it > 0 },
                 isReading = reading, startedDate = current?.string("started_at"),
                 progress = progress(current, row.obj("edition")?.int("pages") ?: source.int("pages"), row.obj("edition")?.int("audio_seconds")),
-                seriesId = series?.obj("series")?.long("id"), seriesPosition = series?.double("position")?.takeIf { it.isFinite() && it >= 0 },
-                seriesName = series?.obj("series")?.string("name")?.collapseWhitespace()?.takeIf { it.isNotEmpty() },
-                seriesSize = series?.obj("series")?.let(::seriesSize),
+                seriesMemberships = memberships(source.array("book_series").orEmpty().mapNotNull { it as? JsonObject }),
             )
         }
 
@@ -358,16 +369,13 @@ class HardcoverClient(
         private fun seriesSize(series: JsonObject) =
             (series.int("primary_books_count")?.takeIf { it > 0 } ?: series.int("books_count"))?.takeIf { it > 0 }
 
-        /**
-         * The membership details name: the book's shortest named series, featured first on a tie,
-         * then by name, as the Apple TV, iPhone, and Mac apps choose. A series without a size sorts last.
-         */
-        internal fun shownSeries(memberships: List<JsonObject>): JsonObject? = memberships
-            .filter { it.obj("series")?.long("id") != null }
-            .sortedWith(compareBy<JsonObject> { it.obj("series")?.let(::seriesSize) ?: Int.MAX_VALUE }
-                .thenByDescending { it.boolean("featured") == true }
-                .thenBy { it.obj("series")?.string("name").orEmpty() })
-            .firstOrNull()
+        /** Every named series of a book, once each in Hardcover's order. */
+        private fun memberships(rows: List<JsonObject>): List<SeriesMembership> = rows.mapNotNull { row ->
+            val series = row.obj("series") ?: return@mapNotNull null
+            val id = series.long("id") ?: return@mapNotNull null
+            val name = series.string("name")?.collapseWhitespace()?.takeIf { it.isNotEmpty() } ?: return@mapNotNull null
+            SeriesMembership(id, name, row.double("position")?.takeIf { it.isFinite() && it >= 0 }, row.boolean("featured") == true, seriesSize(series))
+        }.distinctBy { it.seriesId }
 
         /**
          * The fraction of a current read completed, from 0 to 1, or `null` when it records no

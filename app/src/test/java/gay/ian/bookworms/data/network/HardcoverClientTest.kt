@@ -1,5 +1,7 @@
 package gay.ian.bookworms.data.network
 
+import gay.ian.bookworms.domain.SeriesInfo
+import gay.ian.bookworms.domain.SeriesMembership
 import gay.ian.bookworms.domain.SourceFailure
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.*
@@ -280,17 +282,17 @@ class HardcoverClientTest {
         assertEquals("2026-09-22", reading.startedDate)
         assertEquals(44550, reading.audioSeconds)
         assertEquals("12 hr, 22 min", reading.lengthLabel)
-        assertEquals(9007199254740991L to 2.5, reading.seriesId to reading.seriesPosition)
-        assertEquals("A Fictional Cycle", reading.seriesName)
+        // A series without a name can't be labeled, so it is left out.
+        assertEquals(listOf(SeriesMembership(9007199254740991L, "A Fictional Cycle", 2.5, featured = true)), reading.seriesMemberships)
         val finished = books.getValue(43)
         assertFalse(finished.isReading)
-        assertNull(finished.progress); assertNull(finished.startedDate); assertNull(finished.seriesId)
+        assertNull(finished.progress); assertNull(finished.startedDate); assertTrue(finished.seriesMemberships.isEmpty())
         server.takeRequest()
         val query = Json.parseToJsonElement(server.takeRequest().body.readUtf8()).jsonObject["query"]!!.jsonPrimitive.content
         assertTrue(query.contains("current_read: user_book_reads") && query.contains("audio_seconds") && query.contains("book_series { featured position series { id name books_count primary_books_count } }"))
         assertFalse(query.contains("mutation"))
     }
-    @Test fun `details name a book's shortest series, featured first on a tie`() = runBlocking {
+    @Test fun `library keeps every series a book belongs to, and details name the shortest`() = runBlocking {
         owner()
         enqueue("""{"user_books":[
           {"id":1,"status_id":3,"book":{"id":42,"title":"In three series","book_series":[
@@ -302,9 +304,10 @@ class HardcoverClientTest {
             {"featured":true,"position":2,"series":{"id":5,"name":"Featured Trio","primary_books_count":3}}]}}
         ]}""")
         val books = client.library(token).associateBy { it.id }
+        assertEquals(listOf(1L to 40, 2L to 3, 3L to 3), books.getValue(42).seriesMemberships.map { it.seriesId to it.size })
         // The pair has no primary count, so its total of 3 ties the trio's 3; neither is featured, so the name decides.
-        assertEquals(Triple(3L, "A Fictional Pair", 3), books.getValue(42).let { Triple(it.seriesId, it.seriesName, it.seriesSize) })
-        assertEquals(5L to 2.0, books.getValue(43).let { it.seriesId to it.seriesPosition })
+        assertEquals(3L, SeriesMembership.shortest(books.getValue(42).seriesMemberships)?.seriesId)
+        assertEquals(5L to 2.0, SeriesMembership.shortest(books.getValue(43).seriesMemberships)?.let { it.seriesId to it.position })
     }
     @Test fun `another reader's current read is never kept`() = runBlocking {
         enqueue("""{"user_books":[{"id":1,"rating":4,"status_id":2,"book":{"id":42,"title":"A Book"},"current_read":[{"progress":50}]}]}""")
@@ -347,14 +350,24 @@ class HardcoverClientTest {
     @Test fun `series load in sorted batches of fifty with a fixed document`() = runBlocking {
         enqueue("""{"series":[{"id":1,"name":"One","book_series":[]}]}""")
         enqueue("""{"series":[{"id":51,"name":"Fifty-one","book_series":[]}]}""")
-        assertEquals(listOf(1L, 51L), client.series(token, (51L downTo 1L).toSet()).map { it.id })
+        assertEquals(listOf(1L, 51L), client.series(token, (51L downTo 1L).toSet(), previous = null).map { it.id })
         val first = Json.parseToJsonElement(server.takeRequest().body.readUtf8()).jsonObject
         val second = Json.parseToJsonElement(server.takeRequest().body.readUtf8()).jsonObject
         assertEquals((1..50).toList(), first["variables"]!!.jsonObject["ids"]!!.jsonArray.map { it.jsonPrimitive.int })
         assertEquals(listOf(51), second["variables"]!!.jsonObject["ids"]!!.jsonArray.map { it.jsonPrimitive.int })
         assertTrue(first["query"]!!.jsonPrimitive.content.startsWith("query ShelfSeries"))
-        assertTrue(client.series(token, emptySet()).isEmpty())
+        assertTrue(client.series(token, emptySet(), previous = null).isEmpty())
         assertEquals(2, server.requestCount)
+    }
+    @Test fun `a failed later series batch keeps the fetched batches and the previous copies of the rest`() = runBlocking {
+        enqueue("""{"series":[{"id":1,"name":"One","book_series":[]}]}""")
+        server.enqueue(MockResponse().setResponseCode(403))
+        val previous = listOf(SeriesInfo(1, "Old one", emptyList()), SeriesInfo(51, "Old fifty-one", emptyList()), SeriesInfo(99, "Not requested", emptyList()))
+        assertEquals(listOf("One", "Old fifty-one"), client.series(token, (1L..51L).toSet(), previous).map { it.name })
+        // A failed first batch fails the call, so the caller keeps its previous series.
+        server.enqueue(MockResponse().setResponseCode(403))
+        assertThrows(SourceFailure::class.java) { runBlocking { client.series(token, setOf(1L), previous) } }
+        Unit
     }
     @Test fun `covers prefer sharp portrait images and reject photos and square art`() {
         // The edition wins unless the default image is clearly taller.

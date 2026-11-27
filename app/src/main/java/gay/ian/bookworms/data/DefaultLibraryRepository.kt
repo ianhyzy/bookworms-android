@@ -413,11 +413,12 @@ class DefaultLibraryRepository(
     }
 
     /**
-     * Fetches the series of `books`. Series are an enhancement: a failure keeps the sync complete,
-     * without a message, and keeps the series of `previous`, which callers pass only for the same account.
+     * Fetches every series of `books`. Series are an enhancement: a failure keeps the sync complete,
+     * without a message, and keeps the series of `previous`, which callers pass only for the same
+     * account, for the series it couldn't fetch.
      */
     private suspend fun series(token: String, books: List<Book>, previous: SourceSnapshot?): List<SeriesInfo>? =
-        try { hardcover.series(token, books.mapNotNull { it.seriesId }.toSet()) }
+        try { hardcover.series(token, books.flatMap { it.seriesIds }.toSet(), previous?.series) }
         catch (cancelled: CancellationException) { throw cancelled }
         catch (_: Exception) { previous?.series }
 
@@ -689,7 +690,7 @@ class DefaultLibraryRepository(
      */
     private fun browsingCovers(state: LibraryState, shelf: List<Book>): List<String> {
         val owned = state.books.filter { Source.HARDCOVER in it.sources }.associateBy { it.id }
-        return (shelf.mapNotNull { it.seriesId } + state.series.keys.sorted()).distinct().mapNotNull { state.series[it] }.flatMap { it.books }
+        return (shelf.flatMap { it.seriesIds } + state.series.keys.sorted()).distinct().mapNotNull { state.series[it] }.flatMap { it.books }
             .mapNotNull { entry -> val own = owned[entry.id]; if (own == null) entry.coverUrl else own.coverUrl.takeIf { own.coverSource == Source.HARDCOVER } }
             .distinct()
     }
