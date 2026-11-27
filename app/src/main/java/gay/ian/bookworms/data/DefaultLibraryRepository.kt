@@ -589,7 +589,7 @@ class DefaultLibraryRepository(
             if (socialChanged) ++socialGeneration
             preferences.update(next)
             if (previous.readerId != next.readerId) socialFailures.keys.removeAll { it.startsWith("reader.") }
-            mutable.update { it.copy(preferences = preferences.preferences.value.let { saved -> if (it.sample) saved.copy(readerId = SampleLibrary.reader.id) else saved }, socialErrors = socialErrors()) }
+            mutable.update { it.copy(preferences = if (it.sample) next.copy(readerId = SampleLibrary.reader.id) else next, socialErrors = socialErrors()) }
             socialChanged
         }
         if (socialChanged) socialPass?.cancel()
