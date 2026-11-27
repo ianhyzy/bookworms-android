@@ -525,10 +525,10 @@ private fun OptionButton(label: String, busy: Boolean, onClick: () -> Unit) {
 /** Opens the reader picker; shows the selected reader's photo and name. */
 @Composable
 private fun ReaderButton(state: LibraryState, artwork: ArtworkRepository, onClick: () -> Unit) {
-    val label = state.selectedReader()?.let { "Reader: ${it.name}" } ?: "Choose reader"
+    val label = state.selectedReader()?.let { "Reader: ${it.name}" } ?: "Select reader"
     Button(onClick = onClick, modifier = Modifier.semantics { contentDescription = label }) {
         val reader = state.selectedReader()
-        if (reader == null) Text("Choose reader")
+        if (reader == null) Text("Select reader")
         else ReaderLabel(reader.name, reader, state, artwork, MaterialTheme.typography.labelLarge)
     }
 }
@@ -782,8 +782,8 @@ internal fun Double.score(): String = java.text.NumberFormat.getNumberInstance()
 internal fun Double.stars(): String = "★${score()}"
 /** An average rating to one decimal, such as "4.0", in the reader's locale. */
 internal fun Double.averageScore(): String = String.format(java.util.Locale.getDefault(), "%.1f", this)
-internal fun gay.ian.bookworms.domain.Collection.label() = when (this) { gay.ian.bookworms.domain.Collection.READ -> "Read Books"; gay.ian.bookworms.domain.Collection.OWNED -> "Owned"; gay.ian.bookworms.domain.Collection.ALL -> "All books" }
+internal fun gay.ian.bookworms.domain.Collection.label() = when (this) { gay.ian.bookworms.domain.Collection.READ -> "Read books"; gay.ian.bookworms.domain.Collection.OWNED -> "Owned books"; gay.ian.bookworms.domain.Collection.ALL -> "All books" }
 internal fun ComparisonOrder.label() = when (this) { ComparisonOrder.RATING -> "Top rated · All time"; ComparisonOrder.RECENT -> "Recently read" }
 internal fun SharedSort.label() = when (this) { SharedSort.AGREEMENT -> "Rating agreement"; SharedSort.DISAGREEMENT -> "Rating disagreement" }
-internal fun Sort.label() = when (this) { Sort.DATE_READ -> "Date read"; Sort.RATING -> "Rating"; Sort.YEAR -> "Publication year"; Sort.TITLE -> "Title"; Sort.AUTHOR -> "Author"; Sort.LENGTH -> "Length"; Sort.HOT_TAKES -> "Hot takes" }
+internal fun Sort.label() = when (this) { Sort.DATE_READ -> "Date read"; Sort.RATING -> "Your rating"; Sort.YEAR -> "Publication year"; Sort.TITLE -> "Title"; Sort.AUTHOR -> "Author"; Sort.LENGTH -> "Length"; Sort.HOT_TAKES -> "Hot takes" }
 internal fun ProgressStyle.label() = when (this) { ProgressStyle.HIDDEN -> "Don't show"; ProgressStyle.HORIZONTAL -> "Horizontal"; ProgressStyle.VERTICAL -> "Vertical" }

@@ -56,9 +56,9 @@ internal fun AmbientScreen(state: LibraryState, model: BookwormsViewModel, canSt
                     model.preferences { it.copy(ambientViews = if (included) it.ambientDestinations - view else it.ambientDestinations + view) }
                 }
             }
-            ChoiceRow("Switch views every", listOf(5, 10, 15), prefs.viewMinutes, { "$it minutes" }) { choice -> model.preferences { it.copy(viewMinutes = choice) } }
-            ChoiceRow("Stop after", listOf(30, 60, 120, 0), prefs.sessionMinutes, { if (it == 0) "Until stopped" else if (it < 60) "$it minutes" else "${it / 60} hour${if (it > 60) "s" else ""}" }) { choice -> model.preferences { it.copy(sessionMinutes = choice) } }
-            ToggleRow("Show my Hardcover profile QR code", prefs.showsProfileCode, note = when {
+            ChoiceRow("View interval", listOf(5, 10, 15), prefs.viewMinutes, { "$it minutes" }) { choice -> model.preferences { it.copy(viewMinutes = choice) } }
+            ChoiceRow("Session length", listOf(30, 60, 120, 0), prefs.sessionMinutes, { if (it == 0) "Until stopped" else if (it < 60) "$it minutes" else "${it / 60} hour${if (it > 60) "s" else ""}" }) { choice -> model.preferences { it.copy(sessionMinutes = choice) } }
+            ToggleRow("Show a QR code for my Hardcover profile", prefs.showsProfileCode, note = when {
                 hardcoverProfileUrl(state.owner?.username) != null -> "Guests can scan it to find you on Hardcover. It appears in ambient mode and the screensaver."
                 state.sample -> "Connect Hardcover to show your profile."
                 else -> "Appears after Bookworms loads your Hardcover profile, which needs Feed, Compare Shelves, Book Club, or Friends' Picks turned on."

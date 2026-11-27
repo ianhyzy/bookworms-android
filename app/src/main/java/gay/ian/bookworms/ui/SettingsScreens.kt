@@ -107,16 +107,16 @@ internal fun SettingsScreen(state: LibraryState, model: BookwormsViewModel, busy
                 }) {
                     SettingLabel("Spoilers", "Control review spoilers across views.")
                     ToggleRow("Show spoilers for read books", prefs.spoilersForRead) { model.preferences { it.copy(spoilersForRead = !it.spoilersForRead) } }
-                    Note(if (prefs.spoilersForRead) "Showing spoilers for books you have read on Hardcover. Ambient mode always hides them." else "Always hiding review spoilers. Select Reveal spoilers on a review to read it.")
+                    Note(if (prefs.spoilersForRead) "Automatically showing spoilers for books you have read on Hardcover." else "Always hiding review spoilers across all views.")
                     CountCard("Comparison limit", "Books per reader in Compare Shelves and Book Club. Choose the reader and order on each view.", prefs.comparisonCount) { value -> model.preferences { it.copy(comparisonCount = value) } }
                 }
                 SettingsSection.SHELF -> Columns({
-                    SettingLabel("Collection", "Choose which books appear. Read Books and All books lead with up to ${LibraryRules.READING_LIMIT} current reads; Read Books then shows read books.")
+                    SettingLabel("Collection", "Choose which books appear.")
                     // Only CWA marks books owned, so Owned is offered only when it would show something or is already chosen.
                     val owned = remember(state.books) { state.books.any { it.isOwned } }
                     val collections = gay.ian.bookworms.domain.Collection.entries.filter { it != gay.ian.bookworms.domain.Collection.OWNED || owned || prefs.collection == it }
                     ChoiceRow(null, collections, prefs.collection, { it.label() }) { choice -> model.preferences { it.copy(collection = choice) } }
-                    SettingLabel("Order", "Unknown dates, ratings, and lengths stay last in either order.")
+                    SettingLabel("Order", "Missing values stay last in either order.")
                     ChoiceRow(null, Sort.entries, prefs.sort, { it.label() }) { choice -> model.preferences { it.copy(sort = choice) } }
                     ToggleRow("Reverse order", prefs.reversed) { model.preferences { it.copy(reversed = !it.reversed) } }
                     SettingLabel("Progress bars", "How current reads show progress on My Shelf and in ambient mode.")
@@ -129,8 +129,8 @@ internal fun SettingsScreen(state: LibraryState, model: BookwormsViewModel, busy
                     }) { Text("Reset shelf choices") }
                 }
                 SettingsSection.SOURCES -> {
-                    Note(if (OFFERS_CWA) "One account per source. Libraries are read-only and combined on your shelf. The app refreshes when it opens if your library is more than a day old."
-                        else "Your library is read-only. The app refreshes when it opens if your library is more than a day old.")
+                    // As on tvOS, a sync starts when the app opens and the library is more than a day old.
+                    Note(if (OFFERS_CWA) "Combine enabled sources. Syncs automatically once a day." else "Syncs automatically once a day.")
                     Columns({ SourcePanel(Source.HARDCOVER, state, busy, model, onConnect) { disconnect = it } }) {
                         if (OFFERS_CWA) SourcePanel(Source.CWA, state, busy, model, onConnect) { disconnect = it }
                     }

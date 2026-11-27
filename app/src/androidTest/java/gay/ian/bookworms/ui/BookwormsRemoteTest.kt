@@ -919,7 +919,7 @@ class BookwormsRemoteTest {
         // Nothing is owned, so My Shelf opens empty rather than on a cover.
         launch(ready = hasText("Make room for your books"))
         openSettingsSection("Shelf")
-        val chips = listOf("Read Books", "Owned", "All books")
+        val chips = listOf("Read books", "Owned books", "All books")
         reachFocusWithDpad(chips.map { hasText(it) }.reduce { any, next -> any or next } and isFocused())
         val focused = chips.single { runCatching { compose.onNode(hasText(it) and isFocused()).assertExists() }.isSuccess }
         repeat(chips.lastIndex - chips.indexOf(focused)) { press { pressDPadRight() } }
@@ -928,7 +928,7 @@ class BookwormsRemoteTest {
         compose.waitUntil(5_000) { repository.state.value.preferences.collection == gay.ian.bookworms.domain.Collection.ALL }
         compose.waitForIdle()
         // Owned can only be empty now, so it leaves the row; the chosen chip keeps focus.
-        compose.onNodeWithText("Owned").assertDoesNotExist()
+        compose.onNodeWithText("Owned books").assertDoesNotExist()
         compose.onNode(hasText("All books") and isFocused()).assertExists()
     }
 
