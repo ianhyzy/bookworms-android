@@ -81,8 +81,8 @@ private sealed interface ReviewsState {
  * followed readers who read the book; and the description, when the book has one. The author and
  * genres call `onShowShelf` to filter My Shelf, or are text when it is `null`. Selecting the
  * ratings, or **Reviews** for a book nobody has rated, fetches up to 50 Hardcover reviews on
- * request, and the series pop-up shows prepared covers only; nothing is fetched while browsing. `onOpenBook` opens a series
- * book from your library in place of this one.
+ * request, and the series pop-up shows prepared covers only; nothing is fetched while browsing.
+ * `onOpenBook` opens a series book from your library in place of this one.
  *
  * Details are an opaque full-screen page in the app's window, composed over the view that opened
  * them, so opening them creates no window. Remote moves stay on the page; focus leaves it only while
@@ -222,7 +222,7 @@ internal fun BookDetails(
 /**
  * A card on the surface color with a primary border while focused, the style of every card in
  * details. With `onClick`, the card is a button that TalkBack names `clickLabel`; without it, the
- * card takes focus only when `focusable`.
+ * card takes focus only when `focusable`. A card that takes focus reads as one item in TalkBack.
  */
 private fun Modifier.detailCard(focusable: Boolean = false, clickLabel: String? = null, onClick: (() -> Unit)? = null) = composed {
     var focused by remember { mutableStateOf(false) }
@@ -230,7 +230,7 @@ private fun Modifier.detailCard(focusable: Boolean = false, clickLabel: String? 
     border(2.dp, if (focused) MaterialTheme.colorScheme.primary else Color.Transparent, shape)
         .background(MaterialTheme.colorScheme.surface, shape)
         .onFocusChanged { focused = it.isFocused }
-        .then(if (onClick != null) Modifier.clickable(onClickLabel = clickLabel, onClick = onClick) else if (focusable) Modifier.focusable() else Modifier)
+        .then(if (onClick != null) Modifier.clickable(onClickLabel = clickLabel, onClick = onClick) else if (focusable) Modifier.semantics(mergeDescendants = true) {}.focusable() else Modifier)
 }
 
 /**
@@ -243,7 +243,6 @@ private fun ReviewCardFrame(review: Review?, book: Book, byline: Byline, state: 
     var reading by remember { mutableStateOf(false) }
     Column(
         modifier.fillMaxWidth()
-            .then(if (review != null) Modifier else Modifier.semantics(mergeDescendants = true) {})
             .detailCard(focusable = true, "Read review", review?.let { { reading = true } })
             .padding(14.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -489,7 +488,7 @@ private fun Ratings(book: Book, openReviews: (() -> Unit)?, modifier: Modifier =
     Box(
         modifier.testTag("rating-summary")
             .detailCard(focusable = true, "Show reviews", openReviews)
-            .semantics(mergeDescendants = true) { contentDescription = summary }
+            .semantics { contentDescription = summary }
             .padding(12.dp),
     ) {
         // The summary speaks for the text and the histogram.

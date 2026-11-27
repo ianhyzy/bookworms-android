@@ -1043,8 +1043,8 @@ class BookwormsRemoteTest {
         launch()
         awaitInitialFocus()
         // Opening the drawer first: a login rejected meanwhile leaves the open drawer unchanged.
-        compose.onNodeWithContentDescription("My Shelf").performSemanticsAction(SemanticsActions.RequestFocus)
-        compose.waitForIdle()
+        press { pressDPadLeft() }
+        compose.onNode(isFocused()).assert(navigationItem)
         compose.onNodeWithTag("drawer-header").assertDoesNotExist()
         compose.runOnIdle {
             repository.state.value = repository.state.value.copy(configurations = listOf(SourceConfiguration(Source.HARDCOVER, "7", username = "robin",
@@ -1056,8 +1056,7 @@ class BookwormsRemoteTest {
         press { pressBack() }
         compose.onNodeWithContentDescription(currentRead).assertIsFocused()
         // Closed, the drawer takes the mark; the header takes no focus, and the Settings item says why.
-        compose.onNodeWithContentDescription("Settings").performSemanticsAction(SemanticsActions.RequestFocus)
-        compose.waitForIdle()
+        focusInDrawer("Settings")
         compose.onNodeWithTag("drawer-header").assert(hasContentDescription("Robin Ash")).assert(hasStateDescription("Needs reconnecting")).assert(isNotFocusable())
         compose.onNode(hasStateDescription("Hardcover needs reconnecting")).assertIsFocused()
         press { pressDPadUp() }
@@ -1105,6 +1104,13 @@ class BookwormsRemoteTest {
 
     /** Moves Left into the drawer, which opens near the focused item, then along it to `destination`, and selects it. */
     private fun selectInDrawer(destination: String) {
+        focusInDrawer(destination)
+        press { pressDPadCenter() }
+        compose.onNodeWithContentDescription(destination).assertIsSelected()
+    }
+
+    /** Moves Left into the drawer, which opens near the focused item, then along it to `destination`. */
+    private fun focusInDrawer(destination: String) {
         press { pressDPadLeft() }
         compose.onNode(isFocused()).assert(navigationItem)
         repeat(destinations.size) {
@@ -1113,8 +1119,6 @@ class BookwormsRemoteTest {
             if (steps != 0) press { if (steps > 0) pressDPadDown() else pressDPadUp() }
         }
         compose.onNode(isFocused() and hasContentDescription(destination)).assertExists()
-        press { pressDPadCenter() }
-        compose.onNodeWithContentDescription(destination).assertIsSelected()
     }
 
     private fun focusedCover(): String {

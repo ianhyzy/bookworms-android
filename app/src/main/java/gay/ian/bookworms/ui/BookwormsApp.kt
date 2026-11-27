@@ -335,7 +335,7 @@ fun BookwormsApp(repository: LibraryRepository, artwork: ArtworkRepository, hard
                                 val select = { destinationName = target.name; pendingContentFocus = true }
                                 // Settings leads to Reconnect Hardcover, so it carries the header's mark.
                                 val marked = target == Destination.SETTINGS && drawerAccount.needsReconnect
-                                val mark: (@Composable () -> Unit)? = if (marked) { { if (drawerValue == DrawerValue.Open) ReconnectMark(20.dp) } } else null
+                                val mark: (@Composable () -> Unit)? = if (marked && drawerValue == DrawerValue.Open) { { ReconnectMark(20.dp) } } else null
                                 // While a view change prepares, its old view leaves composition; the drawer must not take
                                 // the dropped focus, or it opens until focus moves to the prepared view.
                                 val preparing = Modifier.focusProperties { canFocus = shelfChange == null }
