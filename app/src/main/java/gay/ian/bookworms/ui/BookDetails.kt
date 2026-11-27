@@ -278,10 +278,6 @@ internal fun seriesLabel(name: String, position: Double?, size: Int?): String {
 private fun positionLabel(position: Double) = "#${position.score()}"
 
 /**
- * A compact capsule in details that filters My Shelf or opens the series. TalkBack names its
- * action; with animations off it doesn't grow on focus.
- */
-/**
  * A button named for `filter` that filters My Shelf by it. When `entry` holds `filter`, the button
  * takes focus as it first composes, which in the details list is as the list lays out, then clears
  * `entry`.
@@ -300,6 +296,10 @@ private fun ShelfFilterChip(
     }
 }
 
+/**
+ * A compact capsule in details that filters My Shelf or opens the series. TalkBack names its
+ * action; with animations off it doesn't grow on focus.
+ */
 @Composable
 private fun DetailChip(text: String, action: String, modifier: Modifier, icon: ImageVector? = null, style: TextStyle = MaterialTheme.typography.labelLarge, select: () -> Unit) {
     AssistChip(
