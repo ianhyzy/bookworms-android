@@ -31,6 +31,7 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.toggleableState
 import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.platform.testTag
 import androidx.compose.foundation.ScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
@@ -133,10 +134,16 @@ internal fun SettingsScreen(state: LibraryState, model: BookwormsViewModel, busy
                         if (OFFERS_CWA) SourcePanel(Source.CWA, state, busy, model, onConnect) { disconnect = it }
                     }
                     // Unavailable while no enabled source has a working login, such as after Hardcover rejects it.
-                    Button(onClick = model::refresh, enabled = !state.isRefreshing && !busy && state.canSync) {
-                        if (state.isRefreshing) BusyIndicator() else Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(20.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text(if (state.isRefreshing) "Syncing…" else "Sync now")
+                    // A sync in progress leaves it enabled and ignores presses, so focus stays on the button
+                    // the reader pressed; the spinner beside it shows the sync, as on tvOS.
+                    Row(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Button(onClick = { if (!state.isRefreshing && !busy) model.refresh() }, enabled = state.canSync,
+                            modifier = Modifier.testTag("sync-now").semantics { if (state.isRefreshing) stateDescription = "Syncing" }) {
+                            Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(20.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text("Sync now")
+                        }
+                        if (state.isRefreshing) BusyIndicator(24.dp)
                     }
                     Note("${state.snapshots.sumOf { it.books.size }} source books stored locally · No cloud synchronization")
                 }
