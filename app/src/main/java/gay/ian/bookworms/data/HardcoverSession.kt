@@ -51,15 +51,14 @@ class HardcoverSession(
     fun latest(token: String): String = renewal?.takeIf { it.first == token }?.second ?: token
 
     /**
-     * The saved access token, renewed first when it expires within [RENEW_MARGIN]; `null` without a
-     * saved login. When early renewal fails for a reason that may pass, the current token is
+     * The saved access token, renewed first once [renewsAt] arrives; `null` without a saved login. When early renewal fails for a reason that may pass, the current token is
      * returned and renewal is tried again on the next request Hardcover rejects or the next sync.
      * Fails with [SourceFailure.Kind.AUTHENTICATION] when Hardcover ended the login.
      */
     suspend fun token(): String? = lock.withLock {
         val (saved, login) = load() ?: return@withLock null
         val expiresAt = login.expiresAt
-        if (login.refreshToken == null || expiresAt == null || expiresAt - now() > RENEW_MARGIN) return@withLock login.accessToken
+        if (login.refreshToken == null || expiresAt == null || now() < renewsAt(login, expiresAt)) return@withLock login.accessToken
         try { renew(saved, login) }
         catch (failure: SourceFailure) {
             if (failure.kind == SourceFailure.Kind.AUTHENTICATION) throw failure
@@ -114,8 +113,17 @@ class HardcoverSession(
         }
     }
 
+    /**
+     * When `login`'s access token, which expires at `expiresAt`, renews early: [RENEW_MARGIN]
+     * before it expires, or halfway through a token that lasts under two margins, so a short-lived
+     * token doesn't rotate the refresh token at every sync. A login saved without its issue time
+     * uses the whole margin until its next renewal saves one.
+     */
+    private fun renewsAt(login: HardcoverLogin, expiresAt: Long): Long =
+        expiresAt - (login.issuedAt?.let { minOf(RENEW_MARGIN, (expiresAt - it) / 2) } ?: RENEW_MARGIN)
+
     companion object {
-        /** Renew when the access token has less than this long left: two days of its week. */
-        const val RENEW_MARGIN = 2 * 24 * 60 * 60 * 1000L
+        /** The longest an access token renews before it expires: one day of its week. */
+        const val RENEW_MARGIN = 24 * 60 * 60 * 1000L
     }
 }

@@ -103,7 +103,9 @@ class HardcoverLinkClient(
         val token = body?.string("access_token")?.takeIf { it.isNotBlank() }?.let(::headerSafe) ?: throw invalid()
         val refresh = body.string("refresh_token")?.takeIf { it.isNotBlank() }?.let(::headerSafe) ?: previousRefreshToken
         val lifetime = (body["expires_in"] as? JsonPrimitive)?.longOrNull?.takeIf { it > 0 }
-        return HardcoverLogin(token, refresh, lifetime?.let { now() + it.coerceAtMost(MAX_LIFETIME_SECONDS) * 1000 })
+        val issued = now()
+        val expiresAt = lifetime?.let { issued + it.coerceAtMost(MAX_LIFETIME_SECONDS) * 1000 }
+        return HardcoverLogin(token, refresh, expiresAt, issued.takeIf { expiresAt != null })
     }
 
     private fun headerSafe(token: String) = HardcoverClient.headerSafeToken(token) ?: throw invalid()

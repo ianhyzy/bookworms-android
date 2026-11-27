@@ -101,11 +101,12 @@ class LinkCode(val deviceCode: String, val userCode: String, val intervalSeconds
 
 /**
  * A saved Hardcover login. A hardcover.app/link login carries a refresh token and its access
- * token's expiry in epoch milliseconds; personal access tokens, and links saved before Bookworms
- * kept refresh tokens, carry neither and need reconnecting once Hardcover rejects them.
+ * token's expiry and issue time in epoch milliseconds; personal access tokens, and links saved
+ * before Bookworms kept refresh tokens, carry none of them and need reconnecting once Hardcover
+ * rejects them. A link saved before Bookworms kept the issue time lacks only [issuedAt].
  */
 @Serializable
-data class HardcoverLogin(val accessToken: String, val refreshToken: String? = null, val expiresAt: Long? = null) {
+data class HardcoverLogin(val accessToken: String, val refreshToken: String? = null, val expiresAt: Long? = null, val issuedAt: Long? = null) {
     override fun toString() = "HardcoverLogin"
 
     /** The vault form: JSON for a renewable login, otherwise the bare access token, as earlier versions saved it. */

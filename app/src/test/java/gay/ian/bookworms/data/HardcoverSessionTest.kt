@@ -53,6 +53,29 @@ class HardcoverSessionTest {
         assertEquals(HardcoverLogin("fixture-access-2", "fixture-refresh-2", time + 7 * day), saved())
     }
 
+    @Test fun `a login renews a day before it expires or halfway through a short one`() = runTest {
+        fun saveIssued(lifetime: Long) = vault.values.put(Source.HARDCOVER, HardcoverLogin("fixture-access-1", "fixture-refresh-1", time + lifetime, issuedAt = time).encoded())
+        saveIssued(7 * day)
+        time += 6 * day - 1
+        assertEquals("fixture-access-1", session.token())
+        time += 1
+        assertEquals("fixture-access-2", session.token())
+        // A token that lasts a day renews after half of it, not at once.
+        saveIssued(day)
+        time += day / 2 - 1
+        assertEquals("fixture-access-1", session.token())
+        time += 1
+        assertEquals("fixture-access-3", session.token())
+        assertEquals(listOf("fixture-refresh-1", "fixture-refresh-1"), spent)
+    }
+
+    @Test fun `a login saved without its issue time renews a day before it expires`() = runTest {
+        saveLink(expiresIn = day + 1)
+        assertEquals("fixture-access-1", session.token())
+        time += 1
+        assertEquals("fixture-access-2", session.token())
+    }
+
     @Test fun `personal access tokens and older links are never renewed`() = runTest {
         vault.values[Source.HARDCOVER] = "hc_pat_fixture_only"
         assertEquals("hc_pat_fixture_only", session.token())

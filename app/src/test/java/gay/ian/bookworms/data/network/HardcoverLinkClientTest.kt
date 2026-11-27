@@ -114,13 +114,13 @@ class HardcoverLinkClientTest {
     @Test fun `approval keeps the refresh token and when the access token expires`() = runBlocking {
         respond(200, """{"access_token":"fixture-access","refresh_token":"fixture-refresh","expires_in":604800,"token_type":"Bearer"}""")
         val login = (client.poll("fixture-device") as LinkPoll.Approved).login
-        assertEquals(HardcoverLogin("fixture-access", "fixture-refresh", 1_000L + 604_800_000L), login)
+        assertEquals(HardcoverLogin("fixture-access", "fixture-refresh", 1_000L + 604_800_000L, issuedAt = 1_000L), login)
     }
 
     @Test fun `refresh spends the refresh token and keeps it only when Hardcover sends no replacement`() = runBlocking {
         respond(200, """{"access_token":"fixture-access-2","refresh_token":"fixture-refresh-2","expires_in":604800}""")
         respond(200, """{"access_token":"fixture-access-3"}""")
-        assertEquals(HardcoverLogin("fixture-access-2", "fixture-refresh-2", 1_000L + 604_800_000L), client.refresh("fixture-refresh-1"))
+        assertEquals(HardcoverLogin("fixture-access-2", "fixture-refresh-2", 1_000L + 604_800_000L, issuedAt = 1_000L), client.refresh("fixture-refresh-1"))
         val body = server.takeRequest().body.readUtf8()
         assertTrue(body.contains("grant_type=refresh_token") && body.contains("refresh_token=fixture-refresh-1") && body.contains("client_id=${HardcoverLinkClient.CLIENT_ID}"))
         assertEquals(HardcoverLogin("fixture-access-3", "fixture-refresh-2"), client.refresh("fixture-refresh-2"))
