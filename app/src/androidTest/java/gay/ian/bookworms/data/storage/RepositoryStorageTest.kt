@@ -184,7 +184,9 @@ class RepositoryStorageTest {
         assertEquals(listOf("fixture-refresh-1"), revoked)
         assertTrue(Source.HARDCOVER in artwork.invalidated)
         assertTrue(repository.state.value.configurations.isEmpty())
-        assertNull(repository.state.value.preferences.readerId)
+        // With no source left, the published state shows the sample library and its reader; the saved choice is cleared.
+        assertTrue(repository.state.value.sample)
+        assertNull(preferences.preferences.value.readerId)
     }
     @Test fun linksTheTvNoLongerKeepsAreRevokedButPersonalTokensNeverAre() = runBlocking {
         repository.connectHardcover(HardcoverLogin("fixture-access-1", "fixture-refresh-1", time + 7 * DAY))
