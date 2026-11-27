@@ -255,6 +255,14 @@ class HardcoverClientTest {
         assertNull(book.finishedDates)
         assertFalse(body()["query"]!!.jsonPrimitive.content.contains("finished_reads"))
     }
+    @Test fun `a community rating of 0 means nobody has rated the book`() = runBlocking {
+        owner()
+        enqueue("""{"user_books":[{"id":1,"status_id":3,"book":{"id":42,"title":"Unrated","rating":0,"ratings_count":0}},
+          {"id":2,"status_id":3,"book":{"id":43,"title":"Rated","rating":3.6,"ratings_count":12}}]}""")
+        val books = client.library(token).associateBy { it.id }
+        assertNull(books.getValue(42).communityRating)
+        assertEquals(3.6, books.getValue(43).communityRating!!, 0.0)
+    }
     @Test fun `library reads audio length, current reads, and featured series from one fixed document`() = runBlocking {
         owner()
         enqueue("""{"user_books":[

@@ -66,6 +66,7 @@ data class Book(
      */
     val finishedDates: List<String>? = null,
     val personalRating: Double? = null,
+    /** Hardcover's community average, above 0 to 5; `null` when nobody has rated the book. */
     val communityRating: Double? = null,
     val ratingsCount: Int? = null,
     val ratingDistribution: List<Int> = emptyList(),
@@ -123,8 +124,8 @@ data class Book(
     /** The reader's rating, from above 0 to 5; a rating of 0 counts as no rating. */
     val validRating: Double? get() = personalRating?.takeIf { it > 0 && it <= 5 }
 
-    /** The gap between the reader's and the community's rating, or `null` unless both are above zero. */
-    val ratingGap: Double? get() = validRating?.let { mine -> communityRating?.takeIf { it > 0 }?.let { abs(mine - it) } }
+    /** The gap between the reader's and the community's rating, or `null` unless both exist. */
+    val ratingGap: Double? get() = validRating?.let { mine -> communityRating?.let { abs(mine - it) } }
 
     /** The author's name, or `null` when the source recorded none. */
     val knownAuthor: String? get() = author.takeIf { it.isNotBlank() && it != UNKNOWN_AUTHOR }

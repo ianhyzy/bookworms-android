@@ -317,7 +317,8 @@ class HardcoverClient(
                 if (rating != null && rating in 0.5..5.0 && count != null && count >= 0) distribution[(rating * 2).roundToInt() - 1] = count
             }
             return Book(row.requiredLong("id"), row.string("title") ?: "Untitled", authors, cleanReview(row.string("description")), row.obj("image")?.takeIf(::isCover)?.let(::safeImage),
-                communityRating = row.double("rating")?.takeIf { it in 0.0..5.0 }, ratingsCount = row.int("ratings_count")?.takeIf { it >= 0 },
+                // Hardcover reports 0 for a book nobody has rated.
+                communityRating = row.double("rating")?.takeIf { it > 0 && it <= 5 }, ratingsCount = row.int("ratings_count")?.takeIf { it >= 0 },
                 ratingDistribution = if (row.array("ratings_distribution") == null) emptyList() else distribution.toList(),
                 pageCount = row.int("pages")?.takeIf { it > 0 }, publicationYear = row.int("release_year"), genres = genres)
         }

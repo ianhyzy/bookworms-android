@@ -123,7 +123,7 @@ class LibraryRulesTest {
         )
         assertEquals(listOf(4L, 2L, 1L, 3L), LibraryRules.select(books, Preferences(sort = Sort.HOT_TAKES)).map { it.id })
         assertEquals(listOf(1L, 2L, 4L, 3L), LibraryRules.select(books, Preferences(sort = Sort.HOT_TAKES, reversed = true)).map { it.id })
-        assertNull(Book(5, "No community", personalRating = 4.0, communityRating = 0.0).ratingGap)
+        assertNull(Book(5, "No community", personalRating = 4.0).ratingGap)
     }
     @Test fun `Default and All books lead with the three most recently started current reads`() {
         val reading = (1L..4L).map { Book(it, "Reading $it", "Author", finishedDate = "2025-01-01", isRead = true, isReading = true, startedDate = "2026-09-0$it") }
