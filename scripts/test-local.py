@@ -84,9 +84,11 @@ def validate_matrix(config, abi, ui):
             raise Blocked("Invalid TV system image package")
         if f";android-{runtime['api']};" not in image:
             raise Blocked("Image package and requested API disagree")
-        runtime_abi = abi
-        if abi == "x86_64" and runtime["api"] == 31:
-            runtime_abi = "x86"
+        # A host ABI with no image at this API, such as x86_64 at API 31, names the image ABI to use.
+        overrides = runtime.pop("abiOverrides", {})
+        if not isinstance(overrides, dict) or not all(isinstance(value, str) and re.fullmatch(r"[a-z0-9_-]+", value) for value in overrides.values()):
+            raise Blocked(f"Invalid runtime abiOverrides: {key}")
+        runtime_abi = overrides.get(abi, abi)
         runtime.update(abi=runtime_abi, image=image.format(abi=runtime_abi), status="pending", screenshots=[])
         runtime["label"] = str(runtime.get("label", key))
         runtime["resolution"] = f"{runtime['width']}×{runtime['height']}"
@@ -149,12 +151,15 @@ def remove_generated(path):
     if not path.exists():
         return
     target = win_extended_path(path)
-    for attempt in range(10):
+    # Windows can hold a file briefly after the emulator or Gradle exits, so it retries; elsewhere a
+    # failure is real and reported at once.
+    attempts = 10 if sys.platform == "win32" else 1
+    for attempt in range(attempts):
         try:
             shutil.rmtree(target)
             return
         except OSError:
-            if attempt == 9:
+            if attempt == attempts - 1:
                 raise
             time.sleep(0.5)
 

@@ -255,14 +255,14 @@ private fun ReviewCardFrame(review: Review?, book: Book, byline: Byline, state: 
 /** A community review showing five lines; selecting it opens the complete review. */
 @Composable
 private fun ReviewCard(review: CommunityReview, book: Book, revealed: Boolean, state: LibraryState, artwork: ArtworkRepository) {
-    val text = Review(review.text, review.spoiler)
-    ReviewCardFrame(text, book, Byline(review.reader.name, review.reader, review.rating, review.likes), state, artwork) {
+    val shown = Review(review.text, review.spoiler)
+    ReviewCardFrame(shown, book, Byline(review.reader.name, review.reader, review.rating, review.likes), state, artwork) {
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(review.reader.name, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
             StarRating(review.rating, size = 16.dp)
             LikesLabel(review.likes)
         }
-        BookText(if (text.isHidden(revealed)) SPOILER_CARD_TEXT else review.text, book, style = MaterialTheme.typography.bodyMedium, maxLines = 5, overflow = TextOverflow.Ellipsis)
+        BookText(if (shown.isHidden(revealed)) SPOILER_CARD_TEXT else review.text, book, style = MaterialTheme.typography.bodyMedium, maxLines = 5, overflow = TextOverflow.Ellipsis)
     }
 }
 
@@ -296,10 +296,6 @@ internal fun seriesLabel(series: SeriesMembership): String = listOfNotNull(serie
 private fun positionLabel(position: Double) = "#${position.score()}"
 
 /**
- * A compact capsule in details that filters My Shelf or opens the series. TalkBack names its
- * action; with animations off it doesn't grow on focus.
- */
-/**
  * A button named for `filter` that filters My Shelf by it. When `entry` holds `filter`, the button
  * takes focus as it first composes, which in the details list is as the list lays out, then clears
  * `entry`.
@@ -318,6 +314,10 @@ private fun ShelfFilterChip(
     }
 }
 
+/**
+ * A compact capsule in details that filters My Shelf or opens the series. TalkBack names its
+ * action; with animations off it doesn't grow on focus.
+ */
 @Composable
 private fun DetailChip(text: String, action: String, modifier: Modifier, icon: ImageVector? = null, style: TextStyle = MaterialTheme.typography.labelLarge, select: () -> Unit) {
     AssistChip(
@@ -469,6 +469,7 @@ private fun Ratings(book: Book, openReviews: (() -> Unit)?, modifier: Modifier =
             List(10) { book.ratingDistribution.getOrElse(it) { 0 } }
         }
     }
+    // The ratings line formats every number in the reader's locale.
     val mine = book.personalRating?.score()
     val average = book.communityRating?.score()
     val count = book.communityRating?.let { "${NumberFormat.getIntegerInstance().format(book.ratingsCount ?: 0)} ratings" }

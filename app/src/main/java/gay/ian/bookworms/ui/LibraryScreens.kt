@@ -547,7 +547,8 @@ internal fun SharedScreen(state: LibraryState, shared: List<SharedRead>, artwork
     val start = remember { shared.firstOrNull { it.book.isEntry(entry) }?.book }
     val shelfFocus = remember { FocusRequester() }
     val readerId = state.preferences.readerId
-    // Another reader's shared reads start over at the first book, or at `entry` when they hold it.
+    // The shelf starts at the first book, or at the entry book when the view opened on a shelf that
+    // holds it; another reader's shelf starts at that same book when it holds it, else at the first.
     var selectedId by rememberSaveable(readerId) { mutableStateOf(start?.id) }
     val selected = shared.firstOrNull { it.book.id == selectedId } ?: shared.firstOrNull()
     val books = remember(shared) { shared.map { it.book } }
@@ -750,8 +751,8 @@ internal fun Book.key() = "${sources.sortedBy { it.name }.joinToString { it.name
 internal fun Double.score(): String = java.text.NumberFormat.getNumberInstance().apply { maximumFractionDigits = 1 }.format(this)
 /** A rating as every view writes it: a star, then [score], such as "★4.5" or "★4", as on the Apple apps. */
 internal fun Double.stars(): String = "★${score()}"
-/** An average rating to one decimal, such as "4.0", in the same locale as [score]. */
-internal fun Double.averageScore(): String = String.format(java.util.Locale.ROOT, "%.1f", this)
+/** An average rating to one decimal, such as "4.0", in the reader's locale. */
+internal fun Double.averageScore(): String = String.format(java.util.Locale.getDefault(), "%.1f", this)
 internal fun gay.ian.bookworms.domain.Collection.label() = when (this) { gay.ian.bookworms.domain.Collection.READ -> "Default"; gay.ian.bookworms.domain.Collection.OWNED -> "Owned"; gay.ian.bookworms.domain.Collection.ALL -> "All books" }
 internal fun ComparisonOrder.label() = when (this) { ComparisonOrder.RATING -> "Top rated · All time"; ComparisonOrder.RECENT -> "Recently read" }
 internal fun SharedSort.label() = when (this) { SharedSort.AGREEMENT -> "Rating agreement"; SharedSort.DISAGREEMENT -> "Rating disagreement" }

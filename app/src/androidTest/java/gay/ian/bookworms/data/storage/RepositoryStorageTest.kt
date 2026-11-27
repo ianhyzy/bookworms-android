@@ -62,6 +62,13 @@ class RepositoryStorageTest {
         assertEquals(SourceFailure.Kind.AUTHENTICATION, (failure as SourceFailure).kind)
     }
 
+    @Test fun communityReviewsWithoutASavedLoginAskToConnect() = runBlocking {
+        repository.connectHardcover("fixture")
+        credentials.values.remove(Source.HARDCOVER)
+        val failure = runCatching { repository.communityReviews(repository.state.value.books.first()) }.exceptionOrNull()
+        assertTrue(failure is SourceFailure && failure.message!!.contains("to read community reviews"))
+    }
+
     @Test fun sampleSocialDataDoesNotPersistOrLeakIntoConnectedAccount() = runBlocking {
         assertTrue(repository.state.value.sample)
         assertEquals(SampleLibrary.reader.id, repository.state.value.preferences.readerId)
@@ -176,6 +183,23 @@ class RepositoryStorageTest {
         assertNull(credentials.read(Source.HARDCOVER))
         assertTrue(Source.HARDCOVER in artwork.invalidated)
     }
+    @Test fun disconnectStopsTheRefreshThatAQueuedSocialRefreshWaitsFor() = runBlocking {
+        repository.connectHardcover("fixture")
+        repository.updatePreferences(shelfOnly.copy(enabledViews = setOf(Destination.SHELF, Destination.COMPARISON), readerId = 8))
+        val started = CompletableDeferred<Unit>()
+        val stopped = CompletableDeferred<Unit>()
+        source.beforeRated = { reader ->
+            if (reader == 8L) { started.complete(Unit); try { awaitCancellation() } finally { stopped.complete(Unit) } }
+        }
+        val refresh = async { repository.refresh(manual = true) }
+        started.await()
+        // The running task's social sync has started, so this one is queued behind it.
+        val queued = async(Dispatchers.IO, start = CoroutineStart.UNDISPATCHED) { repository.refresh(socialOnly = true) }
+        repository.disconnect(Source.HARDCOVER)
+        assertNotNull("The old account's reader request stops", withTimeoutOrNull(5_000) { stopped.await() })
+        refresh.await(); queued.await()
+        assertTrue(repository.state.value.configurations.isEmpty())
+    }
     @Test fun disconnectThatCannotRemoveTheLoginStillRevokesItAndInvalidatesArtwork() = runBlocking {
         repository.connectHardcover(HardcoverLogin("fixture-access-1", "fixture-refresh-1", time + 7 * DAY))
         credentials.removeFailure = java.io.IOException("Fixture vault file stays")
@@ -184,7 +208,9 @@ class RepositoryStorageTest {
         assertEquals(listOf("fixture-refresh-1"), revoked)
         assertTrue(Source.HARDCOVER in artwork.invalidated)
         assertTrue(repository.state.value.configurations.isEmpty())
-        assertNull(repository.state.value.preferences.readerId)
+        // With no source left, the published state shows the sample library and its reader; the saved choice is cleared.
+        assertTrue(repository.state.value.sample)
+        assertNull(preferences.preferences.value.readerId)
     }
     @Test fun linksTheTvNoLongerKeepsAreRevokedButPersonalTokensNeverAre() = runBlocking {
         repository.connectHardcover(HardcoverLogin("fixture-access-1", "fixture-refresh-1", time + 7 * DAY))

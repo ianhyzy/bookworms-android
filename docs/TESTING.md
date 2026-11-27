@@ -19,7 +19,7 @@ The explicit matrix lives in [runtime-matrix.json](../TestPlans/runtime-matrix.j
 | Android TV 12 / API 31 | 1920 × 1080, 320 dpi | Minimum supported OS, D-pad behavior and storage |
 | Google TV 16 / API 36 | 3840 × 2160, 640 dpi | Newer Google TV, native 4K captures and 16 KB pages |
 
-It uses host-native ARM64 or x86-64 system images, except that an x86-64 host runs API 31 on the 32-bit `x86` Android TV image, because Google publishes no x86-64 image for it. Missing images block the run with the exact package to install; the runner never silently replaces a runtime. Boot, build and test commands have deadlines. Run one suite at a time, avoid separate Gradle test invocations during it, and finish source edits first: any source changes during a run invalidate its overall pass.
+It uses host-native ARM64 or x86-64 system images, except that an x86-64 host runs API 31 on the 32-bit `x86` Android TV image, because Google publishes no x86-64 image for it; the matrix declares this with the runtime's `abiOverrides`. Missing images block the run with the exact package to install; the runner never silently replaces a runtime. Boot, build and test commands have deadlines. Run one suite at a time, avoid separate Gradle test invocations during it, and finish source edits first: any source changes during a run invalidate its overall pass.
 
 For faster UI iteration:
 

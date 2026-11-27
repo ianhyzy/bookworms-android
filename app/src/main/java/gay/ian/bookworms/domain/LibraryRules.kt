@@ -1,5 +1,6 @@
 package gay.ian.bookworms.domain
 
+import java.text.CollationKey
 import java.text.Collator
 import java.text.Normalizer
 import java.time.Instant
@@ -9,7 +10,11 @@ import java.time.Year
 import java.util.Locale
 import kotlin.math.abs
 
-/** Prepares collections outside composition and preserves unknown values at the end of either order. */
+/**
+ * Prepares collections outside composition and preserves unknown values at the end of either order.
+ * Counts and limits are used as given: preferences arrive validated ([Preferences.validated]), and
+ * other limits are the rules' own constants.
+ */
 object LibraryRules {
     /**
      * Books from every snapshot, one per Hardcover ID. Hardcover books never merge with each other,
@@ -101,7 +106,7 @@ object LibraryRules {
         return mine.filter { it.rating != null }.distinctBy { it.book.id }.mapNotNull { own ->
             other[own.book.id]?.let { SharedRead(own.book, own, it) }
         }.sortedWith(ratings.thenBy(textOrder()) { it.book.title }.thenBy { it.book.id })
-            .take(limit.coerceIn(1, BOOK_LIMIT))
+            .take(limit)
     }
 
     /** The lowest rating, out of 5, that makes a followed reader a fan of a Friends' Pick. */
@@ -118,7 +123,7 @@ object LibraryRules {
      */
     fun friendPicks(social: SocialSnapshot, limit: Int = BOOK_LIMIT): List<FriendPick> {
         if (social.ownBooksSyncedAt == 0L) return emptyList()
-        val read = social.ownBooks.filter { it.isFinished }.map { it.book.id }.toSet() + social.ignoredBooks
+        val read = social.ownBooks.filter { it.hasRead }.map { it.book.id }.toSet() + social.ignoredBooks
         val following = social.following.associateBy { it.id }
         val ratings = linkedMapOf<Long, MutableMap<Long, Double>>()
         val books = hashMapOf<Long, Book>()
@@ -146,7 +151,7 @@ object LibraryRules {
             val fans = byReader.entries.sortedWith(compareByDescending<Map.Entry<Long, Double>> { it.value }.thenBy { it.key })
             FriendPick(books.getValue(id), fans.map { following.getValue(it.key) }, byReader.values.average())
         }.sortedWith(compareByDescending<FriendPick> { it.fans.size }.thenByDescending { it.averageRating }
-            .thenBy(textOrder()) { it.book.title }.thenBy { it.book.id }).take(limit.coerceAtLeast(0))
+            .thenBy(textOrder()) { it.book.title }.thenBy { it.book.id }).take(limit)
     }
 
     /**
@@ -162,7 +167,7 @@ object LibraryRules {
         val following = social.following.associateBy { it.id }
         return social.readerBooks.mapNotNull { (id, library) ->
             val reader = following[id] ?: return@mapNotNull null
-            library.firstOrNull { it.book.id == book.id && it.isFinished }?.let { FriendRead(reader, it) }
+            library.firstOrNull { it.book.id == book.id && it.hasRead }?.let { FriendRead(reader, it) }
         }.sortedWith(compareByDescending<FriendRead> { it.read.rating ?: -1.0 }
             .thenBy(textOrder()) { it.reader.name }.thenBy { it.reader.id })
     }
@@ -207,32 +212,35 @@ object LibraryRules {
  * A new comparator for text as readers expect it: by the default locale's alphabet, ignoring
  * case, with each run of digits by its value, so "Volume 2" sorts before "Volume 10". Shelf title
  * and author sorts, title tie-breaks, and reader names all use it. Each call makes its own
- * collator, because collators aren't safe to share between threads.
+ * collator and key cache, because neither is safe to share between threads; the cache builds each
+ * text's collation key once per sort instead of at every comparison.
  */
 fun textOrder(): Comparator<String> {
     val collator = Collator.getInstance().apply { strength = Collator.SECONDARY }
+    val keys = hashMapOf<String, CollationKey>()
     // ponytail: a number longer than 20 digits compares digit by digit; no title or name needs more.
-    fun key(text: String) = DIGITS.replace(text) { it.value.trimStart('0').padStart(20, '0') }
-    return Comparator { a, b -> collator.compare(key(a), key(b)) }
+    fun key(text: String) = keys.getOrPut(text) { collator.getCollationKey(DIGITS.replace(text) { it.value.trimStart('0').padStart(20, '0') }) }
+    return Comparator { a, b -> key(a).compareTo(key(b)) }
 }
 
 private val DIGITS = Regex("\\d+")
 
 /**
  * What each view shows, prepared from one library state: the browsing views, ambient mode, and the
- * screensaver read these, and artwork preparation downloads their covers.
+ * screensaver read these, and artwork preparation downloads their covers. A view's collection is
+ * empty unless the view is in [Preferences.activeViews].
  */
 data class DisplayCollections(
     val shelf: List<Book> = emptyList(),
-    /** The reader's own Compare Shelves row; empty while neither the drawer nor ambient mode uses the view. */
+    /** The reader's own Compare Shelves row. */
     val mine: List<RatedBook> = emptyList(),
-    /** The selected followed reader's Compare Shelves row; empty while neither the drawer nor ambient mode uses the view. */
+    /** The selected followed reader's Compare Shelves row. */
     val theirs: List<RatedBook> = emptyList(),
-    /** Book Club's shared reads; empty while neither the drawer nor ambient mode uses the view. */
+    /** Book Club's shared reads. */
     val shared: List<SharedRead> = emptyList(),
-    /** Year in Review statistics for every year with a finished book, most recent first; empty while neither the drawer nor ambient mode uses the view. */
+    /** Year in Review statistics for every year with a finished book, most recent first. */
     val years: List<YearInReview> = emptyList(),
-    /** Friends' Picks in ranked order; empty while neither the drawer nor ambient mode uses the view. */
+    /** Friends' Picks in ranked order. */
     val picks: List<FriendPick> = emptyList(),
     /** Up to [ON_THIS_DAY_LIMIT] books finished on this date in earlier years; empty unless ambient mode shows My Shelf. */
     val onThisDay: List<Book> = emptyList(),
@@ -318,7 +326,13 @@ object SampleLibrary {
         8L -> book.copy(seriesMemberships = listOf(SeriesMembership(1, "The Island Cycle", 2.0, featured = true, size = 3)), publicationYear = 2025, format = "Audiobook", audioSeconds = 44_550,
             isRead = false, finishedDate = null, personalRating = null, isReading = true, startedDate = "2026-09-20", progress = 0.42)
         else -> book
-    } }
+    } } + listOf(
+        // Finished only in 2025, before book 3's reread, so 2025's shelf doesn't start with a book 2026 also shows.
+        Book(10, "The Glass Meadow", "Noor Ashby", finishedDate = "2025-01-08", personalRating = 4.0, communityRating = 4.0, ratingsCount = 80,
+            pageCount = 304, format = "Paperback", publicationYear = 2019, genres = listOf("Fantasy"), isRead = true),
+        Book(11, "Tidewater Hours", "Priya Lund", finishedDate = "2025-01-27", personalRating = 3.5, communityRating = 3.8, ratingsCount = 60,
+            pageCount = 272, format = "Ebook", publicationYear = 2021, genres = listOf("Adventure"), isRead = true),
+    )
 
     /** Sample books 1 and 8, then a book the sample reader doesn't own that comes out next year. */
     val series = SeriesInfo(1, "The Island Cycle", listOf(

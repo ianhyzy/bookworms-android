@@ -128,4 +128,11 @@ class CwaClientTest {
         expectFailure(SourceFailure.Kind.INVALID_DATA) { client.library(url("/"), "fixture", "secret") }
         assertEquals(6, server.requestCount)
     }
+    @Test fun `a last redirect off the server reports the protected login`() = runBlocking {
+        repeat(5) { server.enqueue(MockResponse().setResponseCode(302).setHeader("Location", "/opds/hop$it")) }
+        server.enqueue(MockResponse().setResponseCode(302).setHeader("Location", "https://outside.invalid/opds"))
+        try { client.library(url("/"), "fixture", "secret"); fail("Expected an unsafe redirect") }
+        catch (error: SourceFailure) { assertTrue(error.message!!.contains("protect your login")) }
+        assertEquals(6, server.requestCount)
+    }
 }

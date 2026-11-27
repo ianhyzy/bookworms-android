@@ -18,9 +18,9 @@ The sources of truth are:
 | Profile-generation and benchmark module | [Baseline Profile build](../baselineprofile/build.gradle.kts) |
 | Local toolchain paths | [Toolchain lookup](../scripts/android_env.py) |
 
-Use the checked-in `./gradlew`; a system Gradle installation is unnecessary. Every repository script resolves the toolchain through the toolchain lookup, and `source scripts/android-env.sh` loads the same paths into a bash or zsh shell. Paths already set in `JAVA_HOME`, `ANDROID_HOME`, and `GRADLE_USER_HOME` are kept. Otherwise the SDK is `sdk.dir` from an ignored `local.properties` file, else `.local/sdk`; Gradle uses `.local/gradle`; and the JDK is Android Studio's bundled JDK on macOS or Windows, else the newest installed Eclipse Temurin 17 on Windows. The lookup configures paths but does not install tools.
+Use the checked-in `./gradlew`; a system Gradle installation is unnecessary. Every repository script resolves the toolchain through the toolchain lookup, and `source scripts/android-env.sh` loads the same paths into a bash or zsh shell. The SDK is `sdk.dir` from an ignored `local.properties` file, which Gradle also prefers, else `ANDROID_HOME`, else `.local/sdk`. Paths already set in `JAVA_HOME` and `GRADLE_USER_HOME` are kept; otherwise Gradle uses `.local/gradle`, and the JDK is Android Studio's bundled JDK on macOS or Windows, else the newest installed Eclipse Temurin 17 on Windows. An empty variable counts as unset. The lookup configures paths but does not install tools.
 
-For a different SDK, put `sdk.dir=/absolute/path/to/sdk` in `local.properties`; Gradle and the scripts both read it. Where neither JDK is installed, set `JAVA_HOME`.
+For a different SDK, put `sdk.dir=/absolute/path/to/sdk` in `local.properties`; Gradle and the scripts both read it before `ANDROID_HOME`. Where neither JDK is installed, set `JAVA_HOME`.
 
 ## Build and test
 

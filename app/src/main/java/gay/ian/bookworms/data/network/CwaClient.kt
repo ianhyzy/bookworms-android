@@ -56,10 +56,11 @@ class CwaClient(client: OkHttpClient = OkHttpClient()) : CwaGateway {
 
     private data class Page(val body: String, val url: HttpUrl)
     private suspend fun request(page: HttpUrl, base: HttpUrl, authorization: String): Page {
-        var url = page
         val redirected = hashSetOf<String>()
+        /** `target` when it is a new address within the base; credentials go only there. */
+        fun checked(target: HttpUrl) = target.takeIf { safeWithinBase(base, it) && redirected.add(it.toString()) } ?: throw unsafe()
+        var url = checked(page)
         repeat(6) {
-            if (!safeWithinBase(base, url) || !redirected.add(url.toString())) throw unsafe()
             coroutineContext.ensureActive()
             if (System.currentTimeMillis() < (retryAt[base.toString()] ?: 0L))
                 throw SourceFailure(SourceFailure.Kind.RATE_LIMIT, "CWA is limiting requests. Retry later.")
@@ -76,8 +77,7 @@ class CwaClient(client: OkHttpClient = OkHttpClient()) : CwaGateway {
                             retryAt[base.toString()] = System.currentTimeMillis() + retryDelayMillis(response.header("Retry-After"), System.currentTimeMillis())
                             throw SourceFailure(SourceFailure.Kind.RATE_LIMIT, "CWA is limiting requests. Retry later.")
                         }
-                        // The next pass checks the target before it sends credentials there.
-                        301, 302, 303, 307, 308 -> url = response.header("Location")?.let(url::resolve) ?: throw unsafe()
+                        301, 302, 303, 307, 308 -> url = checked(response.header("Location")?.let(url::resolve) ?: throw unsafe())
                         200 -> return Page(response.boundedBody(20_000_000), url)
                         else -> throw SourceFailure(SourceFailure.Kind.NETWORK, "CWA could not complete the request (HTTP ${response.code}).")
                     }

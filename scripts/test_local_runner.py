@@ -7,6 +7,7 @@ import contextlib
 import copy
 import importlib.util
 import io
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -25,7 +26,7 @@ def matrix() -> dict:
     return {
         "schemaVersion": 1,
         "runtimes": [
-            {"id": "api31", "label": "Android TV 12", "api": 31, "image": "system-images;android-31;android-tv;{abi}", "width": 1920, "height": 1080, "density": 320, "pageSize": 4096},
+            {"id": "api31", "label": "Android TV 12", "api": 31, "image": "system-images;android-31;android-tv;{abi}", "abiOverrides": {"x86_64": "x86"}, "width": 1920, "height": 1080, "density": 320, "pageSize": 4096},
             {"id": "api36", "label": "Google TV 16", "api": 36, "image": "system-images;android-36;google-tv-ps16k;{abi}", "width": 3840, "height": 2160, "density": 640, "pageSize": 16384},
         ],
     }
@@ -77,18 +78,45 @@ class SourceIdentityTests(unittest.TestCase):
 
 
 class ToolchainTests(unittest.TestCase):
-    def test_sdk_comes_from_the_environment_then_local_properties_then_the_repository(self) -> None:
+    def test_sdk_comes_from_local_properties_then_the_environment_then_the_repository(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             base = {"PATH": "/usr/bin", "JAVA_HOME": "/jdk"}
             self.assertEqual(str(root / ".local/sdk"), runner.toolchain_env(base, root)["ANDROID_HOME"])
+            # An empty variable, as some shell profiles export, counts as unset.
+            empty = runner.toolchain_env(base | {"ANDROID_HOME": "", "GRADLE_USER_HOME": ""}, root)
+            self.assertEqual(str(root / ".local/sdk"), empty["ANDROID_HOME"])
+            self.assertEqual(str(root / ".local/gradle"), empty["GRADLE_USER_HOME"])
+            self.assertEqual("/sdk", runner.toolchain_env(base | {"ANDROID_HOME": "/sdk"}, root)["ANDROID_HOME"])
             (root / "local.properties").write_text("sdk.dir=C\\:\\\\Android\\\\Sdk\n", encoding="utf-8")
             env = runner.toolchain_env(base, root)
             self.assertEqual("C:\\Android\\Sdk", env["ANDROID_HOME"])
-            self.assertEqual("/sdk", runner.toolchain_env(base | {"ANDROID_HOME": "/sdk"}, root)["ANDROID_HOME"])
+            # Gradle prefers sdk.dir, so the scripts' adb and emulator come from the same SDK.
+            self.assertEqual("C:\\Android\\Sdk", runner.toolchain_env(base | {"ANDROID_HOME": "/sdk"}, root)["ANDROID_HOME"])
             self.assertEqual(str(root / ".local/gradle"), env["GRADLE_USER_HOME"])
             self.assertEqual("/jdk", env["JAVA_HOME"])
             self.assertTrue(env["PATH"].startswith(os.pathsep.join([str(Path("/jdk/bin")), str(Path("C:\\Android\\Sdk/platform-tools"))])))
+
+
+    def test_the_newest_temurin_17_wins_by_version_not_by_name(self) -> None:
+        import android_env
+        with tempfile.TemporaryDirectory() as temporary:
+            for name in ("jdk-17.0.9+9", "jdk-17.0.12+7"):
+                (Path(temporary) / name).mkdir()
+            with patch.object(android_env, "JDK_CANDIDATES", ()), patch.object(android_env, "TEMURIN_17", temporary):
+                self.assertEqual(str(Path(temporary) / "jdk-17.0.12+7"), android_env._installed_jdk())
+
+
+class CleanupTests(unittest.TestCase):
+    def test_a_removal_failure_retries_only_on_windows(self) -> None:
+        for platform, attempts in [("darwin", 1), ("win32", 10)]:
+            with self.subTest(platform=platform), tempfile.TemporaryDirectory() as temporary, \
+                    patch.object(runner.sys, "platform", platform), patch.object(runner, "win_extended_path", lambda path: path), \
+                    patch.object(runner.shutil, "rmtree", side_effect=OSError("locked")) as rmtree, patch.object(runner.time, "sleep") as sleep:
+                with self.assertRaises(OSError):
+                    runner.remove_generated(Path(temporary))
+                self.assertEqual(attempts, rmtree.call_count)
+                self.assertEqual(attempts - 1, sleep.call_count)
 
 
 class MatrixTests(unittest.TestCase):
@@ -104,6 +132,21 @@ class MatrixTests(unittest.TestCase):
         self.assertEqual(before, config)
         intel = runner.validate_matrix(config, "x86_64", False)
         self.assertEqual("system-images;android-36;google-tv-ps16k;x86_64", intel[1]["image"])
+        # The matrix declares API 31's x86 image for x86_64 hosts.
+        self.assertEqual("x86", intel[0]["abi"])
+        self.assertEqual("system-images;android-31;android-tv;x86", intel[0]["image"])
+
+    def test_the_checked_in_matrix_uses_x86_for_api31_on_an_x86_64_host(self) -> None:
+        config = json.loads((Path(__file__).resolve().parent.parent / "TestPlans/runtime-matrix.json").read_text(encoding="utf-8"))
+        self.assertEqual("system-images;android-31;android-tv;x86", runner.validate_matrix(config, "x86_64", False)[0]["image"])
+
+    def test_invalid_abi_overrides_are_blocked(self) -> None:
+        for overrides in ["x86", {"x86_64": 86}, {"x86_64": "../x86"}]:
+            with self.subTest(overrides=overrides):
+                config = matrix()
+                config["runtimes"][0]["abiOverrides"] = overrides
+                with self.assertRaises(runner.Blocked):
+                    runner.validate_matrix(config, "x86_64", False)
 
     def test_invalid_schema_and_empty_matrix_are_blocked(self) -> None:
         for config in [None, [], {}, {"schemaVersion": 2, "runtimes": []}, {"schemaVersion": True, "runtimes": matrix()["runtimes"]}, {"schemaVersion": 1, "runtimes": []}, {"schemaVersion": 1, "runtimes": "api31"}]:

@@ -15,6 +15,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 from private_fixture import load_private_fixture
+from symlink_support import symlink_or_skip
 
 SPEC = importlib.util.spec_from_file_location("bookworms_private_mode_runner", Path(__file__).with_name("test-local.py"))
 runner = importlib.util.module_from_spec(SPEC)
@@ -136,10 +137,7 @@ class PrivateModeTests(unittest.TestCase):
     def test_symlinked_pointer_is_rejected(self):
         target = self.storage / "pointer-target"
         self.pointer.rename(target)
-        try:
-            self.pointer.symlink_to(target)
-        except OSError:
-            self.skipTest("Symlinks not supported without privilege on this OS")
+        symlink_or_skip(self, self.pointer, target)
         run = self.new_run()
         self.assertEqual(2, self.execute(run))
         self.assertIsNone(run.private_fixture)

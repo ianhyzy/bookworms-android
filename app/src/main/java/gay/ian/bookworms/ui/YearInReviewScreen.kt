@@ -40,10 +40,14 @@ internal fun YearInReviewScreen(state: LibraryState, years: List<YearInReview>, 
         StatusPanel("Your year in books", "Finished books with a recorded date appear here, grouped by year.")
         return
     }
-    // Fixed for the view's lifetime, as entryFocus requires; another year's shelf starts at its first book.
+    // Fixed for the view's lifetime, as entryFocus requires.
     val start = remember { review.shelf.firstOrNull { it.isEntry(entry) } }
+    val openedYear = remember { review.year }
+    // The year the view opened on enters at `start`; another year's shelf enters at its first book,
+    // where its caption starts, even when it also holds `start`.
+    val entered = if (review.year == openedYear) start else review.shelf.firstOrNull()
     val shelfFocus = remember { FocusRequester() }
-    var selectedId by rememberSaveable(review.year) { mutableStateOf((start ?: review.shelf.firstOrNull())?.id) }
+    var selectedId by rememberSaveable(review.year) { mutableStateOf((entered ?: review.shelf.firstOrNull())?.id) }
     val selected = review.shelf.firstOrNull { it.id == selectedId } ?: review.shelf.firstOrNull()
     Column(Modifier.fillMaxSize().entryFocus(shelfFocus.takeIf { start != null }), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -59,7 +63,7 @@ internal fun YearInReviewScreen(state: LibraryState, years: List<YearInReview>, 
         }
         // Each year's shelf starts over, as its caption does.
         key(review.year) {
-            BookShelf(review.shelf, state, artwork, onFocus = { selectedId = it.id }, open = open, modifier = Modifier.weight(1f).focusRequester(shelfFocus), entryKey = start?.key())
+            BookShelf(review.shelf, state, artwork, onFocus = { selectedId = it.id }, open = open, modifier = Modifier.weight(1f).focusRequester(shelfFocus), entryKey = entered?.key())
         }
         selected?.let { BookCaption(it, state) }
     }

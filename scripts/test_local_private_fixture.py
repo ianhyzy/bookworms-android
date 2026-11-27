@@ -9,17 +9,11 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+from symlink_support import symlink_or_skip
 from private_fixture import PrivateFixtureError, assert_private_git_paths, load_private_fixture
 
 
 class PrivateFixtureTests(unittest.TestCase):
-    def symlink(self, link, target, target_is_directory=False):
-        """Creates `link`, or skips the test where the OS refuses symlinks without extra privilege, as Windows does."""
-        try:
-            link.symlink_to(target, target_is_directory=target_is_directory)
-        except OSError:
-            self.skipTest("Symlinks not supported without privilege on this OS")
-
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory()
         self.addCleanup(self.temporary.cleanup)
@@ -154,14 +148,14 @@ class PrivateFixtureTests(unittest.TestCase):
 
     def test_rejects_symlinked_fixture_folder(self):
         alias = self.folder.parent / "alias"
-        self.symlink(alias, self.folder, target_is_directory=True)
+        symlink_or_skip(self, alias, self.folder, target_is_directory=True)
         with self.assertRaisesRegex(PrivateFixtureError, "symbolic"):
             load_private_fixture(alias, self.root)
 
     def test_rejects_symlinked_cover(self):
         original = self.folder.parent / "external.image"
         self.cover.rename(original)
-        self.symlink(self.cover, original)
+        symlink_or_skip(self, self.cover, original)
         with self.assertRaisesRegex(PrivateFixtureError, "symbolic"):
             self.load()
 
@@ -169,7 +163,7 @@ class PrivateFixtureTests(unittest.TestCase):
         manifest = self.folder / "fixture.json"
         external = self.folder.parent / "external.json"
         manifest.rename(external)
-        self.symlink(manifest, external)
+        symlink_or_skip(self, manifest, external)
         with self.assertRaisesRegex(PrivateFixtureError, "symbolic"):
             self.load()
 
@@ -177,7 +171,7 @@ class PrivateFixtureTests(unittest.TestCase):
         private = self.root / ".local/private-hardcover"
         renamed = self.root / ".local/actual-private"
         private.rename(renamed)
-        self.symlink(private, renamed, target_is_directory=True)
+        symlink_or_skip(self, private, renamed, target_is_directory=True)
         with self.assertRaisesRegex(PrivateFixtureError, "symbolic"):
             self.load()
 

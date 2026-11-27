@@ -22,10 +22,10 @@ class DataStorePreferencesRepository(context: Context) {
 
     suspend fun initialize() { value.value = decode(store.data.first()[key]) }
 
+    /** Saves `preferences` as given; the library repository validates every change it saves. */
     suspend fun update(preferences: Preferences) {
-        val validated = preferences.migrated().validated()
-        store.edit { it[key] = json.encodeToString(validated) }
-        value.value = validated
+        store.edit { it[key] = json.encodeToString(preferences) }
+        value.value = preferences
     }
 
     companion object {
