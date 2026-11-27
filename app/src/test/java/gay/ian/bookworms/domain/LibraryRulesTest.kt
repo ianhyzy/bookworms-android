@@ -17,25 +17,74 @@ class LibraryRulesTest {
         assertEquals(400, result.pageCount)
     }
     @Test fun `CWA ownership keeps Hardcover's current read and series`() {
-        val hardcover = Book(2, "A Café", "R. Writer", isReading = true, progress = 0.4, startedDate = "2026-09-01", seriesId = 3, seriesPosition = 1.0)
+        val hardcover = Book(2, "A Café", "R. Writer", isReading = true, progress = 0.4, startedDate = "2026-09-01", seriesMemberships = listOf(SeriesMembership(3, "A Fictional Cycle", 1.0)))
         val cwa = Book(1_000_000_000_000_000, "A Café", "R. Writer", sources = setOf(Source.CWA), coverSource = Source.CWA, isOwned = true)
         val result = LibraryRules.merge(listOf(SourceSnapshot(Source.CWA, "cwa", listOf(cwa), 1), SourceSnapshot(Source.HARDCOVER, "hc", listOf(hardcover), 1))).single()
-        assertEquals(listOf(true, 0.4, "2026-09-01", 3L, 1.0), listOf(result.isReading, result.progress, result.startedDate, result.seriesId, result.seriesPosition))
+        assertEquals(listOf(true, 0.4, "2026-09-01", 3L, 1.0), listOf(result.isReading, result.progress, result.startedDate, result.seriesMemberships.single().seriesId, result.seriesMemberships.single().position))
         assertTrue(result.isOwned)
     }
-    @Test fun `length shows listening minutes only for audiobooks with a recorded length`() {
+    @Test fun `length shows listening time only for audiobooks with a recorded length`() {
         val book = Book(1, "A", pageCount = 304, format = "Listened")
         assertEquals("304 pages", book.lengthLabel)
-        assertEquals("743 minutes", book.copy(audioSeconds = 44_550).lengthLabel)
+        // 12 hours, 22.5 minutes rounds half to even, as on the Apple apps.
+        assertEquals("12 hr, 22 min", book.copy(audioSeconds = 44_550).lengthLabel)
         assertEquals("304 pages", book.copy(audioSeconds = 44_550, format = "Ebook").lengthLabel)
         assertEquals("304 pages", book.copy(audioSeconds = 44_550, format = "Both").lengthLabel)
         assertNull(book.copy(pageCount = null).lengthLabel)
     }
+    @Test fun `listening time reads hours and minutes, and pages are grouped`() {
+        assertEquals(listOf("2 hr", "45 min", "1 hr, 1 min", "0 min"), listOf(7_200, 2_700, 3_660, 20).map(::listeningTime))
+        val previous = java.util.Locale.getDefault()
+        try {
+            java.util.Locale.setDefault(java.util.Locale.US)
+            assertEquals("1,024 pages", Book(1, "A", pageCount = 1_024).lengthLabel)
+        } finally { java.util.Locale.setDefault(previous) }
+    }
     @Test fun `social copies find the series of this library's Hardcover copy`() {
         val state = LibraryState(books = SampleLibrary.books, series = mapOf(SampleLibrary.series.id to SampleLibrary.series))
-        assertEquals(SampleLibrary.series, state.seriesOf(Book(1, "The Orchard at Night")))
-        assertNull(state.seriesOf(Book(1, "The Orchard at Night", sources = setOf(Source.CWA))))
-        assertNull(state.seriesOf(Book(2, "A Field Guide to Elsewhere")))
+        val shown = state.shownSeries(Book(1, "The Orchard at Night"))!!
+        assertEquals(1L, shown.membership.seriesId)
+        assertEquals(SampleLibrary.series.books.map { it.id }, shown.listings.getValue(1).map { it.id })
+        assertNull(state.shownSeries(Book(1, "The Orchard at Night", sources = setOf(Source.CWA))))
+        assertNull(state.shownSeries(Book(2, "A Field Guide to Elsewhere")))
+    }
+    @Test fun `the label names tvOS's series - compilations last, then the fewest books, then featured, then the lower ID`() {
+        val saga = SeriesMembership(1, "The Long Fictional Saga", 7.0, featured = true, size = 40)
+        val trio = SeriesMembership(4, "A Fictional Trio", 2.0, size = 3)
+        val pair = SeriesMembership(3, "A Fictional Pair", 1.0, size = 3)
+        val unknown = SeriesMembership(2, "An Unsized Cycle", 1.0, featured = true)
+        assertEquals("The lower ID breaks a tie, not the name", pair, SeriesMembership.shortest(listOf(saga, trio, pair, unknown)))
+        assertEquals(trio.copy(featured = true), SeriesMembership.shortest(listOf(pair, trio.copy(featured = true))))
+        assertEquals(saga, SeriesMembership.shortest(listOf(unknown, saga)))
+        assertEquals("A one-book size counts as unknown", saga, SeriesMembership.shortest(listOf(unknown.copy(size = 1), saga)))
+        assertEquals("A compilation comes last", saga, SeriesMembership.shortest(listOf(pair.copy(compilation = true), saga)))
+        assertNull(SeriesMembership.shortest(emptyList()))
+    }
+    @Test fun `the series label opens a list for two series, or one series' books when it lists two`() {
+        val island = SeriesMembership(1, "The Island Cycle", 1.0, size = 3)
+        val other = SeriesMembership(2, "Tales of Elsewhere", 4.0, size = 5)
+        val listings = SeriesEntry.listings(setOf(1, 2), mapOf(1L to SampleLibrary.series), emptyList())
+        assertTrue(ShownSeries(island, listOf(island), listings).opens)
+        assertTrue(ShownSeries(island, listOf(island, other), emptyMap()).opens)
+        val single = SeriesEntry.listings(setOf(1), mapOf(1L to SampleLibrary.series.copy(books = SampleLibrary.series.books.take(1))), emptyList())
+        assertFalse(ShownSeries(island, listOf(island), single).opens)
+        assertFalse(ShownSeries(island, listOf(island), emptyMap()).opens)
+        // In the list, a series opens only when it has books to list.
+        assertTrue(ShownSeries(island, listOf(island, other), listings).opens(1))
+        assertFalse(ShownSeries(island, listOf(island, other), listings).opens(2))
+    }
+    @Test fun `a series lists Hardcover's books with the reader's copies, and the reader's own books without a list`() {
+        fun owned(id: Long, series: Long, position: Double) = Book(id, "Fictional book $id", seriesMemberships = listOf(SeriesMembership(series, "Series $series", position)))
+        val list = SeriesInfo(1, "Series 1", listOf(SeriesInfo.SeriesBook(10, "Listed first", 1.0), SeriesInfo.SeriesBook(11, "Listed second", 2.0)))
+        // Book 20 is another edition at position 2; book 21 is a novella at 1.5.
+        val library = listOf(owned(10, 1, 1.0), owned(20, 1, 2.0), owned(21, 1, 1.5), owned(30, 2, 3.0), owned(31, 2, 1.0))
+        val listings = SeriesEntry.listings(setOf(1, 2, 3), mapOf(1L to list), library)
+        assertEquals(listOf(10L to 10L, 21L to 21L, 11L to 20L), listings.getValue(1).map { it.id to it.book?.id })
+        assertEquals("Without Hardcover's list, the reader's own books show in order", listOf(31L, 30L), listings.getValue(2).map { it.id })
+        assertFalse(3L in listings)
+        // The pop-up starts on the stand-in copy's entry, which keeps Hardcover's ID, and on the first book for a book the series gives no place.
+        assertEquals(2, listings.getValue(1).startIndex(library[1]))
+        assertEquals(0, listings.getValue(1).startIndex(Book(40, "An omnibus without a position")))
     }
     @Test fun `shelf filters match the exact author or any genre in display form`() {
         val book = Book(1, "A", "Alex Rowan", genres = listOf("Fantasy", "Mystery", "Romance", "litrpg"))
@@ -56,9 +105,9 @@ class LibraryRulesTest {
         assertTrue(LibraryState(configurations = listOf(hardcover)).canSync)
     }
     @Test fun `sample series lists owned books and an unreleased one`() {
-        val owned = SampleLibrary.books.filter { it.seriesId == SampleLibrary.series.id }
+        val owned = SampleLibrary.books.filter { SampleLibrary.series.id in it.seriesIds }
         assertEquals(listOf(1L, 8L), owned.map { it.id })
-        assertEquals(owned.map { it.seriesPosition }, SampleLibrary.series.books.take(2).map { it.position })
+        assertEquals(owned.map { it.seriesMemberships.single().position }, SampleLibrary.series.books.take(2).map { it.position })
         val unowned = SampleLibrary.series.books.last()
         assertTrue(SampleLibrary.books.none { it.id == unowned.id })
         assertTrue(unowned.releaseYear!! > java.time.Year.now().value)
@@ -123,7 +172,7 @@ class LibraryRulesTest {
         )
         assertEquals(listOf(4L, 2L, 1L, 3L), LibraryRules.select(books, Preferences(sort = Sort.HOT_TAKES)).map { it.id })
         assertEquals(listOf(1L, 2L, 4L, 3L), LibraryRules.select(books, Preferences(sort = Sort.HOT_TAKES, reversed = true)).map { it.id })
-        assertNull(Book(5, "No community", personalRating = 4.0, communityRating = 0.0).ratingGap)
+        assertNull(Book(5, "No community", personalRating = 4.0).ratingGap)
     }
     @Test fun `Default and All books lead with the three most recently started current reads`() {
         val reading = (1L..4L).map { Book(it, "Reading $it", "Author", finishedDate = "2025-01-01", isRead = true, isReading = true, startedDate = "2026-09-0$it") }

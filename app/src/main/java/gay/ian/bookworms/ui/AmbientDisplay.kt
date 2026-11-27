@@ -39,7 +39,7 @@ internal fun AmbientScreen(state: LibraryState, model: BookwormsViewModel, canSt
     Row(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(48.dp)) {
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(20.dp)) {
             Text("Ambient mode", style = MaterialTheme.typography.headlineMedium)
-            FocusableParagraph("Shows books from the views you choose here and changes them every minute. Press any remote button to return. Reviews with spoilers stay hidden, and TalkBack turns ambient mode off.")
+            FocusableParagraph("Shows books from the views you choose here and changes them every minute. Press a direction, Select, or Back to return. Reviews with spoilers stay hidden, and TalkBack turns ambient mode off.")
             Button(onClick = start, enabled = canStart) {
                 Icon(Icons.Default.PlayArrow, contentDescription = null, Modifier.size(18.dp))
                 Spacer(Modifier.width(6.dp))
@@ -59,7 +59,7 @@ internal fun AmbientScreen(state: LibraryState, model: BookwormsViewModel, canSt
             ChoiceRow("Switch views every", listOf(5, 10, 15), prefs.viewMinutes, { "$it minutes" }) { choice -> model.preferences { it.copy(viewMinutes = choice) } }
             ChoiceRow("Stop after", listOf(30, 60, 120, 0), prefs.sessionMinutes, { if (it == 0) "Until stopped" else if (it < 60) "$it minutes" else "${it / 60} hour${if (it > 60) "s" else ""}" }) { choice -> model.preferences { it.copy(sessionMinutes = choice) } }
             ToggleRow("Show my Hardcover profile QR code", prefs.showsProfileCode, note = when {
-                hardcoverProfileUrl(state.social?.owner?.username) != null -> "Guests can scan it to find you on Hardcover. It appears in ambient mode and the screensaver."
+                hardcoverProfileUrl(state.owner?.username) != null -> "Guests can scan it to find you on Hardcover. It appears in ambient mode and the screensaver."
                 state.sample -> "Connect Hardcover to show your profile."
                 else -> "Appears after Bookworms loads your Hardcover profile, which needs Feed, Compare Shelves, Book Club, or Friends' Picks turned on."
             }) { model.preferences { it.copy(showsProfileCode = !it.showsProfileCode) } }
@@ -81,7 +81,7 @@ internal fun AmbientDisplay(state: LibraryState, data: DisplayCollections, artwo
     // OLED burn-in protection: shift everything a few dp once a minute, in the same frame as the
     // content change, instead of animating every frame. The screen is static between changes.
     val step = DRIFT_STEPS[minute % DRIFT_STEPS.size]
-    val owner = state.social?.owner?.username
+    val owner = state.owner?.username
     val profile = if (state.preferences.showsProfileCode && !state.sample) hardcoverProfileUrl(owner) else null
     LaunchedEffect(Unit) { focus.requestFocus() }
     LaunchedEffect(started, state.preferences.sessionMinutes) {
@@ -133,8 +133,8 @@ internal fun AmbientDisplay(state: LibraryState, data: DisplayCollections, artwo
                             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                                 BookText(it.book.title, it.book, color = Color(0xFFD9D0BF), style = MaterialTheme.typography.headlineSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
                                 Text(it.book.author, color = Color(0xFFBBAF9B), style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                                Text("You: ${it.mine.rating?.score() ?: "Unrated"} / 5", color = Color(0xFFD9D0BF))
-                                Text("${state.readerName() ?: "Reader"}: ${it.theirs.rating?.score() ?: "Unrated"} / 5", color = Color(0xFFD9D0BF), maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                Text("You: ${it.mine.rating?.stars() ?: "Not rated"}", color = Color(0xFFD9D0BF))
+                                Text("${state.readerName() ?: "Reader"}: ${it.theirs.rating?.stars() ?: "Not rated"}", color = Color(0xFFD9D0BF), maxLines = 2, overflow = TextOverflow.Ellipsis)
                                 Text("Reviews remain hidden in display mode", color = Color(0xFFBBAF9B))
                             }
                         }
@@ -274,7 +274,7 @@ private fun YearInReview.highlights(): List<Triple<String, String, Book?>> {
         formats.takeIf { it.isNotEmpty() }?.let { Triple("Formats", it.joinToString(" · ") { format -> "${format.name} ${format.count}" }, null) },
         longest?.let { Triple("Longest", pages(it), it) },
         shortest?.let { Triple("Shortest", pages(it), it) },
-        favorite?.let { book -> book.personalRating?.let { Triple("Highest rated", "${book.title} · ★${it.score()}", book) } },
+        favorite?.let { book -> book.personalRating?.let { Triple("Highest rated", "${book.title} · ${it.stars()}", book) } },
     )
 }
 

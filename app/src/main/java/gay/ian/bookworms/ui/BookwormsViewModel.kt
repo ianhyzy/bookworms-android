@@ -18,6 +18,10 @@ import kotlinx.coroutines.launch
 class BookwormsViewModel(private val repository: LibraryRepository, private val linkGateway: HardcoverLinkGateway? = null) : ViewModel() {
     val library = repository.state
     private val mutableNotice = MutableStateFlow<String?>(null)
+    /**
+     * The result of an action the reader took that has no place of its own on screen, shown in a
+     * dialog. Automatic syncs never set it; their messages wait in Settings → Sources.
+     */
     val notice = mutableNotice.asStateFlow()
     private val mutableBusy = MutableStateFlow(false)
     val busy = mutableBusy.asStateFlow()
@@ -53,7 +57,8 @@ class BookwormsViewModel(private val repository: LibraryRepository, private val 
 
     init { action { repository.initialize() } }
 
-    fun foreground() { if (!displaying) action { repository.refresh() } }
+    /** Starts the automatic sync, whose failures wait in Settings → Sources instead of a dialog. */
+    fun foreground() { if (!displaying) action(reports = false) { repository.refresh() } }
     fun refresh() { if (!displaying) action { repository.refresh(manual = true) } }
     fun display(active: Boolean) { displaying = active }
     fun retryInitialization() {
@@ -96,7 +101,7 @@ class BookwormsViewModel(private val repository: LibraryRepository, private val 
                             LinkPoll.SlowDown -> interval += 5_000
                             LinkPoll.Expired -> break
                             LinkPoll.Denied -> {
-                                mutableLink.value = HardcoverLinkState(null, "Hardcover authorization was denied. Request a new code to try again.")
+                                mutableLink.value = HardcoverLinkState(null, "Hardcover rejected this sign-in code. Select New code to try again.")
                                 return@launch
                             }
                             is LinkPoll.Approved -> {
@@ -125,19 +130,20 @@ class BookwormsViewModel(private val repository: LibraryRepository, private val 
         complete()
     }
     fun message(value: String) { mutableNotice.value = value }
-    fun dismissMessage() { mutableNotice.value = null; repository.clearMessage() }
-    private fun action(block: suspend () -> Unit) { viewModelScope.launch { guarded(block) } }
+    fun dismissMessage() { mutableNotice.value = null }
+    private fun action(reports: Boolean = true, block: suspend () -> Unit) { viewModelScope.launch { guarded(reports, block) } }
     private fun exclusive(block: suspend () -> Unit) {
         if (mutableBusy.value) return
         mutableBusy.value = true
-        viewModelScope.launch { try { guarded(block) } finally { mutableBusy.value = false } }
+        viewModelScope.launch { try { guarded(true, block) } finally { mutableBusy.value = false } }
     }
-    private suspend fun guarded(block: suspend () -> Unit) {
+    /** Runs `block`; with `reports`, a failure becomes the [notice]. */
+    private suspend fun guarded(reports: Boolean, block: suspend () -> Unit) {
         try { block() }
         catch (cancel: CancellationException) { throw cancel }
         catch (error: Exception) {
             if (library.value.isLoading) mutableInitializationFailed.value = true
-            message(if (error is SourceFailure) error.message ?: "The source could not complete this request." else {
+            val text = if (error is SourceFailure) error.message ?: "The source could not complete this request." else {
                 // Local diagnostics deliberately omit exception messages and values, which can contain secrets.
                 android.util.Log.e("BookwormsDiagnostic", buildString {
                     append(error.javaClass.name)
@@ -146,7 +152,8 @@ class BookwormsViewModel(private val repository: LibraryRepository, private val 
                     }
                 })
                 "Could not complete this operation. Check the source and try again."
-            })
+            }
+            if (reports) message(text)
         } finally {
             // Dismissing an alert does not repair storage; only a published library clears retry state.
             if (!library.value.isLoading) mutableInitializationFailed.value = false
@@ -154,7 +161,7 @@ class BookwormsViewModel(private val repository: LibraryRepository, private val 
     }
 
     companion object {
-        private const val LINK_FAILED = "Hardcover could not be linked. Request a new code."
+        private const val LINK_FAILED = "Hardcover could not be linked. Select New code to try again."
         fun factory(repository: LibraryRepository, link: HardcoverLinkGateway?) = object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
             override fun <T : ViewModel> create(modelClass: Class<T>): T = BookwormsViewModel(repository, link) as T

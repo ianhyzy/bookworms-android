@@ -51,35 +51,35 @@ internal class PrivateLibraryReview(
 
         compose.onNodeWithContentDescription("My Shelf").focus()
         capture("private-02-expanded-drawer", "Private expanded drawer", hasText("Book Club"))
+        // The review has no credentials, so the drawer marks Hardcover as needing reconnecting.
+        compose.onNodeWithContentDescription("Settings").focus()
+        capture("private-20-reconnect-drawer", "Private drawer · Hardcover needs reconnecting", hasTestTag("drawer-header"))
         focusShelf(first)
         captureDetails("private-03-book-details", "Private book details", first)
 
         destination("Feed")
         val activity = fixture.social.activities.firstOrNull()
-        val feedMatcher = if (activity == null) hasText("Feed") else hasText("Latest from your readers")
+        val feedMatcher = if (activity == null) hasText("Your following feed") else hasText(activity.summary)
         if (activity != null) {
             val description = activity.book?.let { "${activity.reader.name}: ${activity.summary}, ${it.title}. Open details" }
             if (description != null) compose.onNodeWithContentDescription(description).focus()
             else compose.onNodeWithText("${activity.reader.name}: ${activity.summary}").focus()
         }
-        assertSourceStatus(Destination.FOLLOWING)
         assertSpoilersHidden(listOf(activity?.review))
         capture("private-04-feed", "Private feed · spoilers hidden", feedMatcher)
 
         destination("Compare Shelves")
         val mine = LibraryRules.comparison(fixture.social.ownBooks, repository.state.value.preferences)
         val theirs = LibraryRules.comparison(fixture.social.readerBooks[fixture.preferences.readerId].orEmpty(), repository.state.value.preferences)
-        val comparisonMatcher = if (mine.isEmpty() && theirs.isEmpty()) hasText("Compare your shelves") else hasText("You")
+        val comparisonMatcher = if (repository.state.value.selectedReader() == null) hasText("Compare Shelves") else hasText("You")
         if (mine.isNotEmpty()) compose.onAllNodesWithContentDescription(description(mine.first().book)).onFirst().focus()
         else if (theirs.isNotEmpty()) compose.onNodeWithContentDescription(description(theirs.first().book)).focus()
-        assertSourceStatus(Destination.COMPARISON)
         capture("private-05-side-by-side", "Private comparison", comparisonMatcher)
 
         destination("Book Club")
         val shared = LibraryRules.shared(fixture.social.ownBooks, fixture.social.readerBooks[fixture.preferences.readerId].orEmpty(), fixture.preferences.comparisonCount)
         val sharedMatcher = shared.firstOrNull()?.let { hasContentDescription(description(it.book)) } ?: hasText("Book Club")
         shared.firstOrNull()?.let { compose.onNodeWithContentDescription(description(it.book)).focus() }
-        assertSourceStatus(Destination.SHARED)
         assertSpoilersHidden(listOf(shared.firstOrNull()?.mine?.review, shared.firstOrNull()?.theirs?.review))
         capture("private-06-shared-reads", "Private Book Club · spoilers hidden", sharedMatcher)
 
@@ -88,7 +88,6 @@ internal class PrivateLibraryReview(
         val pickMatcher = LibraryRules.friendPicks(fixture.social).firstOrNull()
             ?.let { hasContentDescription("${it.book.title}, ${it.book.author}. Loved by", substring = true) }
         pickMatcher?.let { compose.onAllNodes(it).onFirst().focus() }
-        assertSourceStatus(Destination.FRIENDS_PICKS)
         capture("private-13-friends-picks", "Private Friends' Picks", pickMatcher ?: hasText("Friends' picks"))
 
         destination("Settings")
@@ -109,7 +108,7 @@ internal class PrivateLibraryReview(
         }
         destination("My Shelf")
         awaitShelf(first)
-        captureSeries(first)
+        captureDetailVariants(first)
 
         updatePresentation(Appearance.LIGHT, 1f)
         focusShelf(first)
@@ -180,13 +179,59 @@ internal class PrivateLibraryReview(
         compose.onNodeWithText("Back to shelf").remoteSelect()
     }
 
-    /** Opens the series pop-up of the first shelf book in a series, moving to it with the D-pad because the row composes only visible covers. */
-    private fun captureSeries(first: Book?) {
+    /**
+     * Details variants from the first shelf book that has each: the series pop-up of a book in one
+     * series, the list of a book's series, a series pop-up with an unreleased book on the current
+     * book's page, a book read in print and on audio, an audiobook with a recorded length, and a
+     * book with no ratings or description.
+     */
+    private fun captureDetailVariants(first: Book?) {
+        val state = repository.state.value
+        val year = java.time.Year.now().value
+        // The pop-up starts on the book's entry, which can be a stand-in that keeps Hardcover's ID, else on the first book.
+        fun start(book: Book, entries: List<SeriesEntry>) = entries[entries.startIndex(book)]
+        captureShelfBook("private-14-series", "Private series pop-up", first, { state.shownSeries(it)?.let { shown -> shown.all.size == 1 && shown.opens } == true }) { book ->
+            compose.onNodeWithTag("detail-series").remoteSelect()
+            val shown = state.shownSeries(book)!!
+            hasTestTag("series-book-${start(book, shown.listings.getValue(shown.membership.seriesId)).id}")
+        }
+        captureShelfBook("private-15-series-list", "Private series list", first, { (state.shownSeries(it)?.all?.size ?: 0) > 1 }) { book ->
+            compose.onNodeWithTag("detail-series").remoteSelect()
+            hasTestTag("series-row-${state.shownSeries(book)!!.membership.seriesId}")
+        }
+        // The pop-up opens on its starting book's page, so the unreleased book must share it.
+        val pageSize = seriesPageSize(fontScale.floatValue)
+        fun unreleased(book: Book) = state.shownSeries(book)?.let { shown ->
+            shown.all.filter { shown.opens(it.seriesId) }.firstNotNullOfOrNull { membership ->
+                val books = shown.listings[membership.seriesId].orEmpty()
+                val page = books.startIndex(book) / pageSize
+                books.withIndex().firstOrNull { (index, entry) -> (entry.releaseYear ?: 0) > year && index / pageSize == page }?.let { membership.seriesId to it.value.id }
+            }?.takeIf { shown.opens }
+        }
+        captureShelfBook("private-16-series-unreleased", "Private series pop-up · unreleased book", first, { unreleased(it) != null }) { book ->
+            val (seriesId, entry) = unreleased(book)!!
+            compose.onNodeWithTag("detail-series").remoteSelect()
+            if (state.shownSeries(book)!!.all.size > 1) compose.onNodeWithTag("series-row-$seriesId").remoteSelect()
+            hasTestTag("series-book-$entry")
+        }
+        captureShelfBook("private-17-print-and-audio-details", "Private details · print and audio", first, { it.formatParts.size > 1 }) { hasTestTag("detail-fact-Format") }
+        captureShelfBook("private-18-audiobook-details", "Private details · audiobook length", first, { it.formatLabel == "Audiobook" && (it.audioSeconds ?: 0) > 0 }) { hasTestTag("detail-fact-Length") }
+        captureShelfBook("private-19-no-ratings-details", "Private details · no ratings or description", first,
+            { it.personalRating == null && it.communityRating == null && it.description.isNullOrBlank() }) { hasText("Back to shelf") }
+    }
+
+    /**
+     * Opens the details of the first shelf book that `matches`, moving to it with the D-pad because
+     * the row composes only visible covers, and captures the screen `show` opens there. A snapshot
+     * with no such book captures the shelf labeled unavailable, as the empty states do, so the
+     * sequence stays complete. Back then closes any dialog and the details.
+     */
+    private fun captureShelfBook(name: String, label: String, first: Book?, matches: (Book) -> Boolean, show: (Book) -> SemanticsMatcher) {
         val state = repository.state.value
         val shelf = LibraryRules.select(state.books, state.preferences)
-        val index = shelf.indexOfFirst { state.seriesOf(it)?.books.orEmpty().size > 1 }
+        val index = shelf.indexOfFirst(matches)
         if (first == null || index < 0) {
-            capture("private-14-series", "Private series unavailable · no shelf book in a series", shelfMatcher(first))
+            capture(name, "$label unavailable · no such shelf book", shelfMatcher(first))
             return
         }
         focusShelf(first)
@@ -194,15 +239,15 @@ internal class PrivateLibraryReview(
         compose.onNode(hasContentDescription(description(shelf[index])) and isFocused()).assertExists()
         device.pressDPadCenter()
         compose.waitForIdle()
-        compose.onNodeWithTag("detail-series").remoteSelect()
-        capture("private-14-series", "Private series pop-up", hasTestTag("series-book-${shelf[index].id}"))
-        device.pressBack()
-        compose.waitForIdle()
-        compose.onNodeWithText("Back to shelf").remoteSelect()
-    }
-
-    private fun assertSourceStatus(destination: Destination) {
-        repository.state.value.socialErrors[destination]?.let { compose.onNodeWithText(it, substring = true).assertIsDisplayed() }
+        capture(name, label, show(shelf[index]))
+        // Back closes one layer at a time; the deepest is a series pop-up opened from the list, over the list, over details.
+        var presses = 0
+        while (compose.onAllNodesWithText("Back to shelf").fetchSemanticsNodes().isNotEmpty()) {
+            check(presses++ < 3) { "Back did not close the details" }
+            device.pressBack()
+            compose.waitForIdle()
+        }
+        awaitShelf(first)
     }
 
     private fun assertSpoilersHidden(reviews: List<Review?>) {
@@ -222,7 +267,7 @@ internal class PrivateLibraryReview(
         if (book != null) compose.onAllNodesWithContentDescription(description(book)).onFirst().focus()
     }
 
-    private fun shelfMatcher(book: Book?) = book?.let { hasContentDescription(description(it)) } ?: hasText("No books in this collection")
+    private fun shelfMatcher(book: Book?) = book?.let { hasContentDescription(description(it)) } ?: hasText(repository.state.value.emptyShelfTitle(null))
     private fun description(book: Book) = "${book.title}, ${book.author}. Open details"
 
     private fun updatePresentation(appearance: Appearance, scale: Float) {
@@ -239,6 +284,8 @@ private data class PrivateReviewFixture(
     val schemaVersion: Int,
     val preparedAt: Long,
     val owner: Reader,
+    /** The account's profile, for the drawer's photo and name; fixtures prepared before it was saved have none. */
+    val profile: Reader? = null,
     val preferences: Preferences,
     val books: List<Book>,
     val series: List<SeriesInfo>,
@@ -251,13 +298,18 @@ private class PrivateFixtureRepository(fixture: PrivateReviewFixture) : LibraryR
     override val state = MutableStateFlow(LibraryState(
         books = fixture.books,
         social = fixture.social,
-        socialErrors = privateSocialErrors(fixture.warnings),
+        socialFailures = privateSocialFailures(fixture.warnings),
+        socialLoadFailed = fixture.warnings.any { warning ->
+            val (dataset, kind) = warning.split(':').let { it[0] to it.getOrNull(1) }
+            SourceFailure.failsSocialLoad(dataset, SourceFailure.Kind.entries.firstOrNull { it.name == kind })
+        },
         snapshots = listOf(SourceSnapshot(Source.HARDCOVER, fixture.owner.id.toString(), fixture.books, fixture.preparedAt, fixture.series)),
         series = fixture.series.associateBy { it.id },
-        configurations = listOf(SourceConfiguration(Source.HARDCOVER, fixture.owner.id.toString(), username = fixture.owner.username, requiresVerification = true)),
+        configurations = listOf(SourceConfiguration(Source.HARDCOVER, fixture.owner.id.toString(), username = fixture.owner.username, requiresVerification = true,
+            profile = fixture.profile?.takeIf { it.id == fixture.owner.id })),
         preferences = fixture.preferences.validated().copy(
             appearance = Appearance.DARK,
-            enabledViews = Destination.entries.filter { it != Destination.SETTINGS }.toSet(),
+            enabledViews = BROWSING_VIEWS.toSet(),
         ),
         sample = false,
         isLoading = false,
@@ -271,7 +323,6 @@ private class PrivateFixtureRepository(fixture: PrivateReviewFixture) : LibraryR
     override suspend fun connectCwa(server: String, username: String, password: String) = error("Private review cannot connect accounts")
     override suspend fun setSourceEnabled(source: Source, enabled: Boolean) = Unit
     override suspend fun disconnect(source: Source) = Unit
-    override fun clearMessage() { state.value = state.value.copy(message = null) }
 }
 
 /** Translate only known status codes; never render arbitrary host diagnostic text in the app. */
@@ -300,16 +351,9 @@ private fun privateWarning(warning: String): String? {
     return "$label unavailable: $reason."
 }
 
-private fun privateSocialErrors(warnings: List<String>): Map<Destination, String> {
-    val dependencies = mapOf(
-        Destination.FOLLOWING to setOf("activities"),
-        // The owner's rated books count as synced only with their Ignored shelf.
-        Destination.COMPARISON to setOf("following", "ownBooks", "ignoredBooks", "readerBooks"),
-        Destination.SHARED to setOf("following", "ownBooks", "ignoredBooks", "readerBooks"),
-        Destination.FRIENDS_PICKS to setOf("following", "activities", "ownBooks", "ignoredBooks", "readerBooks", "pickReaderBooks"),
-    )
-    return dependencies.mapNotNull { (destination, datasets) ->
-        val issues = warnings.filter { it.substringBefore(':') in datasets }.mapNotNull(::privateWarning).distinct()
-        if (issues.isEmpty()) null else destination to (issues.joinToString(" ") + " Prepare a new host snapshot to retry.")
-    }.toMap()
+/** The social warnings Settings → Sources shows, as the app shows failed social datasets there. */
+private fun privateSocialFailures(warnings: List<String>): List<String> {
+    val datasets = setOf("following", "activities", "ownBooks", "ignoredBooks", "readerBooks", "pickReaderBooks")
+    val issues = warnings.filter { it.substringBefore(':') in datasets }.mapNotNull(::privateWarning).distinct()
+    return if (issues.isEmpty()) emptyList() else listOf(issues.joinToString(" ") + " Prepare a new host snapshot to retry.")
 }

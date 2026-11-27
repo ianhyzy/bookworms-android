@@ -1,5 +1,7 @@
 package gay.ian.bookworms.data.network
 
+import gay.ian.bookworms.domain.SeriesInfo
+import gay.ian.bookworms.domain.SeriesMembership
 import gay.ian.bookworms.domain.SourceFailure
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.*
@@ -255,6 +257,14 @@ class HardcoverClientTest {
         assertNull(book.finishedDates)
         assertFalse(body()["query"]!!.jsonPrimitive.content.contains("finished_reads"))
     }
+    @Test fun `a community rating of 0 means nobody has rated the book`() = runBlocking {
+        owner()
+        enqueue("""{"user_books":[{"id":1,"status_id":3,"book":{"id":42,"title":"Unrated","rating":0,"ratings_count":0}},
+          {"id":2,"status_id":3,"book":{"id":43,"title":"Rated","rating":3.6,"ratings_count":12}}]}""")
+        val books = client.library(token).associateBy { it.id }
+        assertNull(books.getValue(42).communityRating)
+        assertEquals(3.6, books.getValue(43).communityRating!!, 0.0)
+    }
     @Test fun `library reads audio length, current reads, and featured series from one fixed document`() = runBlocking {
         owner()
         enqueue("""{"user_books":[
@@ -271,18 +281,18 @@ class HardcoverClientTest {
         assertEquals(0.845, reading.progress!!, 0.0001)
         assertEquals("2026-09-22", reading.startedDate)
         assertEquals(44550, reading.audioSeconds)
-        assertEquals("743 minutes", reading.lengthLabel)
-        assertEquals(9007199254740991L to 2.5, reading.seriesId to reading.seriesPosition)
-        assertEquals("A Fictional Cycle", reading.seriesName)
+        assertEquals("12 hr, 22 min", reading.lengthLabel)
+        // A series without a name can't be labeled, so it is left out.
+        assertEquals(listOf(SeriesMembership(9007199254740991L, "A Fictional Cycle", 2.5, featured = true)), reading.seriesMemberships)
         val finished = books.getValue(43)
         assertFalse(finished.isReading)
-        assertNull(finished.progress); assertNull(finished.startedDate); assertNull(finished.seriesId)
+        assertNull(finished.progress); assertNull(finished.startedDate); assertTrue(finished.seriesMemberships.isEmpty())
         server.takeRequest()
         val query = Json.parseToJsonElement(server.takeRequest().body.readUtf8()).jsonObject["query"]!!.jsonPrimitive.content
-        assertTrue(query.contains("current_read: user_book_reads") && query.contains("audio_seconds") && query.contains("book_series { featured position series { id name books_count primary_books_count } }"))
+        assertTrue(query.contains("current_read: user_book_reads") && query.contains("audio_seconds") && query.contains("book_series { featured position compilation series { id name books_count primary_books_count } }"))
         assertFalse(query.contains("mutation"))
     }
-    @Test fun `details name a book's shortest series, featured first on a tie`() = runBlocking {
+    @Test fun `library keeps every series a book belongs to, and details name the shortest`() = runBlocking {
         owner()
         enqueue("""{"user_books":[
           {"id":1,"status_id":3,"book":{"id":42,"title":"In three series","book_series":[
@@ -290,13 +300,15 @@ class HardcoverClientTest {
             {"featured":false,"position":2,"series":{"id":2,"name":"A Fictional Trio","books_count":5,"primary_books_count":3}},
             {"featured":false,"position":1,"series":{"id":3,"name":"A Fictional Pair","books_count":3,"primary_books_count":0}}]}},
           {"id":2,"status_id":3,"book":{"id":43,"title":"Tied","book_series":[
-            {"featured":false,"position":1,"series":{"id":4,"name":"Another Trio","primary_books_count":3}},
+            {"featured":false,"position":1,"compilation":true,"series":{"id":4,"name":"An Omnibus Trio","primary_books_count":3}},
             {"featured":true,"position":2,"series":{"id":5,"name":"Featured Trio","primary_books_count":3}}]}}
         ]}""")
         val books = client.library(token).associateBy { it.id }
-        // The pair has no primary count, so its total of 3 ties the trio's 3; neither is featured, so the name decides.
-        assertEquals(Triple(3L, "A Fictional Pair", 3), books.getValue(42).let { Triple(it.seriesId, it.seriesName, it.seriesSize) })
-        assertEquals(5L to 2.0, books.getValue(43).let { it.seriesId to it.seriesPosition })
+        assertEquals(listOf(1L to 40, 2L to 3, 3L to null), books.getValue(42).seriesMemberships.map { it.seriesId to it.size })
+        // As on tvOS, a primary count of 0 leaves the pair's size unknown rather than falling back to its total.
+        assertEquals(2L, SeriesMembership.shortest(books.getValue(42).seriesMemberships)?.seriesId)
+        assertEquals(5L to 2.0, SeriesMembership.shortest(books.getValue(43).seriesMemberships)?.let { it.seriesId to it.position })
+        assertEquals(listOf(true, false), books.getValue(43).seriesMemberships.map { it.compilation })
     }
     @Test fun `another reader's current read is never kept`() = runBlocking {
         enqueue("""{"user_books":[{"id":1,"rating":4,"status_id":2,"book":{"id":42,"title":"A Book"},"current_read":[{"progress":50}]}]}""")
@@ -339,14 +351,24 @@ class HardcoverClientTest {
     @Test fun `series load in sorted batches of fifty with a fixed document`() = runBlocking {
         enqueue("""{"series":[{"id":1,"name":"One","book_series":[]}]}""")
         enqueue("""{"series":[{"id":51,"name":"Fifty-one","book_series":[]}]}""")
-        assertEquals(listOf(1L, 51L), client.series(token, (51L downTo 1L).toSet()).map { it.id })
+        assertEquals(listOf(1L, 51L), client.series(token, (51L downTo 1L).toSet(), previous = null).map { it.id })
         val first = Json.parseToJsonElement(server.takeRequest().body.readUtf8()).jsonObject
         val second = Json.parseToJsonElement(server.takeRequest().body.readUtf8()).jsonObject
         assertEquals((1..50).toList(), first["variables"]!!.jsonObject["ids"]!!.jsonArray.map { it.jsonPrimitive.int })
         assertEquals(listOf(51), second["variables"]!!.jsonObject["ids"]!!.jsonArray.map { it.jsonPrimitive.int })
         assertTrue(first["query"]!!.jsonPrimitive.content.startsWith("query ShelfSeries"))
-        assertTrue(client.series(token, emptySet()).isEmpty())
+        assertTrue(client.series(token, emptySet(), previous = null).isEmpty())
         assertEquals(2, server.requestCount)
+    }
+    @Test fun `a failed later series batch keeps the fetched batches and the previous copies of the rest`() = runBlocking {
+        enqueue("""{"series":[{"id":1,"name":"One","book_series":[]}]}""")
+        server.enqueue(MockResponse().setResponseCode(403))
+        val previous = listOf(SeriesInfo(1, "Old one", emptyList()), SeriesInfo(51, "Old fifty-one", emptyList()), SeriesInfo(99, "Not requested", emptyList()))
+        assertEquals(listOf("One", "Old fifty-one"), client.series(token, (1L..51L).toSet(), previous).map { it.name })
+        // A failed first batch fails the call, so the caller keeps its previous series.
+        server.enqueue(MockResponse().setResponseCode(403))
+        assertThrows(SourceFailure::class.java) { runBlocking { client.series(token, setOf(1L), previous) } }
+        Unit
     }
     @Test fun `covers prefer sharp portrait images and reject photos and square art`() {
         // The edition wins unless the default image is clearly taller.
@@ -539,6 +561,27 @@ class HardcoverClientTest {
         assertEquals(30_000, cleanReview("x".repeat(40_000))!!.length)
         // An escaped entity decodes once, so it stays literal text.
         assertEquals("Write &lt;b&gt; for bold & more", cleanReview("Write &amp;lt;b&amp;gt; for bold &amp; more"))
+    }
+    @Test fun `a request Hardcover doesn't answer in time fails as a timeout with tvOS's sentence`() = runBlocking {
+        server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE))
+        val impatient = HardcoverClient(transport.newBuilder().readTimeout(java.time.Duration.ofMillis(200)).build(),
+            endpoint = endpoint(), pacingMillis = 0, retryDelaysMillis = emptyList())
+        try { impatient.verify(token); fail("Expected a timeout") } catch (failure: SourceFailure) {
+            assertEquals(SourceFailure.Kind.TIMEOUT, failure.kind)
+            assertEquals("Hardcover did not respond in time. Check your network and try again.", failure.message)
+        }
+        assertEquals(SourceFailure.Kind.NETWORK, HardcoverClient.unreachable(java.io.IOException("reset")).kind)
+    }
+    @Test fun `a rejected login and a missing permission read as on tvOS`() = runBlocking {
+        server.enqueue(MockResponse().setResponseCode(401))
+        try { client.verify(token); fail("Expected a rejection") } catch (failure: SourceFailure) {
+            assertEquals("The Hardcover login is invalid or expired.", failure.message)
+        }
+        server.enqueue(MockResponse().setHeader("Content-Type", "application/json").setBody("""{"errors":[{"message":"field 'me' not found in type: 'query_root'"}]}"""))
+        try { client.verify(token); fail("Expected a denial") } catch (failure: SourceFailure) {
+            assertEquals(SourceFailure.Kind.PERMISSION, failure.kind)
+            assertEquals("Hardcover didn't give Bookworms permission to read your library. Disconnect Hardcover, then connect it again to allow it.", failure.message)
+        }
     }
     @Test fun `redirect cannot send Hardcover authorization to another server`() = runBlocking {
         server.enqueue(MockResponse().setResponseCode(307).setHeader("Location", "https://elsewhere.invalid/graphql"))

@@ -31,10 +31,12 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.toggleableState
 import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.platform.testTag
 import androidx.compose.foundation.ScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Remove
+import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.Canvas
@@ -109,7 +111,7 @@ internal fun SettingsScreen(state: LibraryState, model: BookwormsViewModel, busy
                     CountCard("Comparison limit", "Books per reader in Compare Shelves and Book Club. Choose the reader and order on each view.", prefs.comparisonCount) { value -> model.preferences { it.copy(comparisonCount = value) } }
                 }
                 SettingsSection.SHELF -> Columns({
-                    SettingLabel("Collection", "Choose which books appear. Default and All books lead with up to ${LibraryRules.READING_LIMIT} current reads; Default then shows read books.")
+                    SettingLabel("Collection", "Choose which books appear. Read Books and All books lead with up to ${LibraryRules.READING_LIMIT} current reads; Read Books then shows read books.")
                     // Only CWA marks books owned, so Owned is offered only when it would show something or is already chosen.
                     val owned = remember(state.books) { state.books.any { it.isOwned } }
                     val collections = gay.ian.bookworms.domain.Collection.entries.filter { it != gay.ian.bookworms.domain.Collection.OWNED || owned || prefs.collection == it }
@@ -133,12 +135,20 @@ internal fun SettingsScreen(state: LibraryState, model: BookwormsViewModel, busy
                         if (OFFERS_CWA) SourcePanel(Source.CWA, state, busy, model, onConnect) { disconnect = it }
                     }
                     // Unavailable while no enabled source has a working login, such as after Hardcover rejects it.
-                    Button(onClick = model::refresh, enabled = !state.isRefreshing && !busy && state.canSync) {
-                        if (state.isRefreshing) BusyIndicator() else Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(20.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text(if (state.isRefreshing) "Syncing…" else "Sync now")
+                    // A sync in progress leaves it enabled and ignores presses, so focus stays on the button
+                    // the reader pressed; the spinner beside it shows the sync, as on tvOS.
+                    Row(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Button(onClick = { if (!state.isRefreshing && !busy) model.refresh() }, enabled = state.canSync,
+                            modifier = Modifier.testTag("sync-now").semantics { if (state.isRefreshing) stateDescription = "Syncing" }) {
+                            Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(20.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text("Sync now")
+                        }
+                        if (state.isRefreshing) BusyIndicator(24.dp)
                     }
-                    Note("${state.snapshots.sumOf { it.books.size }} source books stored locally · No cloud synchronization")
+                    // Sync results wait here rather than in a dialog. The Hardcover status above already
+                    // explains a rejected login.
+                    state.message?.takeIf { !state.hardcoverNeedsReconnect }?.let { Note(it) }
                 }
                 SettingsSection.GENERAL -> Columns({
                     SettingLabel("Appearance", "Follow the system or choose a color scheme.")
@@ -164,11 +174,12 @@ private fun SourcePanel(source: Source, state: LibraryState, busy: Boolean, mode
     val config = state.configurations.firstOrNull { it.source == source }
     SettingsPanel {
         Text(source.label(), style = MaterialTheme.typography.titleMedium)
-        Note(config?.let { "${it.username.ifBlank { it.accountId }}${if (it.requiresVerification) " · Account verification required" else ""}" } ?: "Not connected")
+        config?.let { Note(it.username.ifBlank { it.accountId }) }
         // Sync marks a login Hardcover rejected as needing verification; the saved login stays until a new link replaces it.
         if (source == Source.HARDCOVER && config?.requiresVerification == true) {
-            Text("Your Hardcover login expired or needs to be confirmed. Select Reconnect Hardcover to resume syncing.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary)
-        }
+            Text(SourceFailure.REJECTED_HARDCOVER_LOGIN, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary)
+        // A rejected login fails social syncs too; the status above covers both.
+        } else if (source == Source.HARDCOVER && state.socialFailures.isNotEmpty()) Note(state.socialFailures.joinToString(" "))
         if (config != null) ToggleRow("Enabled", config.enabled, enabled = !busy) { model.enable(source, !config.enabled) }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             if (source == Source.HARDCOVER) {
@@ -351,32 +362,30 @@ internal fun NativeTextField(label: String, value: String, change: (String) -> U
     }
 }
 
+/**
+ * Picks the reader Compare Shelves and Book Club show: Random reader, as on the Apple TV, then each
+ * followed reader. The views offer it only while the reader follows someone, but a sync can empty
+ * the list while it is open; Random reader then does nothing.
+ */
 @Composable
 internal fun ReaderDialog(state: LibraryState, model: BookwormsViewModel, artwork: ArtworkRepository, dismiss: () -> Unit) {
     val initialFocus = remember { FocusRequester() }
     val readers = state.social?.following.orEmpty()
+    fun choose(reader: Reader) { model.preferences { it.copy(readerId = reader.id) }; dismiss() }
     TvDialog(dismiss) {
         Text("Choose a followed reader", style = MaterialTheme.typography.headlineSmall)
-        if (readers.isEmpty()) {
-            val configuration = state.configurations.firstOrNull { it.source == Source.HARDCOVER }
-            val errors = listOfNotNull(state.socialErrors[Destination.COMPARISON], state.socialErrors[Destination.SHARED]).distinct()
-            val status = when {
-                state.isRefreshing -> "Loading readers you follow…"
-                errors.isNotEmpty() -> errors.joinToString(" ")
-                configuration == null -> "Connect Hardcover and refresh to load readers you follow."
-                !configuration.enabled -> "Enable Hardcover in Settings → Sources to load readers you follow."
-                configuration.requiresVerification -> "Select Reconnect Hardcover in Settings → Sources to load readers you follow."
-                state.social?.followingSyncedAt?.let { it > 0 } == true -> "No followed readers are available. Follow a reader on Hardcover, then refresh."
-                else -> "Refresh to load readers you follow."
-            }
-            Text(status, style = MaterialTheme.typography.bodyLarge, color = if (errors.isNotEmpty() && !state.isRefreshing) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
+        Button(onClick = { state.randomReader()?.let(::choose) },
+            scale = ButtonDefaults.scale(focusedScale = 1f), modifier = Modifier.fillMaxWidth().focusRequester(initialFocus)) {
+            Icon(Icons.Default.Shuffle, contentDescription = null, modifier = Modifier.size(20.dp))
+            Spacer(Modifier.width(10.dp))
+            Text("Random reader")
         }
-        readers.forEachIndexed { index, reader ->
-            Button(onClick = { model.preferences { it.copy(readerId = reader.id) }; dismiss() }, scale = ButtonDefaults.scale(focusedScale = 1f), modifier = Modifier.fillMaxWidth().then(if (index == 0) Modifier.focusRequester(initialFocus) else Modifier)) {
+        readers.forEach { reader ->
+            Button(onClick = { choose(reader) }, scale = ButtonDefaults.scale(focusedScale = 1f), modifier = Modifier.fillMaxWidth()) {
                 ReaderLabel("${reader.name} · @${reader.username}${if (reader.id == state.preferences.readerId) " ✓" else ""}", reader, state, artwork, MaterialTheme.typography.labelLarge)
             }
         }
-        Button(onClick = dismiss, modifier = if (readers.isEmpty()) Modifier.focusRequester(initialFocus) else Modifier) { Text("Cancel") }
+        Button(onClick = dismiss) { Text("Cancel") }
     }
     LaunchedEffect(Unit) { initialFocus.requestFocus() }
 }

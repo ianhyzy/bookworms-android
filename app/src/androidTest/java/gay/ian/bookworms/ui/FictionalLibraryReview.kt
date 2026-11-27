@@ -12,6 +12,7 @@ import androidx.compose.ui.unit.Density
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.UiDevice
 import gay.ian.bookworms.domain.*
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.MutableStateFlow
 import java.io.File
 
@@ -23,20 +24,25 @@ internal class FictionalLibraryReview(
     private val repository = ReviewFixtureRepository()
     /** A plain generated cover for the owner's current read, so its progress overlay shows; other books use substitute art. */
     private var progressCover: String? = null
+    /** A plain generated photo for the signed-in reader's saved profile, which the drawer keeps after a rejected login. */
+    private var ownerPhoto: String? = null
     private val artwork = object : ArtworkRepository {
         override suspend fun prepare(books: List<Book>, configurations: List<SourceConfiguration>) = Unit
-        override fun cachedPath(book: Book, configurations: List<SourceConfiguration>): String? = progressCover?.takeIf { book.isReading }
+        override fun cachedPath(book: Book, configurations: List<SourceConfiguration>): String? =
+            progressCover?.takeIf { book.isReading } ?: ownerPhoto?.takeIf { book.coverUrl == OWNER.avatarUrl }
         override suspend fun invalidate(source: Source) = Unit
     }
     private val fontScale = mutableFloatStateOf(1f)
+    /** A fictional device-link service that never approves its code, so the sign-in card stays on it. */
+    private val link = object : HardcoverLinkGateway {
+        override suspend fun requestCode() = LinkCode("fictional-device-code", "BOOK-WORM", 5)
+        override suspend fun poll(deviceCode: String): LinkPoll = awaitCancellation()
+    }
 
     fun capture() {
         startCaptures(InstrumentationRegistry.getArguments().getString("uiReviewRunId"), "Bookworms fictional fixture review")
-        progressCover = File(compose.activity.cacheDir, "ui-review-current-read.png").also { file ->
-            val image = Bitmap.createBitmap(400, 600, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.rgb(62, 92, 112)) }
-            file.outputStream().use { image.compress(Bitmap.CompressFormat.PNG, 100, it) }
-            image.recycle()
-        }.absolutePath
+        progressCover = plainImage("ui-review-current-read.png", 400, 600, Color.rgb(62, 92, 112))
+        ownerPhoto = plainImage("ui-review-owner-photo.png", 200, 200, Color.rgb(176, 112, 74))
         compose.setContent {
             // Stable frames still exercise the production disabled-animation behavior.
             val density = LocalDensity.current
@@ -44,7 +50,7 @@ internal class FictionalLibraryReview(
                 LocalAccessibilityPreferences provides AccessibilityPreferences(talkBack = false, animations = false),
                 LocalDensity provides Density(density.density, fontScale.floatValue),
             ) {
-                BookwormsApp(repository, artwork)
+                BookwormsApp(repository, artwork, link)
             }
         }
         compose.waitUntil { compose.onAllNodesWithContentDescription(FIRST_BOOK).fetchSemanticsNodes().isNotEmpty() }
@@ -73,11 +79,12 @@ internal class FictionalLibraryReview(
         device.pressBack()
         compose.waitForIdle()
         compose.onNodeWithText("Back to shelf").remoteSelect()
+        captureDetailVariants()
 
         destination("Feed")
-        compose.onNodeWithText("Reveal spoilers").focus()
-        capture("04-feed", hasText("This review contains spoilers."))
-        compose.onNodeWithText("Reveal spoilers").remoteSelect()
+        compose.onNodeWithText("Reveal review").focus()
+        capture("04-feed", hasText("Review contains spoilers"))
+        compose.onNodeWithText("Reveal review").remoteSelect()
         capture("05-spoiler-review", hasText(SPOILER_REVIEW))
         device.pressBack()
         compose.waitForIdle()
@@ -110,11 +117,14 @@ internal class FictionalLibraryReview(
         compose.onNodeWithText("Connect Hardcover").focus()
         capture("10-settings-sources", hasText("Hardcover"))
         compose.onNodeWithText("Connect Hardcover").remoteSelect()
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("BOOK-WORM").fetchSemanticsNodes().isNotEmpty() }
+        capture("40-hardcover-link", hasText("BOOK-WORM"))
+        useAccessToken()
         capture("11-hardcover-qr", hasTestTag("hardcover-create-help"))
         compose.onNodeWithContentDescription("QR code: open hardcover.app/account/api on your phone").assertIsDisplayed()
         compose.onNodeWithText("Enter token").remoteSelect()
         capture("12-hardcover-entry", hasTestTag("hardcover-phone-help"))
-        compose.onNodeWithText("Cancel").remoteSelect()
+        closeSignIn()
         settingsTab("Shelf")
         capture("14-settings-shelf", hasText("Books shown"))
         settingsTab("Views")
@@ -150,8 +160,79 @@ internal class FictionalLibraryReview(
             repository.state.value = repository.state.value.let { it.copy(preferences = it.preferences.copy(progressStyle = ProgressStyle.VERTICAL)) }
         }
 
+        captureSyncStates()
         captureLargeTextScreens()
         finishCaptures("fictional")
+    }
+
+    /** Writes a plain image of `color` to the cache, for fixture artwork; returns its path. */
+    private fun plainImage(name: String, width: Int, height: Int, color: Int) = File(compose.activity.cacheDir, name).also { file ->
+        val image = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888).apply { eraseColor(color) }
+        file.outputStream().use { image.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        image.recycle()
+    }.absolutePath
+
+    /**
+     * A Hardcover login that needs reconnecting, with its saved profile: the drawer with its mark
+     * and Settings → Sources. Then a feed that failed to load and an empty Following list, on Feed
+     * and Compare Shelves. Starts and ends on My Shelf with the drawer closed, because the drawer
+     * takes a new mark only while closed.
+     */
+    private fun captureSyncStates() {
+        val previous = repository.state.value
+        try {
+            compose.runOnIdle {
+                repository.state.value = previous.copy(sample = false, configurations = listOf(
+                    SourceConfiguration(Source.HARDCOVER, OWNER.id.toString(), username = OWNER.username, requiresVerification = true, profile = OWNER)))
+            }
+            compose.waitForIdle()
+            compose.onNodeWithContentDescription("Settings").focus()
+            capture("36-reconnect-drawer", hasTestTag("drawer-header"))
+            destination("Settings")
+            settingsTab("Sources")
+            capture("37-reconnect-sources", hasText("The Hardcover login is invalid or expired."))
+            destination("My Shelf")
+            compose.onNodeWithContentDescription(FIRST_BOOK).focus()
+
+            compose.runOnIdle {
+                repository.state.value = previous.copy(social = SocialSnapshot(OWNER.id.toString(), followingSyncedAt = 1), socialLoadFailed = true,
+                    socialFailures = listOf("Hardcover could not refresh. Check the connection; previously saved books remain available."))
+            }
+            destination("Feed")
+            capture("38-feed-failed", hasText("Activity from people you follow couldn't load. Try again later."))
+            destination("Compare Shelves")
+            capture("39-compare-no-readers", hasText("Follow readers on Hardcover to compare your books with theirs."))
+        } finally {
+            compose.runOnIdle { repository.state.value = previous }
+            compose.waitForIdle()
+        }
+        destination("My Shelf")
+        compose.onNodeWithContentDescription(FIRST_BOOK).focus()
+    }
+
+    /**
+     * Details of a book read in print and on audio in two series, with its series list; of the
+     * current audiobook with its listening time; and of a book with no ratings or description.
+     * 29-series-popup already shows an unreleased book.
+     */
+    private fun captureDetailVariants() {
+        compose.onNodeWithContentDescription(PRINT_AND_AUDIO).remoteSelect()
+        capture("32-print-and-audio-details", hasTestTag("detail-fact-Format"))
+        compose.onNodeWithTag("detail-series").remoteSelect()
+        capture("33-series-list", hasTestTag("series-row-$GUIDES"))
+        device.pressBack()
+        compose.waitForIdle()
+        compose.onNodeWithText("Back to shelf").remoteSelect()
+
+        compose.onNodeWithContentDescription(CURRENT_READ).remoteSelect()
+        capture("34-audiobook-details", hasText("Length: 12 hr, 22 min"))
+        compose.onNodeWithText("Back to shelf").remoteSelect()
+
+        compose.onNodeWithContentDescription(UNRATED).remoteSelect()
+        compose.onNodeWithTag("rating-summary").assertDoesNotExist()
+        compose.onNodeWithText("About this book").assertDoesNotExist()
+        capture("35-no-ratings-details", hasTestTag("community-reviews"))
+        compose.onNodeWithText("Back to shelf").remoteSelect()
     }
 
     private fun captureLargeTextScreens() {
@@ -180,10 +261,12 @@ internal class FictionalLibraryReview(
             // Enlarged text scrolls the panel heading away; the focused Connect Hardcover button stays visible.
             capture("25-large-text-settings", hasText("Connect Hardcover") and isFocused())
             compose.onNodeWithText("Connect Hardcover").remoteSelect()
+            compose.waitUntil(5_000) { compose.onAllNodesWithText("BOOK-WORM").fetchSemanticsNodes().isNotEmpty() }
+            useAccessToken()
             assertTextScale("Enter token", 1.5f)
             compose.onNodeWithContentDescription("QR code: open hardcover.app/account/api on your phone").assertIsDisplayed()
             capture("26-large-text-hardcover-qr", hasTestTag("hardcover-create-help"))
-            compose.onNodeWithText("Cancel").remoteSelect()
+            closeSignIn()
         } finally {
             // Scaling is local to this composition; no persistent device setting is changed.
             compose.runOnIdle {
@@ -192,6 +275,22 @@ internal class FictionalLibraryReview(
             }
             compose.waitForIdle()
         }
+    }
+
+    /** Leaves the sign-in card for token entry as a reader does: the button row enters at New code, and Right reaches the token choice. */
+    private fun useAccessToken() {
+        compose.onNodeWithText("New code").focus()
+        device.pressDPadRight(); compose.waitForIdle()
+        compose.onNode(hasText("Use an access token instead") and isFocused()).assertExists()
+        device.pressDPadCenter(); compose.waitForIdle()
+    }
+
+    /** Token entry's Cancel returns to the sign-in card, and Back closes the card. */
+    private fun closeSignIn() {
+        compose.onNodeWithText("Cancel").remoteSelect()
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("BOOK-WORM").fetchSemanticsNodes().isNotEmpty() }
+        device.pressBack(); compose.waitForIdle()
+        compose.onNodeWithText("Sign in to Hardcover").assertDoesNotExist()
     }
 
     /** Moves to a Settings tab with the D-pad: Up reaches the tab row, and focusing a tab selects it. */
@@ -215,6 +314,14 @@ internal class FictionalLibraryReview(
         private const val FIRST_BOOK = "The Orchard at Night, Alex Rowan. Open details"
         /** Sample book 8, the current read that All books pins first. */
         private const val CURRENT_READ = "Winter in the Orchard, Alex Rowan. Open details"
+        /** Sample book 2, which the fixture makes a print and audio read in two series. */
+        private const val PRINT_AND_AUDIO = "A Field Guide to Elsewhere, Morgan Vale. Open details"
+        /** Sample book 3, which the fixture leaves with no ratings or description. */
+        private const val UNRATED = "The Last Lightkeeper, Sam River. Open details"
+        /** The invented signed-in reader whose saved profile the reconnect captures show. */
+        private val OWNER = Reader(7L, "robinash", "Robin Ash", "https://images.test/fictional-owner.jpg")
+        private const val GUIDES = 2L
+        private const val ATLASES = 3L
         private const val SPOILER_REVIEW = "The final chapter reveals why the orchard only blooms at night. A fictional spoiler used for this review."
         private const val MY_REVIEW = "Warm, thoughtful and beautifully paced. The town and its orchard stayed with me long after the last page. This is a fictional review."
     }
@@ -223,16 +330,26 @@ internal class FictionalLibraryReview(
         private val reader = Reader(42L, "morgan", "Morgan")
         private val alex = Reader(43L, "alex", "Alex")
         private val books = SampleLibrary.books.mapIndexed { index, book ->
-            if (index == 0) book.copy(genres = listOf("Fantasy", "Mystery", "Historical fiction", "Adventure", "Literary fiction"), communityRating = 4.23, ratingsCount = 1_240,
-                ratingDistribution = listOf(2, 5, 8, 12, 18, 105, 150, 260, 330, 350)) else book
+            when (index) {
+                0 -> book.copy(genres = listOf("Fantasy", "Mystery", "Historical fiction", "Adventure", "Literary fiction"), communityRating = 4.23, ratingsCount = 1_240,
+                    ratingDistribution = listOf(2, 5, 8, 12, 18, 105, 150, 260, 330, 350))
+                1 -> book.copy(format = "Both", seriesMemberships = listOf(
+                    SeriesMembership(ATLASES, "The Vale Atlases", 3.0, size = 4), SeriesMembership(GUIDES, "The Elsewhere Guides", 1.0, featured = true, size = 2)))
+                2 -> book.copy(personalRating = null, communityRating = null, ratingsCount = null, ratingDistribution = emptyList(), description = null)
+                else -> book
+            }
         }
+        /** Invented series for sample book 2, so details open the list of its series. */
+        private val guides = SeriesInfo(GUIDES, "The Elsewhere Guides", listOf(
+            SeriesInfo.SeriesBook(2, "A Field Guide to Elsewhere", 1.0, 2025), SeriesInfo.SeriesBook(302, "A Pocket Guide to Nowhere", 2.0, 2026)))
+        private val atlases = SeriesInfo(ATLASES, "The Vale Atlases", (1..4).map { SeriesInfo.SeriesBook(if (it == 3) 2L else 310L + it, if (it == 3) "A Field Guide to Elsewhere" else "Vale Atlas $it", it.toDouble(), 2020 + it) })
         /** Followed readers' copies never carry the owner's current-read status. */
         private val theirs = books.map { it.copy(isReading = false, progress = null, startedDate = null) }
         /** A fictional book two followed readers loved and the owner hasn't read, for Friends' Picks. */
         private val pick = Book(201, "The Lantern Archive", "Rae Linden", publicationYear = 2024, pageCount = 336, genres = listOf("Mystery"), communityRating = 4.1, isRead = true)
         override val state = MutableStateFlow(LibraryState(
             books = books,
-            series = mapOf(SampleLibrary.series.id to SampleLibrary.series),
+            series = listOf(SampleLibrary.series, guides, atlases).associateBy { it.id },
             sample = true,
             isLoading = false,
             preferences = Preferences(readerId = reader.id, appearance = Appearance.DARK, welcomeCompleted = true),
@@ -259,6 +376,5 @@ internal class FictionalLibraryReview(
         override suspend fun connectCwa(server: String, username: String, password: String) = error("Capture fixtures never connect accounts")
         override suspend fun setSourceEnabled(source: Source, enabled: Boolean) = Unit
         override suspend fun disconnect(source: Source) = Unit
-        override fun clearMessage() { state.value = state.value.copy(message = null) }
     }
 }

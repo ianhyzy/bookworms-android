@@ -22,8 +22,6 @@ import androidx.compose.ui.unit.dp
 import androidx.tv.material3.MaterialTheme
 import com.google.zxing.qrcode.decoder.ErrorCorrectionLevel
 import com.google.zxing.qrcode.encoder.Encoder
-import gay.ian.bookworms.domain.Book
-import gay.ian.bookworms.domain.Source
 import kotlin.math.floor
 
 /** Hardcover's device-link page, where a reader enters the sign-in code. */
@@ -32,23 +30,17 @@ internal const val HARDCOVER_LINK_PAGE = "https://hardcover.app/link"
 /** Hardcover's page for creating a personal access token. */
 internal const val HARDCOVER_API_PAGE = "https://hardcover.app/account/api"
 
-/** Hardcover's permanent page for a book, which survives slug changes and merges. */
-internal fun hardcoverBookUrl(book: Book) = "https://hardcover.app/id/books/${book.id}"
-
 /** A reader's Hardcover profile, or `null` when `username` cannot be one: 1 to 40 letters, digits, `_`, `.`, or `-`. */
 internal fun hardcoverProfileUrl(username: String?) = username?.takeIf { USERNAME.matches(it) }?.let { "https://hardcover.app/@$it" }
 
 private val USERNAME = Regex("[A-Za-z0-9_.-]{1,40}")
-
-/** Whether `book` has a real Hardcover page: the sample library's IDs are fictional, and CWA IDs aren't Hardcover's. */
-internal fun hasHardcoverPage(book: Book, sample: Boolean) = !sample && Source.HARDCOVER in book.sources
 
 /**
  * A QR code for `url` above a short caption, sized for scanning from a couch. It never takes
  * focus. TalkBack reads `description`.
  */
 @Composable
-internal fun ScanToOpen(url: String, caption: String, description: String, modifier: Modifier = Modifier, size: Dp = 112.dp, captionColor: Color = Color.Unspecified) {
+internal fun ScanToOpen(url: String, caption: String, description: String, modifier: Modifier, size: Dp, captionColor: Color) {
     Column(modifier.width(size), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
         QrCode(url, description, Modifier.size(size))
         Text(caption, style = MaterialTheme.typography.labelMedium, color = captionColor, textAlign = TextAlign.Center, maxLines = 2)

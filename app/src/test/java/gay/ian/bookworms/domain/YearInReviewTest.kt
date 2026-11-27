@@ -43,7 +43,7 @@ class YearInReviewTest {
     }
 
     @Test fun `every book of a series stands alone on the shelf`() {
-        val carl = (1..8).map { book(it.toLong(), "2026-01-%02d".format(it)).copy(seriesId = 7, seriesName = "Dungeon Crawler Carl", seriesPosition = it.toDouble()) }
+        val carl = (1..8).map { book(it.toLong(), "2026-01-%02d".format(it)).copy(seriesMemberships = listOf(SeriesMembership(7, "Dungeon Crawler Carl", it.toDouble()))) }
         val review = YearInReview.all(carl + book(9, "2026-02-01")).single()
         assertEquals((1L..9L).toList(), review.shelf.map { it.id })
     }
@@ -58,6 +58,14 @@ class YearInReviewTest {
         assertEquals(1L, single.longest?.id)
         assertNull("One paged book isn't also the shortest", single.shortest)
         assertNull(single.favorite)
+        val equal = YearInReview.all(listOf(book(1, "2025-01-01", pages = 300), book(2, "2025-02-01", pages = 300))).single()
+        assertEquals(2L, equal.longest?.id)
+        assertNull("Books of one length have no shortest", equal.shortest)
+    }
+
+    @Test fun `the busiest month needs at least two books`() {
+        assertNull(YearInReview.all(listOf(book(1, "2026-01-01"), book(2, "2026-03-01"))).single().busiestMonth)
+        assertEquals(3, YearInReview.all(listOf(book(1, "2026-01-01"), book(2, "2026-03-01"), book(3, "2026-03-09"))).single().busiestMonth)
     }
 
     @Test fun `a reread counts in every year it was finished, labeled with that year's finish`() {
@@ -69,7 +77,7 @@ class YearInReviewTest {
         assertEquals("Its copy carries that year's latest finish", "2026-03-01", current.books.last().finishedDate)
         assertEquals(3, current.reads)
         assertEquals("Months count the book once, at its latest finish", listOf(0, 1, 1), current.monthlyCounts.take(3))
-        assertEquals(2, current.busiestMonth)
+        assertNull("A month needs two books to be the busiest", current.busiestMonth)
         assertEquals("Page totals count the book once", 300, current.pages)
         val earlier = years.last()
         assertEquals("2023-07-04", earlier.books.single().finishedDate)
@@ -95,6 +103,15 @@ class YearInReviewTest {
         )).single()
         assertEquals(listOf("Fantasy", "LGBTQ", "Litrpg"), review.genres.map { it.name })
         assertEquals("Litrpg", book(3, null, genres = listOf("Ciencia ficción", "litrpg")).primaryGenre)
+    }
+
+    @Test fun `Humour reads Humor and a book counts each genre once, ignoring case`() {
+        assertEquals("Dark Humor", displayGenre("dark humour"))
+        val book = book(1, "2026-01-01", genres = listOf("Humour", "Humor", "fantasy", "Fantasy", "Science fiction"))
+        assertEquals(listOf("Humor", "Fantasy", "Science fiction"), book.displayGenres())
+        val review = YearInReview.all(listOf(book, book(2, "2026-01-02", genres = listOf("Humor")))).single()
+        assertEquals(YearInReview.Tally("Humor", 2), review.genres.first())
+        assertTrue(ShelfFilter.Genre("Humor").matches(book(3, null, genres = listOf("Humour"))))
     }
 
     @Test fun `a rating of zero counts as no rating everywhere`() {

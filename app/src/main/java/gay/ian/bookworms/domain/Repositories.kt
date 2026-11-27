@@ -21,7 +21,6 @@ interface LibraryRepository {
     suspend fun connectCwa(server: String, username: String, password: String)
     suspend fun setSourceEnabled(source: Source, enabled: Boolean)
     suspend fun disconnect(source: Source)
-    fun clearMessage()
     /** Prepares covers for the Year in Review year the user chose; `null` selects the most recent year. */
     suspend fun selectReviewYear(year: Int?) = Unit
     /** Prepares covers for the My Shelf filter the user chose, as well as the unfiltered shelf; `null` clears it. */
@@ -32,6 +31,9 @@ interface LibraryRepository {
      */
     suspend fun communityReviews(book: Book): List<CommunityReview> = emptyList()
 }
+/** What details show when [LibraryRepository.communityReviews] fails for a reason other than a missing login, as on tvOS. */
+const val REVIEWS_FAILED = "Hardcover couldn't load reviews. Try again later."
+
 interface CredentialRepository {
     /**
      * The saved secret, or `null` when none is saved. Throws when the vault is unreadable for a
@@ -87,8 +89,12 @@ interface HardcoverGateway {
     suspend fun ignoredBooks(token: String, ownerId: Long): Set<Long>
     /** Community reviews of `bookId`, leaving out readers `ownerId` blocked; a block-list failure fails the request. */
     suspend fun reviews(token: String, bookId: Long, ownerId: Long): List<CommunityReview>
-    /** The series with these IDs and their main books, fetched in batches during a library sync. */
-    suspend fun series(token: String, ids: Set<Long>): List<SeriesInfo>
+    /**
+     * The series with these IDs and their main books, fetched in batches during a library sync.
+     * When a batch fails after earlier ones succeeded, the fetched series come back with
+     * `previous`'s copies of the series still to fetch; a failed first batch throws.
+     */
+    suspend fun series(token: String, ids: Set<Long>, previous: List<SeriesInfo>?): List<SeriesInfo>
 }
 interface CwaGateway {
     suspend fun library(server: String, username: String, password: String): List<Book>
@@ -121,7 +127,7 @@ data class HardcoverLogin(val accessToken: String, val refreshToken: String? = n
         /** Reads [encoded] output; a saved login that cannot be read must be reconnected. */
         fun decode(saved: String): HardcoverLogin = if (!saved.startsWith("{")) HardcoverLogin(saved) else
             runCatching { json.decodeFromString<HardcoverLogin>(saved) }.getOrElse {
-                throw SourceFailure(SourceFailure.Kind.AUTHENTICATION, "Reconnect Hardcover in Settings → Sources.")
+                throw SourceFailure(SourceFailure.Kind.AUTHENTICATION, SourceFailure.REJECTED_HARDCOVER_LOGIN)
             }
     }
 }

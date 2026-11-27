@@ -54,6 +54,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.LocalConfiguration
@@ -306,6 +310,11 @@ fun BookwormsApp(repository: LibraryRepository, artwork: ArtworkRepository, hard
                 BackHandler(enabled = drawer.currentValue == DrawerValue.Open && details == null && credentials == null && !showWelcome) {
                     contentFocus.requestFocus()
                 }
+                // The drawer takes a new profile or reconnect mark only while it is closed, so a sync
+                // never changes the drawer the reader is in.
+                val account = DrawerAccount(state.owner, state.hardcoverNeedsReconnect)
+                var drawerAccount by remember { mutableStateOf(account) }
+                LaunchedEffect(account, drawer.currentValue) { if (drawer.currentValue == DrawerValue.Closed) drawerAccount = account }
                 CompositionLocalProvider(LocalDetailsOrigin provides recordOrigin, LocalDetailsReturn provides detailsOrigin) {
                 ModalNavigationDrawer(
                     drawerState = drawer,
@@ -320,11 +329,13 @@ fun BookwormsApp(repository: LibraryRepository, artwork: ArtworkRepository, hard
                         ) {
                             // The signed-in reader's photo and name head the open drawer; the fixed height keeps the rail from shifting.
                             Box(Modifier.height(40.dp), contentAlignment = Alignment.CenterStart) {
-                                val owner = state.social?.owner
-                                if (drawerValue == DrawerValue.Open && owner != null) ReaderLabel(owner.name, owner, state, artwork, MaterialTheme.typography.titleMedium, Modifier.padding(start = 12.dp))
+                                if (drawerValue == DrawerValue.Open) DrawerHeader(drawerAccount, state, artwork)
                             }
                             (state.preferences.drawerViews + Destination.AMBIENT + Destination.SETTINGS).forEach { target ->
                                 val select = { destinationName = target.name; pendingContentFocus = true }
+                                // Settings leads to Reconnect Hardcover, so it carries the header's mark.
+                                val marked = target == Destination.SETTINGS && drawerAccount.needsReconnect
+                                val mark: (@Composable () -> Unit)? = if (marked && drawerValue == DrawerValue.Open) { { ReconnectMark(20.dp) } } else null
                                 // While a view change prepares, its old view leaves composition; the drawer must not take
                                 // the dropped focus, or it opens until focus moves to the prepared view.
                                 val preparing = Modifier.focusProperties { canFocus = shelfChange == null }
@@ -333,9 +344,10 @@ fun BookwormsApp(repository: LibraryRepository, artwork: ArtworkRepository, hard
                                     // Drawer items have a fixed 48 dp height; a native list item can grow with text.
                                     DenseListItem(
                                         selected = target == destination, onClick = select,
-                                        modifier = preparing.width(if (drawerValue == DrawerValue.Open) (256 * fontScale).dp else 56.dp),
+                                        modifier = preparing.reconnectState(marked).width(if (drawerValue == DrawerValue.Open) (256 * fontScale).dp else 56.dp),
                                         leadingContent = { Icon(target.icon(), contentDescription = target.title(), modifier = Modifier.size(24.dp)) },
                                         headlineContent = { if (drawerValue == DrawerValue.Open) Text(target.title(), maxLines = 1) },
+                                        trailingContent = mark,
                                         shape = ListItemDefaults.shape(shape = CircleShape),
                                         scale = ListItemDefaults.scale(focusedScale = 1f),
                                     )
@@ -343,8 +355,9 @@ fun BookwormsApp(repository: LibraryRepository, artwork: ArtworkRepository, hard
                                     NavigationDrawerItem(
                                         selected = target == destination,
                                         onClick = select,
-                                        modifier = preparing,
+                                        modifier = preparing.reconnectState(marked),
                                         leadingContent = { Icon(target.icon(), contentDescription = target.title()) },
+                                        trailingContent = mark,
                                     ) { Text(target.title(), maxLines = 1, overflow = TextOverflow.Ellipsis) }
                                 }
                             }
@@ -428,13 +441,36 @@ fun BookwormsApp(repository: LibraryRepository, artwork: ArtworkRepository, hard
                     credentials = null
                 }
             }
-            (notice ?: state.message)?.takeIf { !ambient }?.let { message ->
+            // Sync messages wait in Settings → Sources; only the reader's own actions open a dialog.
+            notice?.takeIf { !ambient }?.let { message ->
                 MessageDialog(message, model::dismissMessage)
             }
         }
     }
     }
 }
+
+/** What the open drawer names: the saved Hardcover profile, and whether its login needs reconnecting. */
+private data class DrawerAccount(val owner: Reader?, val needsReconnect: Boolean)
+
+/**
+ * The profile above the drawer's items: the reader's photo and name, with [ReconnectMark] while the
+ * login needs reconnecting. A profile never downloaded shows a person symbol named "Hardcover", as
+ * on tvOS; without a profile or a rejected login there is no header. It takes no focus.
+ */
+@Composable
+private fun DrawerHeader(account: DrawerAccount, state: LibraryState, artwork: ArtworkRepository) {
+    if (account.owner == null && !account.needsReconnect) return
+    val name = account.owner?.name ?: "Hardcover"
+    ReaderLabel(name, account.owner, state, artwork, MaterialTheme.typography.titleMedium,
+        Modifier.padding(start = 12.dp).testTag("drawer-header").clearAndSetSemantics {
+            contentDescription = name
+            if (account.needsReconnect) stateDescription = "Needs reconnecting"
+        }, needsReconnect = account.needsReconnect)
+}
+
+/** TalkBack reads a marked drawer item as, for example, "Settings, Hardcover needs reconnecting". */
+private fun Modifier.reconnectState(marked: Boolean) = if (marked) semantics { stateDescription = "Hardcover needs reconnecting" } else this
 
 /**
  * The ground [BookText] fits House of Leaves' blue to on the browsing views: in the dark appearance

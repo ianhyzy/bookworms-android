@@ -6,6 +6,7 @@ import kotlinx.serialization.builtins.SetSerializer
 import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.encoding.Decoder
 import kotlinx.serialization.encoding.Encoder
+import java.text.NumberFormat
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.time.format.DateTimeParseException
@@ -14,7 +15,7 @@ import kotlin.math.abs
 
 @Serializable enum class Source { HARDCOVER, CWA }
 /**
- * Shelf collections. [READ] is the Default collection: up to [LibraryRules.READING_LIMIT] current reads,
+ * Shelf collections. [READ] is the Read Books collection: up to [LibraryRules.READING_LIMIT] current reads,
  * then read books. It keeps the serialized name `READ` so saved preferences decode.
  */
 @Serializable enum class Collection { READ, OWNED, ALL }
@@ -66,6 +67,7 @@ data class Book(
      */
     val finishedDates: List<String>? = null,
     val personalRating: Double? = null,
+    /** Hardcover's community average, above 0 to 5; `null` when nobody has rated the book. */
     val communityRating: Double? = null,
     val ratingsCount: Int? = null,
     val ratingDistribution: List<Int> = emptyList(),
@@ -85,18 +87,15 @@ data class Book(
     val progress: Double? = null,
     /** The current read's start date, `yyyy-MM-dd`. */
     val startedDate: String? = null,
-    /** The Hardcover ID of the series that details name, [seriesName]. */
-    val seriesId: Long? = null,
-    /** The book's position in [seriesId]; companion works can have fractional positions such as 2.5. */
-    val seriesPosition: Double? = null,
     /**
-     * The name of the series details show: the shortest of the book's Hardcover series, the
-     * featured one first on a tie, as on the Apple apps.
+     * Every Hardcover series the book belongs to, once each in Hardcover's order. Snapshots saved
+     * before memberships were fetched decode it as empty until the next sync.
      */
-    val seriesName: String? = null,
-    /** How many main books [seriesId] has (Hardcover's primary book count, else its total), when known. */
-    val seriesSize: Int? = null,
+    val seriesMemberships: List<SeriesMembership> = emptyList(),
 ) {
+    /** The IDs of [seriesMemberships], which a sync downloads. */
+    val seriesIds: List<Long> get() = seriesMemberships.map { it.seriesId }
+
     /** The reading format's display name. Hardcover records Read, Listened, Both, or Ebook. */
     val formatLabel: String? get() = when (format?.lowercase()) {
         null -> null
@@ -110,9 +109,12 @@ data class Book(
     /** Each format the book was read in, splitting "Physical & audiobook" into both. */
     val formatParts: List<String> get() = formatLabel?.let { if (it == "Physical & audiobook") listOf("Physical", "Audiobook") else listOf(it) }.orEmpty()
 
-    /** Listening time in whole minutes for an audiobook when Hardcover records it, otherwise the page count. */
-    val lengthLabel: String? get() = audioSeconds?.takeIf { formatLabel == "Audiobook" && it > 0 }?.let { "${(it + 30) / 60} minutes" }
-        ?: pageCount?.takeIf { it > 0 }?.let { "$it pages" }
+    /**
+     * The length as the Apple apps write it: the listening time for an audiobook when Hardcover
+     * records it, such as "12 hr, 5 min", otherwise the page count, such as "1,024 pages".
+     */
+    val lengthLabel: String? get() = audioSeconds?.takeIf { formatLabel == "Audiobook" && it > 0 }?.let(::listeningTime)
+        ?: pageCount?.takeIf { it > 0 }?.let { "${NumberFormat.getIntegerInstance().format(it)} pages" }
 
     /** Every finish date, newest first: [finishedDates], or [finishedDate] alone when that is all that's known. */
     val finishes: List<String> get() = finishedDates ?: listOfNotNull(finishedDate)
@@ -123,8 +125,8 @@ data class Book(
     /** The reader's rating, from above 0 to 5; a rating of 0 counts as no rating. */
     val validRating: Double? get() = personalRating?.takeIf { it > 0 && it <= 5 }
 
-    /** The gap between the reader's and the community's rating, or `null` unless both are above zero. */
-    val ratingGap: Double? get() = validRating?.let { mine -> communityRating?.takeIf { it > 0 }?.let { abs(mine - it) } }
+    /** The gap between the reader's and the community's rating, or `null` unless both exist. */
+    val ratingGap: Double? get() = validRating?.let { mine -> communityRating?.let { abs(mine - it) } }
 
     /** The author's name, or `null` when the source recorded none. */
     val knownAuthor: String? get() = author.takeIf { it.isNotBlank() && it != UNKNOWN_AUTHOR }
@@ -134,6 +136,16 @@ data class Book(
 
     /** The format and finish date, such as "Audiobook • Sep 17, 2026"; missing parts are left out. */
     fun readingSummary(dates: DateStyle) = listOfNotNull(formatLabel, finishedDate?.let(dates::format)).joinToString(" • ")
+}
+
+/**
+ * Abbreviated hours and minutes, such as "12 hr, 5 min", "2 hr", or "45 min". Seconds round to the
+ * nearest minute, half to even, as Foundation's duration format does on the Apple apps.
+ */
+internal fun listeningTime(seconds: Int): String {
+    val minutes = Math.rint(seconds / 60.0).toInt()
+    val hours = minutes / 60
+    return listOfNotNull("$hours hr".takeIf { hours > 0 }, "${minutes % 60} min".takeIf { hours == 0 || minutes % 60 > 0 }).joinToString(", ")
 }
 
 /** The most books a shelf, comparison row, or shared-reads view shows, and the default count. */
@@ -225,6 +237,12 @@ data class SourceConfiguration(
     val server: String = "",
     val username: String = "",
     val requiresVerification: Boolean = false,
+    /**
+     * The signed-in reader's Hardcover profile, kept with the account outside the social snapshot,
+     * so a rejected login, which clears social data, keeps the drawer's photo and name across
+     * relaunches. A social sync downloads it; `null` until then, and for CWA.
+     */
+    val profile: Reader? = null,
 )
 
 @Serializable
@@ -233,6 +251,90 @@ data class SourceSnapshot(
     /** The series of a Hardcover snapshot's books; `null` for CWA. */
     val series: List<SeriesInfo>? = null,
 )
+
+/** One Hardcover series a book belongs to; the Apple apps keep the same fields. */
+@Serializable
+data class SeriesMembership(
+    val seriesId: Long,
+    val name: String,
+    /** The book's position, such as 3, or 2.5 for a companion work. */
+    val position: Double? = null,
+    /** Whether Hardcover features this series for the book. */
+    val featured: Boolean = false,
+    /** Whether the book collects other books of the series, such as an omnibus. */
+    val compilation: Boolean = false,
+    /** The series' main books (Hardcover's primary book count, else its total), when known. */
+    val size: Int? = null,
+) {
+    companion object {
+        /**
+         * The series a book's label names, by tvOS's `SeriesDesigns.shownSeries` rule, which the
+         * Apple apps share: a compilation, such as an omnibus, last; then the fewest books, with an
+         * unknown or one-book size last; then a featured series; then the lower series ID.
+         */
+        fun shortest(memberships: List<SeriesMembership>): SeriesMembership? = memberships.minWithOrNull(
+            compareBy<SeriesMembership> { it.compilation }.thenBy { it.size?.takeIf { size -> size >= 2 } ?: Int.MAX_VALUE }
+                .thenByDescending { it.featured }.thenBy { it.seriesId })
+    }
+}
+
+/**
+ * One book of a series as the series pop-up lists it, with [book], the library's copy, when the
+ * reader has it. The Apple apps list a series the same way (`SeriesEntry`).
+ */
+data class SeriesEntry(val id: Long, val title: String, val position: Double, val releaseYear: Int?, val coverUrl: String?, val book: Book?) {
+    /** Whether this entry is `book`'s: Hardcover's entry for it, or the library's copy standing in at its position. */
+    fun isFor(book: Book): Boolean = id == book.id || this.book?.id == book.id
+
+    companion object {
+        /**
+         * The books of each series in `ids` in reading order, as tvOS's `SeriesEntry.listings`: a
+         * series with nothing to list has no entry. `infos`, Hardcover's lists from the last sync,
+         * give one main book per whole-number position; the library book with the entry's ID, else
+         * a library book at that position, stands in for it, and library books at other positions,
+         * such as a novella at 2.5, join in order. Without a list, the library's own books in the
+         * series show. `library` holds Hardcover books, whose IDs the lists use.
+         */
+        fun listings(ids: Set<Long>, infos: Map<Long, SeriesInfo>, library: List<Book>): Map<Long, List<SeriesEntry>> {
+            val owned = mutableMapOf<Long, MutableMap<Double, Book>>()
+            for (book in library) for (membership in book.seriesMemberships.distinctBy { it.seriesId }) {
+                val position = membership.position ?: continue
+                if (membership.seriesId in ids) owned.getOrPut(membership.seriesId) { mutableMapOf() }.putIfAbsent(position, book)
+            }
+            val byId = library.associateBy { it.id }
+            return ids.mapNotNull { id ->
+                val mine = owned[id].orEmpty()
+                val listed = infos[id]?.books.orEmpty().map { SeriesEntry(it.id, it.title, it.position, it.releaseYear, it.coverUrl, byId[it.id] ?: mine[it.position]) }
+                val positions = listed.map { it.position }.toSet()
+                val books = listed.mapNotNull { it.book?.id }.toSet()
+                val extra = mine.filter { (position, book) -> position !in positions && book.id !in books }
+                    .map { (position, book) -> SeriesEntry(book.id, book.title, position, book.publicationYear, book.coverUrl, book) }
+                (listed + extra).sortedWith(compareBy<SeriesEntry> { it.position }.thenBy { it.id }).takeIf { it.isNotEmpty() }?.let { id to it }
+            }.toMap()
+        }
+    }
+}
+
+/**
+ * Where the series pop-up starts: `book`'s entry ([SeriesEntry.isFor]), else the first, because a
+ * book without a position, such as an omnibus, has no entry in the series it belongs to.
+ */
+fun List<SeriesEntry>.startIndex(book: Book): Int = indexOfFirst { it.isFor(book) }.coerceAtLeast(0)
+
+/**
+ * A book's series as details show them, as on the Apple apps: [membership], the series the label
+ * names, among [all] the book's series, with the books each lists ([SeriesEntry.listings]).
+ */
+data class ShownSeries(val membership: SeriesMembership, val all: List<SeriesMembership>, val listings: Map<Long, List<SeriesEntry>>) {
+    /** Whether `seriesId` lists books to open. */
+    fun opens(seriesId: Long): Boolean = listings[seriesId].orEmpty().isNotEmpty()
+
+    /**
+     * Whether the label opens: the list of the book's series when it has two or more, or its one
+     * series' books when that lists two or more. Otherwise the label is text.
+     */
+    val opens: Boolean get() = all.size > 1 || listings[membership.seriesId].orEmpty().size > 1
+}
 
 /** A Hardcover series and its main books, fetched during sync so details can show it offline. */
 @Serializable
@@ -273,8 +375,6 @@ data class Activity(
 @Serializable
 data class SocialSnapshot(
     val ownerId: String,
-    /** The signed-in reader's profile, loaded with `following`. */
-    val owner: Reader? = null,
     val following: List<Reader> = emptyList(),
     val activities: List<Activity> = emptyList(),
     val ownBooks: List<RatedBook> = emptyList(),
@@ -309,11 +409,24 @@ data class LibraryState(
     val snapshots: List<SourceSnapshot> = emptyList(),
     val books: List<Book> = emptyList(),
     val social: SocialSnapshot? = null,
-    val socialErrors: Map<Destination, String> = emptyMap(),
+    /** The messages of the social datasets whose latest sync failed, for Settings → Sources. */
+    val socialFailures: List<String> = emptyList(),
+    /**
+     * Whether Following or the feed failed in the latest social sync for a reason other than a
+     * rejected login or a missing permission, such as the network, as tvOS's `loadFailed`. Feed,
+     * Compare Shelves, and Book Club then say their data couldn't load rather than how to connect.
+     */
+    val socialLoadFailed: Boolean = false,
+    /** Sources whose latest library sync failed; a successful sync clears its entry. */
+    val failedSources: Set<Source> = emptySet(),
     val isLoading: Boolean = true,
     val isRefreshing: Boolean = false,
     val isPreparingArtwork: Boolean = false,
     val sample: Boolean = false,
+    /**
+     * The latest sync or source message, such as a failed sync, which Settings → Sources shows.
+     * It never opens a dialog, so a sync never interrupts the reader; the next sync clears it.
+     */
     val message: String? = null,
     /** Series of the active Hardcover snapshot by ID, or the sample series. */
     val series: Map<Long, SeriesInfo> = emptyMap(),
@@ -321,18 +434,57 @@ data class LibraryState(
     /** Whether a refresh can reach any source; it skips disabled sources and logins that need verification. */
     val canSync: Boolean get() = configurations.any { it.enabled && !it.requiresVerification }
 
+    /** Whether an enabled source is connected, as tvOS's `isConnected`; the sample library connects none. */
+    val isConnected: Boolean get() = !sample && configurations.any { it.enabled }
+
+    private val hardcover: SourceConfiguration? get() = configurations.firstOrNull { it.source == Source.HARDCOVER && it.enabled }
+
+    /**
+     * The signed-in reader's saved Hardcover profile while Hardcover is on. It outlives a rejected
+     * login, so the drawer and views still show whose account it is; Disconnect removes it.
+     */
+    val owner: Reader? get() = hardcover?.profile
+
+    /**
+     * Whether the enabled Hardcover source needs reconnecting, such as after Hardcover rejected its
+     * login, which marks the drawer's profile and Settings item. Never connecting Hardcover, or
+     * turning it off, shows no mark.
+     */
+    val hardcoverNeedsReconnect: Boolean get() = hardcover?.requiresVerification == true
+
     /** Whether the first-launch welcome modal should be offered. */
     val shouldOfferWelcome: Boolean get() =
         !preferences.welcomeCompleted &&
         configurations.none { it.enabled } &&
         snapshots.all { it.books.isEmpty() }
 
-    /** The series `book` belongs to. A social copy carries no series, so it uses this library's Hardcover copy. */
-    fun seriesOf(book: Book): SeriesInfo? = (book.seriesId ?: books.firstOrNull {
-        Source.HARDCOVER in book.sources && Source.HARDCOVER in it.sources && it.id == book.id
-    }?.seriesId)?.let(series::get)
+    /**
+     * The series details show for `book`, or `null` when it is in none. A social copy carries no
+     * series, so it uses this library's Hardcover copy.
+     */
+    fun shownSeries(book: Book): ShownSeries? {
+        val all = book.seriesMemberships.ifEmpty {
+            books.firstOrNull { Source.HARDCOVER in book.sources && Source.HARDCOVER in it.sources && it.id == book.id }?.seriesMemberships.orEmpty()
+        }
+        val shown = SeriesMembership.shortest(all) ?: return null
+        return ShownSeries(shown, all, SeriesEntry.listings(all.map { it.seriesId }.toSet(), series, books.filter { Source.HARDCOVER in it.sources }))
+    }
 }
 
 class SourceFailure(val kind: Kind, message: String) : Exception(message) {
-    enum class Kind { AUTHENTICATION, PERMISSION, NETWORK, RATE_LIMIT, INVALID_DATA, INVALID_INPUT }
+    /** [TIMEOUT] is a request the server didn't answer in time; [NETWORK] covers every other connection failure. */
+    enum class Kind { AUTHENTICATION, PERMISSION, NETWORK, TIMEOUT, RATE_LIMIT, INVALID_DATA, INVALID_INPUT }
+
+    companion object {
+        /** What every view and Settings say when Hardcover rejects the saved login. */
+        const val REJECTED_HARDCOVER_LOGIN = "The Hardcover login is invalid or expired."
+
+        /**
+         * Whether a failed social dataset means Feed and the comparison views couldn't load, as
+         * tvOS's `loadFailed`: Following or the feed failed for a reason a new sign-in wouldn't fix.
+         * A rejected login or a missing permission asks the reader to reconnect instead.
+         */
+        fun failsSocialLoad(dataset: String, kind: Kind?): Boolean =
+            kind != Kind.AUTHENTICATION && kind != Kind.PERMISSION && dataset in setOf("following", "activities")
+    }
 }

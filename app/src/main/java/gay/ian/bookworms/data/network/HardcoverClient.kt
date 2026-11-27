@@ -8,9 +8,11 @@ import gay.ian.bookworms.domain.RatedBook
 import gay.ian.bookworms.domain.Reader
 import gay.ian.bookworms.domain.Review
 import gay.ian.bookworms.domain.SeriesInfo
+import gay.ian.bookworms.domain.SeriesMembership
 import gay.ian.bookworms.domain.SourceFailure
 import gay.ian.bookworms.domain.UNKNOWN_AUTHOR
 import gay.ian.bookworms.domain.textOrder
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
@@ -165,11 +167,23 @@ class HardcoverClient(
         return ids
     }
 
-    /** Requests are paced by the shared budget like library pages; any failed batch fails the whole call. */
-    override suspend fun series(token: String, ids: Set<Long>): List<SeriesInfo> = ids.sorted().chunked(50).flatMap { chunk ->
-        coroutineContext.ensureActive()
-        request(SERIES, buildJsonObject { put("ids", JsonArray(chunk.map { JsonPrimitive(it) })) }, token)
-            .requiredArray("series").mapNotNull { normalizeSeries(it.requiredObject()) }
+    /** Requests are paced by the shared budget like library pages. */
+    override suspend fun series(token: String, ids: Set<Long>, previous: List<SeriesInfo>?): List<SeriesInfo> {
+        val fetched = mutableListOf<SeriesInfo>()
+        val batches = ids.sorted().chunked(50)
+        batches.forEachIndexed { index, chunk ->
+            coroutineContext.ensureActive()
+            try {
+                fetched += request(SERIES, buildJsonObject { put("ids", JsonArray(chunk.map { JsonPrimitive(it) })) }, token)
+                    .requiredArray("series").mapNotNull { normalizeSeries(it.requiredObject()) }
+            } catch (cancelled: CancellationException) { throw cancelled }
+            catch (failure: Exception) {
+                if (index == 0) throw failure
+                val remaining = batches.drop(index).flatten().toSet()
+                return fetched + previous.orEmpty().filter { it.id in remaining }
+            }
+        }
+        return fetched
     }
 
     override suspend fun reviews(token: String, bookId: Long, ownerId: Long): List<CommunityReview> {
@@ -252,8 +266,8 @@ class HardcoverClient(
             try {
                 http.newCall(request).awaitResponse().use { response ->
                     when (response.code) {
-                        401 -> throw SourceFailure(SourceFailure.Kind.AUTHENTICATION, "Hardcover rejected this login. Reconnect Hardcover in Settings → Sources.")
-                        403 -> throw SourceFailure(SourceFailure.Kind.PERMISSION, "Hardcover denied access. Check the token permissions.")
+                        401 -> throw SourceFailure(SourceFailure.Kind.AUTHENTICATION, SourceFailure.REJECTED_HARDCOVER_LOGIN)
+                        403 -> throw SourceFailure(SourceFailure.Kind.PERMISSION, "Hardcover denied access to this request. Your saved shelf is unchanged.")
                         429 -> {
                             val wait = retryDelayMillis(response.header("Retry-After"), System.currentTimeMillis())
                             retryAt = System.currentTimeMillis() + wait
@@ -269,21 +283,33 @@ class HardcoverClient(
                     val errors = envelope.array("errors")
                     if (!errors.isNullOrEmpty()) {
                         if (errors.any { (it as? JsonObject)?.obj("extensions")?.string("code") in REJECTED_TOKEN_CODES })
-                            throw SourceFailure(SourceFailure.Kind.AUTHENTICATION, "Hardcover rejected this login. Reconnect Hardcover in Settings → Sources.")
+                            throw SourceFailure(SourceFailure.Kind.AUTHENTICATION, SourceFailure.REJECTED_HARDCOVER_LOGIN)
                         val permission = errors.any { error -> error.requiredObject().string("message").orEmpty().let { it.contains("permission", true) || it.contains("scope", true) || it.contains("not found in type", true) } }
                         throw SourceFailure(if (permission) SourceFailure.Kind.PERMISSION else SourceFailure.Kind.INVALID_DATA,
-                            if (permission) "Hardcover denied a read operation. Check the token permissions." else "Hardcover did not return a complete result. Saved books are unchanged.")
+                            if (permission) PERMISSION_MESSAGE else "Hardcover did not return a complete result. Saved books are unchanged.")
                     }
                     envelope.requiredObject("data")
                 }
-            } catch (_: IOException) {
+            } catch (failure: IOException) {
                 coroutineContext.ensureActive()
-                throw Transient(SourceFailure(SourceFailure.Kind.NETWORK, "Hardcover could not be reached. Check your connection."))
+                throw Transient(unreachable(failure))
             }
         }
     }
 
     companion object {
+        /**
+         * A missing permission. The login still works, so Settings → Sources shows **Disconnect
+         * Hardcover**, and connecting again asks for every permission.
+         */
+        internal const val PERMISSION_MESSAGE = "Hardcover didn't give Bookworms permission to read your library. Disconnect Hardcover, then connect it again to allow it."
+
+        internal const val TIMEOUT_MESSAGE = "Hardcover did not respond in time. Check your network and try again."
+
+        /** A failed connection: a timeout, which OkHttp reports as an interrupted read, or any other. */
+        internal fun unreachable(failure: IOException) = if (failure is java.io.InterruptedIOException)
+            SourceFailure(SourceFailure.Kind.TIMEOUT, TIMEOUT_MESSAGE)
+            else SourceFailure(SourceFailure.Kind.NETWORK, "Hardcover could not be reached. Check your connection.")
         /** A token the reader entered, without an optional `Bearer` prefix; header-unsafe input fails with [SourceFailure.Kind.INVALID_INPUT]. */
         fun normalizeToken(input: String): String =
             headerSafeToken(input) ?: throw SourceFailure(SourceFailure.Kind.INVALID_INPUT, "Enter a valid Hardcover access token.")
@@ -317,7 +343,8 @@ class HardcoverClient(
                 if (rating != null && rating in 0.5..5.0 && count != null && count >= 0) distribution[(rating * 2).roundToInt() - 1] = count
             }
             return Book(row.requiredLong("id"), row.string("title") ?: "Untitled", authors, cleanReview(row.string("description")), row.obj("image")?.takeIf(::isCover)?.let(::safeImage),
-                communityRating = row.double("rating")?.takeIf { it in 0.0..5.0 }, ratingsCount = row.int("ratings_count")?.takeIf { it >= 0 },
+                // Hardcover reports 0 for a book nobody has rated.
+                communityRating = row.double("rating")?.takeIf { it > 0 && it <= 5 }, ratingsCount = row.int("ratings_count")?.takeIf { it >= 0 },
                 ratingDistribution = if (row.array("ratings_distribution") == null) emptyList() else distribution.toList(),
                 pageCount = row.int("pages")?.takeIf { it > 0 }, publicationYear = row.int("release_year"), genres = genres)
         }
@@ -334,7 +361,6 @@ class HardcoverClient(
                 others = source.array("editions").orEmpty().mapNotNull { (it as? JsonObject)?.obj("image") },
                 editionInLanguage = edition?.obj("language")?.string("code2")?.equals(language, ignoreCase = true) ?: true,
             )
-            val series = shownSeries(source.array("book_series").orEmpty().mapNotNull { it as? JsonObject })
             // Status 2 is Hardcover's Currently Reading shelf.
             val reading = own && row.int("status_id") == 2
             val current = if (reading) row.array("current_read")?.firstOrNull() as? JsonObject else null
@@ -347,26 +373,25 @@ class HardcoverClient(
                 audioSeconds = edition?.int("audio_seconds")?.takeIf { it > 0 },
                 isReading = reading, startedDate = current?.string("started_at"),
                 progress = progress(current, row.obj("edition")?.int("pages") ?: source.int("pages"), row.obj("edition")?.int("audio_seconds")),
-                seriesId = series?.obj("series")?.long("id"), seriesPosition = series?.double("position")?.takeIf { it.isFinite() && it >= 0 },
-                seriesName = series?.obj("series")?.string("name")?.collapseWhitespace()?.takeIf { it.isNotEmpty() },
-                seriesSize = series?.obj("series")?.let(::seriesSize),
+                seriesMemberships = memberships(source.array("book_series").orEmpty().mapNotNull { it as? JsonObject }),
             )
         }
 
-        /** A series' main books: Hardcover's primary book count, else its total; `null` when neither is positive. */
-        private fun seriesSize(series: JsonObject) =
-            (series.int("primary_books_count")?.takeIf { it > 0 } ?: series.int("books_count"))?.takeIf { it > 0 }
-
         /**
-         * The membership details name: the book's shortest named series, featured first on a tie,
-         * then by name, as the Apple TV, iPhone, and Mac apps choose. A series without a size sorts last.
+         * A series' main books: Hardcover's primary book count, else its total when it has none, as
+         * on tvOS; `null` when that count isn't positive.
          */
-        internal fun shownSeries(memberships: List<JsonObject>): JsonObject? = memberships
-            .filter { it.obj("series")?.long("id") != null }
-            .sortedWith(compareBy<JsonObject> { it.obj("series")?.let(::seriesSize) ?: Int.MAX_VALUE }
-                .thenByDescending { it.boolean("featured") == true }
-                .thenBy { it.obj("series")?.string("name").orEmpty() })
-            .firstOrNull()
+        private fun seriesSize(series: JsonObject) =
+            (series.int("primary_books_count") ?: series.int("books_count"))?.takeIf { it > 0 }
+
+        /** Every named series of a book, once each in Hardcover's order. */
+        private fun memberships(rows: List<JsonObject>): List<SeriesMembership> = rows.mapNotNull { row ->
+            val series = row.obj("series") ?: return@mapNotNull null
+            val id = series.long("id") ?: return@mapNotNull null
+            val name = series.string("name")?.collapseWhitespace()?.takeIf { it.isNotEmpty() } ?: return@mapNotNull null
+            SeriesMembership(id, name, row.double("position")?.takeIf { it.isFinite() && it >= 0 }, row.boolean("featured") == true,
+                row.boolean("compilation") == true, seriesSize(series))
+        }.distinctBy { it.seriesId }
 
         /**
          * The fraction of a current read completed, from 0 to 1, or `null` when it records no
@@ -459,7 +484,7 @@ class HardcoverClient(
               user_books(where: {user_id: {_eq: ${ '$' }user}}, order_by: {id: asc}, limit: 100, offset: ${ '$' }offset) {
                 id last_read_date rating status_id
                 book { id title description pages release_year cached_contributors cached_tags rating ratings_count ratings_distribution image { url width height }
-                  book_series { featured position series { id name books_count primary_books_count } }
+                  book_series { featured position compilation series { id name books_count primary_books_count } }
                   editions(where: {image_id: {_is_null: false}, _or: [{language_id: {_is_null: true}}, {language: {code2: {_eq: ${ '$' }language}}}]},
                     order_by: {users_count: desc}, limit: 5) { image { url width height } } }
                 edition { id pages audio_seconds image { url width height } reading_format { format } language { code2 } }

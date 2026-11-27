@@ -59,7 +59,7 @@ class HardcoverLinkClient(
             "slow_down" -> LinkPoll.SlowDown
             "expired_token" -> LinkPoll.Expired
             "access_denied" -> LinkPoll.Denied
-            else -> throw SourceFailure(SourceFailure.Kind.NETWORK, "Hardcover could not complete linking (HTTP $status). Request a new code.")
+            else -> throw SourceFailure(SourceFailure.Kind.NETWORK, "Hardcover could not complete linking (HTTP $status). Select New code to try again.")
         }
     }
 
@@ -71,22 +71,26 @@ class HardcoverLinkClient(
      * token expired, was revoked, or was spent, so the reader reconnects. Other replies, such as
      * other 4xx statuses, rate limits, server errors, other OAuth errors such as `invalid_client`
      * that say nothing about the token, bodies that aren't OAuth errors, and unreachable networks
-     * fail with [SourceFailure.Kind.NETWORK], or [SourceFailure.Kind.INVALID_DATA] for an `error`
-     * that isn't text or a token that isn't header-safe, and keep the login for the next sync. The Apple TV, iPhone, and Mac apps apply the same rule.
+     * fail with [SourceFailure.Kind.NETWORK], [SourceFailure.Kind.TIMEOUT] for a request Hardcover
+     * didn't answer in time, or [SourceFailure.Kind.INVALID_DATA] for an `error` that isn't text or
+     * a token that isn't header-safe, and keep the login for the next sync. The Apple TV, iPhone,
+     * and Mac apps apply the same rule.
      */
     suspend fun refresh(refreshToken: String): HardcoverLogin {
         val form = FormBody.Builder().add("grant_type", "refresh_token")
             .add("refresh_token", refreshToken).add("client_id", CLIENT_ID).build()
         val (status, body) = post("oauth2/token", form)
         if (status == 200) return login(body, refreshToken)
-        if ((status == 400 || status == 401) && body?.string("error") == "invalid_grant") throw SourceFailure(SourceFailure.Kind.AUTHENTICATION, "Hardcover ended this login. Reconnect Hardcover in Settings → Sources.")
+        if ((status == 400 || status == 401) && body?.string("error") == "invalid_grant") throw SourceFailure(SourceFailure.Kind.AUTHENTICATION, SourceFailure.REJECTED_HARDCOVER_LOGIN)
         throw SourceFailure(SourceFailure.Kind.NETWORK, "Hardcover could not renew the login (HTTP $status). Saved books remain available.")
     }
 
     /**
      * Asks Hardcover to end the OAuth login `refreshToken` belongs to, which also ends its access
      * token, so Hardcover's Authorized Apps page stops listing the TV. One request, never retried;
-     * any reply but HTTP 200 fails with [SourceFailure.Kind.NETWORK]. The Apple TV app does the same.
+     * any reply but HTTP 200, or an unreachable network, fails with [SourceFailure.Kind.NETWORK], and
+     * a request Hardcover didn't answer in time with [SourceFailure.Kind.TIMEOUT]. The Apple TV app
+     * does the same.
      */
     suspend fun revoke(refreshToken: String) {
         val form = FormBody.Builder().add("token", refreshToken)
@@ -121,8 +125,8 @@ class HardcoverLinkClient(
                 val body = try { json.parseToJsonElement(text) as? JsonObject } catch (_: SerializationException) { null }
                 response.code to body
             }
-        } catch (_: IOException) {
-            throw SourceFailure(SourceFailure.Kind.NETWORK, "Hardcover could not be reached. Check your connection.")
+        } catch (failure: IOException) {
+            throw HardcoverClient.unreachable(failure)
         }
     }
 
@@ -134,7 +138,7 @@ class HardcoverLinkClient(
         if (!primitive.isString) throw invalid()
         return primitive.content
     }
-    private fun invalid() = SourceFailure(SourceFailure.Kind.INVALID_DATA, "Hardcover returned an unexpected link response. Request a new code.")
+    private fun invalid() = SourceFailure(SourceFailure.Kind.INVALID_DATA, "Hardcover returned an unexpected link response. Select New code to try again.")
 
     companion object {
         const val CLIENT_ID = "ca996be3-0df1-4cbf-819a-e17644fbcf38"

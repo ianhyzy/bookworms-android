@@ -22,21 +22,21 @@ class BookwormsViewModelTest {
     @Before fun setUp() = Dispatchers.setMain(dispatcher)
     @After fun tearDown() = Dispatchers.resetMain()
 
-    /** A repository whose Hardcover connections run the given blocks. */
+    /** A repository whose Hardcover connections and syncs run the given blocks. */
     private class Repository(
         val onToken: suspend () -> Unit = {},
         val onLink: suspend () -> Unit = {},
+        val onRefresh: suspend () -> Unit = {},
     ) : LibraryRepository {
         override val state = MutableStateFlow(LibraryState(isLoading = false))
         override suspend fun initialize() = Unit
-        override suspend fun refresh(manual: Boolean, socialOnly: Boolean) = Unit
+        override suspend fun refresh(manual: Boolean, socialOnly: Boolean) = onRefresh()
         override suspend fun updatePreferences(preferences: Preferences) = Unit
         override suspend fun connectHardcover(token: String) = onToken()
         override suspend fun connectHardcover(login: HardcoverLogin) = onLink()
         override suspend fun connectCwa(server: String, username: String, password: String) = Unit
         override suspend fun setSourceEnabled(source: Source, enabled: Boolean) = Unit
         override suspend fun disconnect(source: Source) = Unit
-        override fun clearMessage() = Unit
     }
 
     private val approving = object : HardcoverLinkGateway {
@@ -46,9 +46,9 @@ class BookwormsViewModelTest {
 
     @Test fun aLinkThatFailsWhileConnectingEndsOnAStatusThatOffersANewCode() = runTest(dispatcher) {
         val failures = listOf(
-            CancellationException("A stale connection") to "Hardcover could not be linked. Request a new code.",
+            CancellationException("A stale connection") to "Hardcover could not be linked. Select New code to try again.",
             SourceFailure(SourceFailure.Kind.NETWORK, "Hardcover could not be reached.") to "Hardcover could not be reached.",
-            IllegalStateException() to "Hardcover could not be linked. Request a new code.",
+            IllegalStateException() to "Hardcover could not be linked. Select New code to try again.",
         )
         for ((failure, status) in failures) {
             val model = BookwormsViewModel(Repository(onLink = { throw failure }), approving)
@@ -59,6 +59,27 @@ class BookwormsViewModelTest {
             assertFalse(model.busy.value)
             assertFalse(completed)
         }
+    }
+
+    @Test fun anAutomaticSyncNeverOpensADialogButSyncNowReportsItsOwnFailure() = runTest(dispatcher) {
+        val model = BookwormsViewModel(Repository(onRefresh = { throw SourceFailure(SourceFailure.Kind.NETWORK, "Fixture source is offline.") }))
+        model.foreground()
+        advanceUntilIdle()
+        assertNull(model.notice.value)
+        model.refresh()
+        advanceUntilIdle()
+        assertEquals("Fixture source is offline.", model.notice.value)
+    }
+
+    @Test fun aRejectedSignInCodeAsksForANewCode() = runTest(dispatcher) {
+        val denying = object : HardcoverLinkGateway {
+            override suspend fun requestCode() = LinkCode("fictional-device-code", "BOOK-WORM", 5)
+            override suspend fun poll(deviceCode: String) = LinkPoll.Denied
+        }
+        val model = BookwormsViewModel(Repository(), denying)
+        model.startHardcoverLink {}
+        advanceUntilIdle()
+        assertEquals("Hardcover rejected this sign-in code. Select New code to try again.", model.link.value?.status)
     }
 
     @Test fun anApprovedLinkWaitsForAnotherConnectionToFinish() = runTest(dispatcher) {
