@@ -183,7 +183,7 @@ class RepositoryStorageTest {
         assertNull(credentials.read(Source.HARDCOVER))
         assertTrue(Source.HARDCOVER in artwork.invalidated)
     }
-    @Test fun disconnectStopsTheRefreshThatAQueuedSocialRefreshWaitsFor() = runBlocking {
+    @Test fun disconnectStopsABlockedSocialRequestAndTheRefreshQueuedBehindIt() = runBlocking {
         repository.connectHardcover("fixture")
         repository.updatePreferences(shelfOnly.copy(enabledViews = setOf(Destination.SHELF, Destination.COMPARISON), readerId = 8))
         val started = CompletableDeferred<Unit>()
