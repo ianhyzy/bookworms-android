@@ -404,14 +404,33 @@ class BookwormsRemoteTest {
         launch()
         compose.onNodeWithContentDescription(firstBook).remoteSelect()
         val row = compose.onNodeWithTag("book-metadata").fetchSemanticsNode().boundsInRoot
-        val genre = compose.onNodeWithTag("detail-genre-Fantasy").fetchSemanticsNode().boundsInRoot
+        val genres = compose.onNodeWithTag("detail-genres").fetchSemanticsNode().boundsInRoot
         val ratings = compose.onNodeWithTag("rating-summary").fetchSemanticsNode().boundsInRoot
         val description = compose.onNodeWithTag("description-preview").fetchSemanticsNode().boundsInRoot
-        assertTrue("Genres and ratings must not overlap", genre.right <= ratings.left)
+        assertTrue("Genres and ratings must not overlap", genres.right <= ratings.left)
         assertEquals("The ratings start at the top of the metadata row", row.top, ratings.top, 1f)
+        assertEquals("The genres and ratings cards have equal heights", genres.height, ratings.height, 1f)
         assertTrue("Description follows the overview", description.top >= maxOf(row.bottom, ratings.bottom))
         compose.onNodeWithTag("detail-fact-Length").assert(hasText("Length: 240 pages"))
+        compose.onNodeWithTag("detail-fact-Finished").assert(hasText("Finished: Sep 16, 2026"))
         compose.onNodeWithText("Source:", substring = true).assertDoesNotExist()
+    }
+
+    @Test fun aBookWithoutRatingsOrDescriptionOffersReviewsAndDownEntersThem() {
+        val unrated = SampleLibrary.books[1].copy(personalRating = null, communityRating = null, ratingDistribution = emptyList(), description = null, genres = emptyList())
+        repository.state.value = repository.state.value.let { state -> state.copy(books = state.books.map { if (it.id == unrated.id) unrated else it }) }
+        launch()
+        compose.onNodeWithContentDescription("A Field Guide to Elsewhere, Morgan Vale. Open details").remoteSelect()
+        compose.onNodeWithTag("rating-summary").assertDoesNotExist()
+        compose.onNodeWithText("No ratings yet", substring = true).assertDoesNotExist()
+        compose.onNodeWithText("About this book").assertDoesNotExist()
+        compose.onNodeWithTag("description-preview").assertDoesNotExist()
+        press { pressDPadRight() }
+        compose.onNodeWithTag("detail-author").assertIsFocused()
+        press { pressDPadDown() }
+        compose.onNodeWithTag("community-reviews").assertIsFocused().assert(hasText("Reviews"))
+        press { pressDPadCenter() }
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("Sam Ellery").fetchSemanticsNodes().isNotEmpty() }
     }
 
     @Test fun selectingTheRatingsLoadsCommunityReviewsOnRequest() {
@@ -489,13 +508,13 @@ class BookwormsRemoteTest {
         compose.onNodeWithContentDescription("Compare Shelves").remoteSelect()
         compose.onAllNodesWithContentDescription(firstBook).assertCountEquals(2).onLast().remoteSelect()
         compose.onNodeWithTag("rating-summary").assert(hasContentDescription("Your rating: 4.5 out of 5", substring = true))
-        compose.onNode(inMetadata("Sep 01, 2026")).assertIsDisplayed()
+        compose.onNodeWithTag("detail-fact-Finished").assert(hasText("Finished: Sep 01, 2026")).assertIsDisplayed()
         compose.onNodeWithText("Back to shelf").remoteSelect()
 
         compose.onNodeWithContentDescription("Feed").remoteSelect()
         compose.onNodeWithContentDescription("Morgan: Finished a book, The Orchard at Night. Open details").remoteSelect()
         compose.onNodeWithTag("rating-summary").assert(hasContentDescription("Your rating: 4.5 out of 5", substring = true))
-        compose.onNode(inMetadata("Sep 01, 2026")).assertIsDisplayed()
+        compose.onNodeWithTag("detail-fact-Finished").assert(hasText("Finished: Sep 01, 2026")).assertIsDisplayed()
     }
 
     @Test fun unreadFollowingBooksDoNotBorrowAnotherReadersPersonalMetadata() {
@@ -510,7 +529,7 @@ class BookwormsRemoteTest {
         compose.onNodeWithContentDescription("Morgan: Finished a book, The Borrowed Orchard. Open details").remoteSelect()
         compose.onNodeWithTag("rating-summary").assert(!hasContentDescription("Your rating", substring = true))
             .assert(hasContentDescription("Community rating: 4.2 out of 5", substring = true))
-        compose.onNode(inMetadata("Finished")).assertDoesNotExist()
+        compose.onNodeWithTag("detail-fact-Finished").assertDoesNotExist()
     }
 
     @Test fun backgroundingStopsDisplayAndClearsTheScreenOnFlag() {
@@ -775,6 +794,53 @@ class BookwormsRemoteTest {
         compose.onNodeWithContentDescription(firstBook).assertIsFocused()
     }
 
+    @Test fun aBookInSeveralSeriesListsThemAndBackReturnsThroughTheList() {
+        val lantern = SeriesInfo(2, "Tales of the Lantern Coast", listOf(SeriesInfo.SeriesBook(301, "The Harbor Lamps", 1.0), SeriesInfo.SeriesBook(1, "The Orchard at Night", 2.0)))
+        val first = SampleLibrary.books.first().let { book ->
+            book.copy(seriesMemberships = book.seriesMemberships + SeriesMembership(2, lantern.name, 2.0, size = 4) + SeriesMembership(3, "A Fictional Omnibus", 1.0, size = 5))
+        }
+        repository.state.value = repository.state.value.let { state ->
+            state.copy(books = listOf(first) + state.books.drop(1), series = state.series + (lantern.id to lantern))
+        }
+        launch()
+        awaitInitialFocus()
+        press { pressDPadRight() }
+        press { pressDPadCenter() }
+        press { pressDPadRight() }
+        press { pressDPadRight() }
+        // The label names the shortest series and opens the list of all three.
+        compose.onNodeWithTag("detail-series").assertIsFocused().assert(hasText("The Island Cycle 1 of 3"))
+        press { pressDPadCenter() }
+        compose.onNodeWithTag("series-row-1").assertIsFocused()
+        compose.onNodeWithText("2 of 4").assertIsDisplayed()
+        press { pressDPadDown() }
+        compose.onNodeWithTag("series-row-2").assertIsFocused()
+        // The omnibus wasn't fetched, so its row is text that focus skips.
+        press { pressDPadDown() }
+        compose.onNodeWithTag("series-row-2").assertIsFocused()
+        compose.onNodeWithTag("series-row-3").assertIsDisplayed()
+        press { pressDPadCenter() }
+        compose.onNode(hasText("Tales of the Lantern Coast") and isHeading()).assertIsDisplayed()
+        compose.onNodeWithTag("series-book-1").assertIsFocused()
+        press { pressBack() }
+        compose.onNodeWithTag("series-book-1").assertDoesNotExist()
+        compose.onNodeWithTag("series-row-2").assertIsFocused()
+        press { pressBack() }
+        compose.onNodeWithTag("series-row-2").assertDoesNotExist()
+        compose.onNodeWithTag("detail-series").assertIsFocused()
+    }
+
+    @Test fun aSeriesWithNothingToListIsTextThatFocusSkips() {
+        repository.state.value = repository.state.value.copy(series = emptyMap())
+        launch()
+        compose.onNodeWithContentDescription(firstBook).remoteSelect()
+        compose.onNodeWithTag("detail-series").assertDoesNotExist()
+        compose.onNodeWithTag("detail-series-label").assert(hasText("The Island Cycle 1 of 3", substring = true))
+        press { pressDPadRight() }
+        press { pressDPadRight() }
+        compose.onNodeWithTag("detail-author").assertIsFocused()
+    }
+
     @Test fun shelfProgressBarChoicesAreReachableFromReverseOrder() {
         launch()
         openSettingsSection("Shelf")
@@ -915,9 +981,6 @@ class BookwormsRemoteTest {
     }
 
     private fun focusedTab(label: String) = (hasText(label) or hasAnyDescendant(hasText(label))) and isFocused()
-
-    /** Text in the details row of finish date, genres, and ratings. */
-    private fun inMetadata(text: String) = hasText(text, substring = true) and hasAnyAncestor(hasTestTag("book-metadata"))
 
     private val device get() = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
     private val destinations = listOf("My Shelf", "Year in Review", "Feed", "Compare Shelves", "Book Club", "Friends' Picks", "Ambient", "Settings")
