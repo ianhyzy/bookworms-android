@@ -2,7 +2,12 @@
 
 Bookworms branding is adapted from Ian Hyzy's original Bookworms vector artwork and is covered by this repository's [MIT License](../LICENSE). Android launcher resources are independent exports; they use no Apple icon stack or platform assets.
 
-See [Google Play upload artwork](store/ASSETS.md) for the exact files, dimensions, editable vector layouts, and export command.
+`scripts/generate-assets.cjs` exports the adaptive-icon foreground and the 1280×720 TV banner (`app/src/main/res/drawable-nodpi`) from [bookworms.svg](../design/icon/bookworms.svg). With Node.js installed, install the pinned image renderer once, then run the generator and build a new app version to ship the result:
+
+```sh
+npm install --prefix .local/artwork sharp@0.35.4
+node scripts/generate-assets.cjs
+```
 
 The oak and walnut textures are by Jenelle van Heerden, distributed by Poly Haven under CC0. The app blends them at low opacity behind browsing views when **Wood background** is on:
 

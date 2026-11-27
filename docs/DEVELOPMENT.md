@@ -39,14 +39,14 @@ source scripts/android-env.sh
 adb devices
 ```
 
-The debug APK is `app/build/outputs/apk/debug/app-debug.apk`. Run release bundle generation in a separate invocation from lint and tests:
+The debug APK is `app/build/outputs/apk/debug/app-debug.apk`. Build the release APK in a separate invocation from lint and tests:
 
 ```sh
-./gradlew :app:bundleRelease
-python3 scripts/verify-release.py app/build/outputs/bundle/release/app-release.aab
+./gradlew :app:assembleRelease
+python3 scripts/verify-release.py app/build/outputs/apk/release/app-release-unsigned.apk
 ```
 
-The release build enables code and resource shrinking. This project does not configure release signing in Gradle, so the bundle requires signing before Play upload. See [release preparation](RELEASING.md) for candidate preparation and [Internal testing](INTERNAL_TESTING.md) for signing and delivery.
+The release build enables code and resource shrinking. Gradle signs it only when the GitHub release key's environment variables are set, as in the release workflow; otherwise, the APK is unsigned. See [releasing](RELEASING.md) for signing and publication.
 
 Follow [testing](TESTING.md) for the emulator matrix, real D-pad events, screen captures, Baseline Profile generation, and performance measurement. Profiles under `app/src/release/generated/baselineProfiles` are checked-in build inputs; regenerate them after material navigation or rendering changes. A successful build does not establish functional or physical-TV verification.
 
@@ -62,7 +62,7 @@ Follow [testing](TESTING.md) for the emulator matrix, real D-pad events, screen 
 
 Changing the application ID or signing certificate prevents ordinary in-place updates. Renaming storage files can orphan a saved library. Treat identifier and schema changes as compatibility work, not branding edits.
 
-The [manifest](../app/src/main/AndroidManifest.xml) requires Leanback, makes touch input optional, and declares the TV launcher entry. Keep the app TV-only. Do not remove the required Leanback feature to work around a release uploaded to the wrong Play track.
+The [manifest](../app/src/main/AndroidManifest.xml) requires Leanback, makes touch input optional, and declares the TV launcher entry. Keep the app TV-only.
 
 ## Data and account boundaries
 
@@ -80,7 +80,7 @@ Automated tests use fictional libraries and fake network responses by default. R
 
 Use the owner's authorized TV and select its ADB serial explicitly. Devices supporting Wireless debugging use pairing and connection ports shown in Developer options; other TVs may expose network ADB after enabling debugging. Accept the authorization prompt on the TV. Do not assume one port or pairing flow works for every model.
 
-An authorized local APK update must use the same signing certificate as the installed app. Compare the candidate certificate with the recorded installation certificate before updating. Google Play App Signing and local development signing are separate identities; an APK signed with the upload key is not automatically compatible with the Play-installed app.
+An authorized local APK update must use the same signing certificate as the installed app. Compare the candidate certificate with the recorded installation certificate before updating. The GitHub release key, the retired Google Play keys, and local debug signing are separate identities; an APK signed with one can't update an app installed with another.
 
 ```sh
 source scripts/android-env.sh
