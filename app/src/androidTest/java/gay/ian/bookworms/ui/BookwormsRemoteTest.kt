@@ -408,7 +408,7 @@ class BookwormsRemoteTest {
 
     @Test fun aBookWithoutRatingsOrDescriptionOffersReviewsAndDownEntersThem() {
         val unrated = SampleLibrary.books[1].copy(personalRating = null, communityRating = null, ratingDistribution = emptyList(), description = null, genres = emptyList())
-        repository.state.value = repository.state.value.let { state -> state.copy(books = state.books.map { if (it.id == unrated.id) unrated else it }) }
+        repository.state.value = repository.state.value.let { state -> state.copy(books = state.books.map { if (it.id == unrated.id) unrated else it }, configurations = listOf(connected)) }
         launch()
         compose.onNodeWithContentDescription("A Field Guide to Elsewhere, Morgan Vale. Open details").remoteSelect()
         compose.onNodeWithTag("rating-summary").assertDoesNotExist()
@@ -424,6 +424,7 @@ class BookwormsRemoteTest {
     }
 
     @Test fun selectingTheRatingsLoadsCommunityReviewsOnRequest() {
+        repository.state.value = repository.state.value.copy(configurations = listOf(connected))
         launch()
         compose.onNodeWithContentDescription(firstBook).remoteSelect()
         compose.onNodeWithText("Sam Ellery").assertDoesNotExist()
@@ -897,7 +898,7 @@ class BookwormsRemoteTest {
     }
 
     @Test fun sourcesDisconnectHardcoverActsAtOnceAndKeepsFocusOnTheAccountButton() {
-        repository.state.value = repository.state.value.copy(sample = false, configurations = listOf(SourceConfiguration(Source.HARDCOVER, "7", username = "fictional-reader")))
+        repository.state.value = repository.state.value.copy(configurations = listOf(connected))
         launch()
         openSettingsSection("Sources")
         reachFocusWithDpad(hasText("Disconnect Hardcover"))
@@ -908,7 +909,7 @@ class BookwormsRemoteTest {
     }
 
     @Test fun firstLaunchWithoutSourcesOffersWelcomePopupAndSupportsChoiceNavigation() {
-        repository.state.value = repository.state.value.let { it.copy(preferences = it.preferences.copy(welcomeCompleted = false)) }
+        repository.state.value = repository.state.value.let { it.copy(offersExample = true, preferences = it.preferences.copy(welcomeCompleted = false)) }
         compose.setContent { BookwormsApp(repository, artwork, link) }
         compose.waitUntil(5_000) { compose.onAllNodesWithTag("library-welcome").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithTag("welcome-connect-hardcover").assertIsFocused()
@@ -919,13 +920,13 @@ class BookwormsRemoteTest {
         press { pressDPadUp() }
         compose.onNodeWithTag("welcome-connect-hardcover").assertIsFocused()
         press { pressDPadDown() }
-        compose.onNodeWithTag("welcome-sample-library").assertIsFocused()
+        compose.onNodeWithTag("welcome-example-profile").assertIsFocused()
         press { pressDPadDown() }
-        compose.onNodeWithTag("welcome-sample-library").assertIsFocused()
+        compose.onNodeWithTag("welcome-example-profile").assertIsFocused()
         press { pressDPadLeft() }
-        compose.onNodeWithTag("welcome-sample-library").assertIsFocused()
+        compose.onNodeWithTag("welcome-example-profile").assertIsFocused()
         press { pressDPadRight() }
-        compose.onNodeWithTag("welcome-sample-library").assertIsFocused()
+        compose.onNodeWithTag("welcome-example-profile").assertIsFocused()
         press { pressDPadUp() }
         compose.onNodeWithTag("welcome-connect-hardcover").assertIsFocused()
         press { pressDPadCenter() }
@@ -940,20 +941,57 @@ class BookwormsRemoteTest {
         compose.waitUntil(5_000) { compose.onAllNodes(hasContentDescription(currentRead) and isFocused()).fetchSemanticsNodes().isNotEmpty() }
     }
 
-    @Test fun welcomePopupExploreSampleShowsPreparationAndCompletesWelcome() {
-        repository.state.value = repository.state.value.let { it.copy(preferences = it.preferences.copy(welcomeCompleted = false)) }
+    @Test fun welcomeViewExampleProfilePreparesTheExampleShelfAndCompletesWelcome() {
+        repository.state.value = repository.state.value.let { it.copy(books = emptyList(), offersExample = true, preferences = it.preferences.copy(welcomeCompleted = false)) }
         compose.setContent { BookwormsApp(repository, artwork) }
         compose.waitUntil(5_000) { compose.onAllNodesWithTag("library-welcome").fetchSemanticsNodes().isNotEmpty() }
         press { pressDPadDown() }
-        compose.onNodeWithTag("welcome-sample-library").assertIsFocused()
+        compose.onNodeWithTag("welcome-example-profile").assertIsFocused()
         press { pressDPadCenter() }
         compose.waitUntil(5_000) { repository.state.value.preferences.welcomeCompleted }
         compose.onNodeWithTag("library-welcome").assertDoesNotExist()
         compose.waitUntil(5_000) { compose.onAllNodes(hasContentDescription(currentRead) and isFocused()).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithTag("example-label").assertIsDisplayed()
+    }
+
+    @Test fun anExampleProfileThatCantBeOpenedReturnsToTheWelcomeChoices() {
+        repository.exampleOpens = false
+        repository.state.value = repository.state.value.let { it.copy(books = emptyList(), offersExample = true, preferences = it.preferences.copy(welcomeCompleted = false)) }
+        compose.setContent { BookwormsApp(repository, artwork) }
+        compose.waitUntil(5_000) { compose.onAllNodesWithTag("library-welcome").fetchSemanticsNodes().isNotEmpty() }
+        press { pressDPadDown() }
+        press { pressDPadCenter() }
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("The example profile couldn't be opened.").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithTag("welcome-connect-hardcover").assertIsFocused()
+        assertFalse(repository.state.value.preferences.welcomeCompleted)
+        // Back leaves the welcome for the empty shelf, which offers the example again.
+        press { pressBack() }
+        compose.waitUntil(5_000) { compose.onAllNodesWithTag("view-example-profile").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithTag("welcome-example-profile").assertDoesNotExist()
+    }
+
+    @Test fun theExampleProfileShowsItsViewsAndLabelLocksViewChoicesAndConnectsFromMyShelf() {
+        repository.state.value = repository.state.value.copy(example = true, social = null)
+        launch()
+        awaitInitialFocus()
+        compose.onNodeWithTag("example-label").assertIsDisplayed()
+        // Every view without social data, whatever the reader chose.
+        listOf("My Shelf", "Year in Review", "Ambient", "Settings").forEach { compose.onNodeWithContentDescription(it).assertExists() }
+        listOf("Feed", "Compare Shelves", "Book Club", "Friends' Picks").forEach { compose.onNodeWithContentDescription(it).assertDoesNotExist() }
+        press { pressDPadDown() }
+        compose.onNodeWithTag("example-connect-hardcover").assertIsFocused()
+        press { pressDPadCenter() }
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("Sign in to Hardcover").fetchSemanticsNodes().isNotEmpty() }
+        press { pressBack() }
+        compose.onNodeWithText("Sign in to Hardcover").assertDoesNotExist()
+        compose.onNodeWithTag("example-connect-hardcover").assertIsFocused()
+        openSettingsSection("Views")
+        compose.onNode(hasText("Feed") and hasClickAction()).assertIsNotEnabled()
+        compose.onNode(hasText("My Shelf") and hasClickAction()).assertIsNotEnabled()
     }
 
     @Test fun rejectedHardcoverLoginOffersReconnectAndDisconnectAndDisablesSync() {
-        repository.state.value = repository.state.value.copy(sample = false,
+        repository.state.value = repository.state.value.copy(
             configurations = listOf(SourceConfiguration(Source.HARDCOVER, "7", username = "fictional-reader", requiresVerification = true)))
         compose.setContent { BookwormsApp(repository, artwork, link) }
         // A rejected login still opens on the first book, with the drawer closed.
@@ -1124,6 +1162,8 @@ class BookwormsRemoteTest {
     }
 
     companion object {
+        /** A working Hardcover login, for the views that need one, such as community reviews. */
+        private val connected = SourceConfiguration(Source.HARDCOVER, "7", username = "fictional-reader")
         private const val firstBook = "The Orchard at Night, Alex Rowan. Open details"
         /** Sample book 3, finished in 2026 and reread in 2025. */
         private const val lightkeeper = "The Last Lightkeeper, Sam River. Open details"
@@ -1142,7 +1182,7 @@ private class FixtureRepository : LibraryRepository {
     override val state = MutableStateFlow(LibraryState(
         books = SampleLibrary.books,
         series = mapOf(SampleLibrary.series.id to SampleLibrary.series),
-        sample = true, isLoading = false,
+        isLoading = false,
         // Past the first-launch sign-in card, which its own test opens.
         preferences = Preferences(readerId = reader.id, welcomeCompleted = true),
         social = SocialSnapshot(
@@ -1167,4 +1207,10 @@ private class FixtureRepository : LibraryRepository {
         state.value = state.value.copy(configurations = state.value.configurations.filter { it.source != source })
     }
     override suspend fun communityReviews(book: Book) = SampleLibrary.reviews
+    /** Whether [showExample] opens a fictional example: the fixture's own books, labeled as the example. */
+    var exampleOpens = true
+    override suspend fun showExample(): Boolean {
+        if (exampleOpens) state.value = state.value.copy(books = SampleLibrary.books, example = true, offersExample = false)
+        return exampleOpens
+    }
 }

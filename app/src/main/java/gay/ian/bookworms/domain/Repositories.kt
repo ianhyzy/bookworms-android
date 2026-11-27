@@ -29,6 +29,11 @@ interface LibraryRepository {
      * explicit request, never while browsing.
      */
     suspend fun communityReviews(book: Book): List<CommunityReview> = emptyList()
+    /**
+     * Shows the bundled example profile while [LibraryState.offersExample] allows it, until a
+     * source connects. Returns whether it shows; `false` when it can't be read.
+     */
+    suspend fun showExample(): Boolean = false
 }
 /** What details show when [LibraryRepository.communityReviews] fails for a reason other than a missing login, as on tvOS. */
 const val REVIEWS_FAILED = "Hardcover couldn't load reviews. Try again later."

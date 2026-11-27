@@ -115,7 +115,7 @@ internal fun BookDetails(
     val seriesFocus = remember { FocusRequester() }
     val scope = rememberCoroutineScope()
     val hardcover = state.configurations.any { it.source == Source.HARDCOVER && it.enabled && !it.requiresVerification }
-    val offersReviews = state.sample || (Source.HARDCOVER in book.sources && hardcover)
+    val offersReviews = Source.HARDCOVER in book.sources && hardcover
     val openReviews = {
         if (reviews !is ReviewsState.Loading && reviews !is ReviewsState.Loaded) scope.launch {
             reviews = ReviewsState.Loading

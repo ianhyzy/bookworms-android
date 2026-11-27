@@ -20,6 +20,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.tv.material3.Button
 import androidx.tv.material3.Icon
 import androidx.tv.material3.MaterialTheme
@@ -28,10 +29,10 @@ import gay.ian.bookworms.R
 internal enum class WelcomeStage { CHOICES, CONNECTION, PREPARATION }
 
 /**
- * First-launch welcome popup: offers "Connect Hardcover" or "Explore sample library".
- * Connecting uses the Hardcover connection card, showing connection progress when approved.
- * Once connected, or when exploring the sample library, shows "Preparing your library" until
- * covers and shelf are prepared.
+ * First-launch welcome popup: offers Connect Hardcover and, in builds with the example profile,
+ * View example profile. Connecting uses the Hardcover connection card, showing connection progress
+ * when approved. Once connected, or while the example profile opens, it shows "Preparing the shelf"
+ * until covers and shelf are prepared. A profile that can't be read returns to the choices.
  */
 @Composable
 internal fun LibraryWelcomeDialog(
@@ -43,7 +44,12 @@ internal fun LibraryWelcomeDialog(
 ) {
     var stage by remember { mutableStateOf(WelcomeStage.CHOICES) }
     val connectFocus = remember { FocusRequester() }
-    val sampleFocus = remember { FocusRequester() }
+    val exampleFocus = remember { FocusRequester() }
+    val state by model.library.collectAsStateWithLifecycle()
+    val openingExample by model.openingExample.collectAsStateWithLifecycle()
+    val exampleFailed by model.exampleFailed.collectAsStateWithLifecycle()
+    // Set from View example profile until its read ends: the empty shelf counts as ready meanwhile.
+    var awaitingExample by remember { mutableStateOf(false) }
 
     /** Back from each stage; the dialog's window receives Back, so this is its only handler. */
     fun back() {
@@ -58,9 +64,15 @@ internal fun LibraryWelcomeDialog(
         }
     }
 
+    LaunchedEffect(awaitingExample, openingExample) {
+        if (awaitingExample && !openingExample) {
+            awaitingExample = false
+            if (model.exampleFailed.value) stage = WelcomeStage.CHOICES
+        }
+    }
     // When in PREPARATION, watch for library and artwork readiness to finish automatically.
-    LaunchedEffect(stage, isLibraryReady) {
-        if (stage == WelcomeStage.PREPARATION && isLibraryReady) {
+    LaunchedEffect(stage, isLibraryReady, awaitingExample) {
+        if (stage == WelcomeStage.PREPARATION && isLibraryReady && !awaitingExample) {
             onComplete()
         }
     }
@@ -82,9 +94,15 @@ internal fun LibraryWelcomeDialog(
                         WelcomeChoices(
                             busy = busy,
                             connectFocus = connectFocus,
-                            sampleFocus = sampleFocus,
+                            exampleFocus = exampleFocus,
+                            offersExample = state.offersExample,
+                            exampleFailed = exampleFailed,
                             onConnect = { stage = WelcomeStage.CONNECTION },
-                            onExploreSample = { stage = WelcomeStage.PREPARATION },
+                            onShowExample = {
+                                model.showExample()
+                                awaitingExample = true
+                                stage = WelcomeStage.PREPARATION
+                            },
                         )
                     }
                     WelcomeStage.CONNECTION -> {
@@ -114,9 +132,11 @@ internal fun LibraryWelcomeDialog(
 private fun WelcomeChoices(
     busy: Boolean,
     connectFocus: FocusRequester,
-    sampleFocus: FocusRequester,
+    exampleFocus: FocusRequester,
+    offersExample: Boolean,
+    exampleFailed: Boolean,
     onConnect: () -> Unit,
-    onExploreSample: () -> Unit,
+    onShowExample: () -> Unit,
 ) {
     Column(
         Modifier
@@ -136,12 +156,6 @@ private fun WelcomeChoices(
             style = MaterialTheme.typography.headlineLarge,
             fontWeight = FontWeight.SemiBold,
             textAlign = TextAlign.Center,
-        )
-        Text(
-            stringResource(R.string.welcome_subtitle),
-            style = MaterialTheme.typography.bodyLarge,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            textAlign = TextAlign.Center,
             modifier = Modifier.padding(bottom = 8.dp),
         )
         Column(
@@ -155,7 +169,7 @@ private fun WelcomeChoices(
                     .focusRequester(connectFocus)
                     .testTag("welcome-connect-hardcover")
                     .focusProperties {
-                        down = sampleFocus
+                        down = if (offersExample) exampleFocus else FocusRequester.Cancel
                         up = FocusRequester.Cancel
                         left = FocusRequester.Cancel
                         right = FocusRequester.Cancel
@@ -163,12 +177,12 @@ private fun WelcomeChoices(
             ) {
                 Text(stringResource(R.string.welcome_connect_hardcover))
             }
-            Button(
-                onClick = onExploreSample,
+            if (offersExample) Button(
+                onClick = onShowExample,
                 enabled = !busy,
                 modifier = Modifier
-                    .focusRequester(sampleFocus)
-                    .testTag("welcome-sample-library")
+                    .focusRequester(exampleFocus)
+                    .testTag("welcome-example-profile")
                     .focusProperties {
                         up = connectFocus
                         down = FocusRequester.Cancel
@@ -176,9 +190,15 @@ private fun WelcomeChoices(
                         right = FocusRequester.Cancel
                     },
             ) {
-                Text(stringResource(R.string.welcome_sample_library))
+                Text(stringResource(R.string.welcome_example_profile))
             }
         }
+        if (exampleFailed) Text(
+            stringResource(R.string.example_profile_failed),
+            style = MaterialTheme.typography.bodyLarge,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center,
+        )
     }
 }
 

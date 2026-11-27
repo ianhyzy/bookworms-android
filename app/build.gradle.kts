@@ -36,6 +36,33 @@ android {
     sourceSets.getByName("androidTest").assets.srcDir("$projectDir/schemas")
 }
 kotlin { compilerOptions { jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17) } }
+
+/**
+ * Copies the JSON files of the owner's Git-ignored example profile, `ExampleProfile` at the repository root,
+ * into the APK's `ExampleProfile/` assets. Without the folder the assets hold no profile, and the
+ * app doesn't offer View example profile.
+ */
+abstract class ExampleProfileAssets : DefaultTask() {
+    @get:InputFiles @get:PathSensitive(PathSensitivity.NAME_ONLY) abstract val profile: ConfigurableFileCollection
+    @get:OutputDirectory abstract val output: DirectoryProperty
+
+    @TaskAction fun copy() {
+        val root = output.get().asFile
+        root.deleteRecursively()
+        root.mkdirs()
+        profile.files.forEach { it.copyTo(root.resolve("ExampleProfile/${it.name}")) }
+    }
+}
+val exampleProfileAssets = tasks.register<ExampleProfileAssets>("exampleProfileAssets") {
+    profile.from(rootProject.fileTree("ExampleProfile") { include("*.json") })
+}
+androidComponents.onVariants { variant ->
+    variant.sources.assets?.addGeneratedSourceDirectory(exampleProfileAssets, ExampleProfileAssets::output)
+}
+
+// The fictional sample library that JVM and instrumented tests share.
+android.sourceSets.getByName("test").kotlin.srcDir("src/sharedTest/java")
+android.sourceSets.getByName("androidTest").kotlin.srcDir("src/sharedTest/java")
 ksp { arg("room.schemaLocation", "$projectDir/schemas") }
 
 baselineProfile { automaticGenerationDuringBuild = false }

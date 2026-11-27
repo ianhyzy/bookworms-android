@@ -229,6 +229,9 @@ internal object KnownViews : KSerializer<Set<Destination>> {
 /** The views that show books, in drawer order: the ones the drawer and ambient mode each choose from. */
 val BROWSING_VIEWS = listOf(Destination.SHELF, Destination.YEAR_IN_REVIEW, Destination.FOLLOWING, Destination.COMPARISON, Destination.SHARED, Destination.FRIENDS_PICKS)
 
+/** The drawer's views while the example profile shows, as on tvOS: every view without social data. */
+val EXAMPLE_VIEWS = listOf(Destination.SHELF, Destination.YEAR_IN_REVIEW)
+
 @Serializable
 data class SourceConfiguration(
     val source: Source,
@@ -422,20 +425,39 @@ data class LibraryState(
     val isLoading: Boolean = true,
     val isRefreshing: Boolean = false,
     val isPreparingArtwork: Boolean = false,
-    val sample: Boolean = false,
+    /**
+     * Whether the shelf shows the bundled example profile ([LibraryRepository.showExample]): the
+     * owner's real reading, read-only and in memory only. It loads no social data, and connecting
+     * a source ends it.
+     */
+    val example: Boolean = false,
+    /**
+     * Whether the welcome and the empty shelf offer View example profile: the build bundles it, no
+     * source is saved, even a turned-off one, and it isn't showing.
+     */
+    val offersExample: Boolean = false,
     /**
      * The latest sync or source message, such as a failed sync, which Settings → Sources shows.
      * It never opens a dialog, so a sync never interrupts the reader; the next sync clears it.
      */
     val message: String? = null,
-    /** Series of the active Hardcover snapshot by ID, or the sample series. */
+    /** Series of the active Hardcover snapshot, or of the example profile, by ID. */
     val series: Map<Long, SeriesInfo> = emptyMap(),
 ) {
     /** Whether a refresh can reach any source; it skips disabled sources and logins that need verification. */
     val canSync: Boolean get() = configurations.any { it.enabled && !it.requiresVerification }
 
-    /** Whether an enabled source is connected, as tvOS's `isConnected`; the sample library connects none. */
-    val isConnected: Boolean get() = !sample && configurations.any { it.enabled }
+    /** Whether an enabled source is connected, as tvOS's `isConnected`. */
+    val isConnected: Boolean get() = configurations.any { it.enabled }
+
+    /**
+     * The drawer's views in drawer order: the reader's choice, or while the example profile shows,
+     * [EXAMPLE_VIEWS]. The example's list is never saved, so the reader's choice returns when it ends.
+     */
+    val drawerViews: List<Destination> get() = if (example) EXAMPLE_VIEWS else preferences.drawerViews
+
+    /** Views whose data and artwork are prepared: those in the drawer or in ambient mode. */
+    val activeViews: Set<Destination> get() = drawerViews.toSet() + preferences.ambientDestinations
 
     private val hardcover: SourceConfiguration? get() = configurations.firstOrNull { it.source == Source.HARDCOVER && it.enabled }
 

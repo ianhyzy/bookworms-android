@@ -311,7 +311,6 @@ private class PrivateFixtureRepository(fixture: PrivateReviewFixture) : LibraryR
             appearance = Appearance.DARK,
             enabledViews = BROWSING_VIEWS.toSet(),
         ),
-        sample = false,
         isLoading = false,
     ))
     override suspend fun initialize() = Unit

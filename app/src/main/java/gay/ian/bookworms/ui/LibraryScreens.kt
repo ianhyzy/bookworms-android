@@ -72,17 +72,22 @@ import kotlin.math.roundToInt
 internal fun ShelfScreen(
     state: LibraryState, books: List<Book>, artwork: ArtworkRepository,
     filter: ShelfFilter? = null, entry: Book? = null, onClearFilter: (Book?) -> Unit = {},
+    exampleFailed: Boolean = false, onShowExample: () -> Unit = {}, onConnect: () -> Unit = {},
     open: (Book) -> Unit,
 ) {
     if (books.isEmpty()) {
         StatusPanel(state.emptyShelfTitle(filter), state.emptyShelfHint())
         if (filter != null) Button(onClick = { onClearFilter(null) }, modifier = Modifier.testTag("clear-shelf-filter").semantics { contentDescription = "Clear filter: ${filter.name}" }) { Text("Show all books") }
+        else if (state.offersExample) {
+            Button(onClick = onShowExample, modifier = Modifier.testTag("view-example-profile")) { Text("View example profile") }
+            if (exampleFailed) FocusableParagraph("The example profile couldn't be opened.")
+        }
         return
     }
     val start = remember { books.firstOrNull { it.isEntry(entry) } }
     var selectedId by rememberSaveable { mutableLongStateOf((start ?: books.first()).id) }
     val selected = books.firstOrNull { it.id == selectedId } ?: books.first()
-    val clearFocus = remember { FocusRequester() }
+    val statusFocus = remember { FocusRequester() }
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             Text("${state.preferences.collection.label()} · ${state.preferences.sort.label()}${if (state.preferences.reversed) " · Reversed" else ""}", style = MaterialTheme.typography.labelLarge)
@@ -90,15 +95,19 @@ internal fun ShelfScreen(
         }
         Spacer(Modifier.height(12.dp))
         BookShelf(books, state, artwork, onFocus = { selectedId = it.id }, open = open, modifier = Modifier.weight(1f),
-            downTo = clearFocus.takeIf { filter != null }, entryKey = start?.key())
+            downTo = statusFocus.takeIf { filter != null || state.example }, entryKey = start?.key())
         Spacer(Modifier.height(12.dp))
         BookCaption(selected, state, comparesCommunity = state.preferences.sort == Sort.HOT_TAKES)
-        if (filter != null) {
-            Spacer(Modifier.height(12.dp))
-            Button(onClick = { onClearFilter(selected) }, modifier = Modifier.focusRequester(clearFocus).testTag("clear-shelf-filter").semantics { contentDescription = "Clear filter: ${filter.name}" }) {
+        // The filter's clear button and the example profile's Connect Hardcover, below the caption as on tvOS.
+        if (filter != null || state.example) Row(Modifier.padding(top = 12.dp).focusRequester(statusFocus).focusGroup(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+            if (filter != null) Button(onClick = { onClearFilter(selected) }, modifier = Modifier.testTag("clear-shelf-filter").semantics { contentDescription = "Clear filter: ${filter.name}" }) {
                 Icon(Icons.Default.Close, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(8.dp))
                 Text(filter.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            // TalkBack skips the "Example profile" label, so the button names it.
+            if (state.example) Button(onClick = onConnect, modifier = Modifier.testTag("example-connect-hardcover").semantics { contentDescription = "Example profile: Connect Hardcover" }) {
+                Text("Connect Hardcover")
             }
         }
     }
@@ -327,7 +336,7 @@ internal fun BookArtwork(
                     Column(Modifier.fillMaxSize().padding(12.dp * scale), verticalArrangement = Arrangement.SpaceBetween) {
                         Text(book.author.uppercase(), color = Color.White.copy(alpha = .85f), fontSize = (12 * scale).sp, lineHeight = (16 * scale).sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
                         BookText(book.title, book, color = Color.White, fontWeight = FontWeight.Bold, fontSize = (18 * scale).sp, lineHeight = (24 * scale).sp, maxLines = 4, overflow = TextOverflow.Ellipsis)
-                        Text(if (state.sample) "BOOKWORMS\nSAMPLE EDITION" else "COVER UNAVAILABLE", color = Color.White.copy(alpha = .75f), fontSize = (10 * scale).sp, lineHeight = (14 * scale).sp, maxLines = 2)
+                        Text("COVER UNAVAILABLE", color = Color.White.copy(alpha = .75f), fontSize = (10 * scale).sp, lineHeight = (14 * scale).sp, maxLines = 2)
                     }
                 }
             }

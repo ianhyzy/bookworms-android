@@ -119,6 +119,7 @@ fun BookwormsApp(repository: LibraryRepository, artwork: ArtworkRepository, hard
     val initializationFailed by model.initializationFailed.collectAsStateWithLifecycle()
     val shelfFilter by model.shelfFilter.collectAsStateWithLifecycle()
     val filterOrigin by model.filterOrigin.collectAsStateWithLifecycle()
+    val exampleFailed by model.exampleFailed.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     var destinationName by rememberSaveable { mutableStateOf(Destination.SHELF.name) }
@@ -207,13 +208,20 @@ fun BookwormsApp(repository: LibraryRepository, artwork: ArtworkRepository, hard
         if (ambient) window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         onDispose { window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
     }
-    LaunchedEffect(state.preferences.enabledViews) {
-        // A hidden view moves to the first one still in the drawer.
-        if (destination in BROWSING_VIEWS && destination !in state.preferences.enabledViews) destinationName = state.preferences.drawerViews.first().name
+    LaunchedEffect(state.drawerViews) {
+        // A hidden view moves to the first one still in the drawer, as when the example profile ends.
+        if (destination in BROWSING_VIEWS && destination !in state.drawerViews) destinationName = state.drawerViews.first().name
+    }
+    // The chosen year and shelf filter can name the example profile's books, so they go when it
+    // ends, as on tvOS. Only a connection ends it, from Settings or My Shelf, so no details are open.
+    var showedExample by remember { mutableStateOf(state.example) }
+    LaunchedEffect(state.example) {
+        if (showedExample && !state.example) model.forgetExampleChoices()
+        showedExample = state.example
     }
     BackHandler(enabled = ambient) { stopDisplay() }
     // Back returns to the first drawer view, then leaves the app.
-    val homeView = state.preferences.drawerViews.first()
+    val homeView = state.drawerViews.first()
     BackHandler(enabled = !ambient && details == null && credentials == null && !showWelcome && destination != homeView) {
         destinationName = homeView.name
     }
@@ -331,7 +339,7 @@ fun BookwormsApp(repository: LibraryRepository, artwork: ArtworkRepository, hard
                             Box(Modifier.height(40.dp), contentAlignment = Alignment.CenterStart) {
                                 if (drawerValue == DrawerValue.Open) DrawerHeader(drawerAccount, state, artwork)
                             }
-                            (state.preferences.drawerViews + Destination.AMBIENT + Destination.SETTINGS).forEach { target ->
+                            (state.drawerViews + Destination.AMBIENT + Destination.SETTINGS).forEach { target ->
                                 val select = { destinationName = target.name; pendingContentFocus = true }
                                 // Settings leads to Reconnect Hardcover, so it carries the header's mark.
                                 val marked = target == Destination.SETTINGS && drawerAccount.needsReconnect
@@ -364,12 +372,9 @@ fun BookwormsApp(repository: LibraryRepository, artwork: ArtworkRepository, hard
                         }
                     },
                 ) {
+                  Box(Modifier.fillMaxSize()) {
                     // The collapsed rail is 72 dp wide: 56 dp items with 8 dp on each side.
                     Column(Modifier.fillMaxSize().padding(start = 92.dp, end = 40.dp, top = 32.dp, bottom = 32.dp).focusRequester(contentFocus).focusGroup()) {
-                        if (state.sample) {
-                            Text("Fictional sample library", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onBackground.copy(alpha = .6f), maxLines = 2, overflow = TextOverflow.Ellipsis)
-                            Spacer(Modifier.height(12.dp))
-                        }
                         if (state.isLoading) {
                             Column {
                                 StatusPanel(
@@ -384,7 +389,9 @@ fun BookwormsApp(repository: LibraryRepository, artwork: ArtworkRepository, hard
                             // Back from a filtered shelf recomposes the view it was opened from; `entry` is the book whose details reopen over it.
                             Destination.YEAR_IN_REVIEW -> YearInReviewScreen(state, data.years, artwork, model, shelfChange?.entry) { details = it }
                             Destination.SHELF -> if (shelfReady) ShelfScreen(state, data.shelf, artwork, data.shelfFilter, shelfChange?.entry,
-                                onClearFilter = { model.filterShelf(null); shelfChange = ShelfChange(null, it) }) { details = it }
+                                onClearFilter = { model.filterShelf(null); shelfChange = ShelfChange(null, it) },
+                                exampleFailed = exampleFailed, onShowExample = model::showExample,
+                                onConnect = { credentials = Source.HARDCOVER }) { details = it }
                             Destination.FOLLOWING -> FollowingScreen(state, artwork, shelfChange?.entry) { details = it }
                             Destination.COMPARISON -> ComparisonScreen(state, data, artwork, model, shelfChange?.entry) { details = it }
                             Destination.SHARED -> SharedScreen(state, data.shared, artwork, model, shelfChange?.entry, sorting = data.preferences?.sharedSort != state.preferences.sharedSort) { details = it }
@@ -398,6 +405,8 @@ fun BookwormsApp(repository: LibraryRepository, artwork: ArtworkRepository, hard
                             }
                         }
                     }
+                    if (state.example) ExampleLabel(Modifier.align(Alignment.TopCenter))
+                  }
                 }
                 }
             }
@@ -417,12 +426,13 @@ fun BookwormsApp(repository: LibraryRepository, artwork: ArtworkRepository, hard
                             } else closeDetails()
                             destinationName = Destination.SHELF.name
                         }
-                    }.takeIf { Destination.SHELF in state.preferences.enabledViews },
+                    }.takeIf { Destination.SHELF in state.drawerViews },
                     onOpenBook = { details = it },
                     exitAllowed = { leavingDetails[0] },
                     dismiss = ::closeDetails,
                     focusedFilter = filterReturn?.takeIf { it.first == book }?.second,
                 )
+                if (state.example) ExampleLabel(Modifier.align(Alignment.TopCenter))
             }
             if (showWelcome) {
                 LibraryWelcomeDialog(
@@ -448,6 +458,17 @@ fun BookwormsApp(repository: LibraryRepository, artwork: ArtworkRepository, hard
         }
     }
     }
+}
+
+/**
+ * Names the example profile at the top of the screen, level with a view's title, as on tvOS. It
+ * takes no focus, and TalkBack skips it: My Shelf's Connect Hardcover names the example instead.
+ */
+@Composable
+private fun ExampleLabel(modifier: Modifier) {
+    Text("Example profile", color = Color.White, style = MaterialTheme.typography.labelLarge, maxLines = 1,
+        modifier = modifier.padding(top = 26.dp).background(Color.Black.copy(alpha = .55f), CircleShape)
+            .padding(horizontal = 16.dp, vertical = 6.dp).testTag("example-label").clearAndSetSemantics { })
 }
 
 /** What the open drawer names: the saved Hardcover profile, and whether its login needs reconnecting. */

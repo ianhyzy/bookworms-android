@@ -49,6 +49,30 @@ class BookwormsViewModel(private val repository: LibraryRepository, private val 
         mutableFilterOrigin.value = origin
         action { repository.filterShelf(filter) }
     }
+    /**
+     * Forgets the session's year and shelf filter, which can name the example profile's books once
+     * it ends, as on tvOS.
+     */
+    fun forgetExampleChoices() {
+        mutableReviewYear.value = null
+        action { repository.selectReviewYear(null) }
+        filterShelf(null)
+    }
+    private val mutableOpeningExample = MutableStateFlow(false)
+    /** Whether the example profile is loading, so the welcome's preparation card waits for its books. */
+    val openingExample = mutableOpeningExample.asStateFlow()
+    private val mutableExampleFailed = MutableStateFlow(false)
+    /** Whether the latest View example profile couldn't open the profile; the welcome and the empty shelf say so. */
+    val exampleFailed = mutableExampleFailed.asStateFlow()
+    /** Shows the example profile; a connection that wins meanwhile doesn't count as a failure. */
+    fun showExample() {
+        mutableExampleFailed.value = false
+        mutableOpeningExample.value = true
+        action {
+            try { mutableExampleFailed.value = !repository.showExample() && library.value.books.isEmpty() }
+            finally { mutableOpeningExample.value = false }
+        }
+    }
     /** Loads community reviews on explicit request; failures surface as [SourceFailure]. */
     suspend fun communityReviews(book: Book) = repository.communityReviews(book)
     var displaying: Boolean = false

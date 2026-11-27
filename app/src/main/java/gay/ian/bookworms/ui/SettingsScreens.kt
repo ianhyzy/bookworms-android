@@ -99,8 +99,8 @@ internal fun SettingsScreen(state: LibraryState, model: BookwormsViewModel, busy
                     prefs.drawerViews.size.let { shown ->
                         BROWSING_VIEWS.forEach { destination ->
                             val enabled = destination in prefs.enabledViews
-                            // The last visible view stays on.
-                            ToggleRow(destination.title(), enabled, enabled = !(enabled && shown == 1)) { model.preferences { it.copy(enabledViews = if (enabled) it.enabledViews - destination else it.enabledViews + destination) } }
+                            // The last visible view stays on. The example profile's drawer is fixed, so its choices would save unseen.
+                            ToggleRow(destination.title(), enabled, enabled = !state.example && !(enabled && shown == 1)) { model.preferences { it.copy(enabledViews = if (enabled) it.enabledViews - destination else it.enabledViews + destination) } }
                         }
                     }
                 }) {
