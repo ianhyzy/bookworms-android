@@ -754,8 +754,9 @@ class BookwormsRemoteTest {
         press { pressDPadRight() }
         compose.onNodeWithTag("series-book-8").assertIsFocused()
         press { pressDPadRight() }
-        compose.onNodeWithTag("series-book-9").assertIsFocused().assert(hasContentDescription("#3, The Last Harvest, not in your library"))
-        compose.onNodeWithText("The Last Harvest (not out yet)").assertIsDisplayed()
+        compose.onNodeWithTag("series-book-9").assertIsFocused().assert(hasContentDescription("#3, The Last Harvest, not yet released, not in your library"))
+        compose.onNodeWithText("#3 · Out in ${java.time.Year.now().value + 1}").assertIsDisplayed()
+        compose.onNodeWithText("The Last Harvest").assertIsDisplayed()
         // A book outside the library has no details to open.
         press { pressDPadCenter() }
         compose.onNodeWithTag("series-book-9").assertIsFocused()

@@ -613,21 +613,20 @@ private fun SeriesPopup(series: SeriesInfo, current: Book, state: LibraryState, 
                                         val mine = owned[entry.id]
                                         val isCurrent = entry.id == current.id
                                         val position = positionLabel(entry.position)
+                                        val unreleased = (entry.releaseYear ?: 0) > year
                                         Column(Modifier.width(columnWidth), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                             CoverCard(mine ?: Book(entry.id, entry.title, author = "", coverUrl = entry.coverUrl), state, artwork, 108.dp,
                                                 onClick = { mine?.let(open) }, onFocus = {}, columnWidth = 72.dp, onShelf = false,
-                                                description = "$position, ${entry.title}${if (mine == null) ", not in your library" else ""}",
+                                                description = "$position, ${entry.title}${if (unreleased) ", not yet released" else ""}${if (mine == null) ", not in your library" else ""}",
                                                 modifier = Modifier.testTag("series-book-${entry.id}")
                                                     .then(if (isCurrent || mine?.isFinished == true) Modifier else Modifier.graphicsLayer { alpha = .4f; compositingStrategy = CompositingStrategy.ModulateAlpha })
                                                     .then(if (isCurrent) Modifier.focusRequester(initialFocus) else Modifier))
                                             // The pager composes covers as it lays out, so the current one takes focus when it first appears.
                                             if (isCurrent) LaunchedEffect(Unit) { if (!focusPlaced) { focusPlaced = true; initialFocus.requestFocus() } }
-                                            Text(listOfNotNull(position, entry.releaseYear?.toString()).joinToString(" · "), style = MaterialTheme.typography.labelMedium, maxLines = 1)
-                                            Text(when {
-                                                isCurrent -> "This book"
-                                                (entry.releaseYear ?: 0) > year -> "${entry.title} (not out yet)"
-                                                else -> entry.title
-                                            }, style = MaterialTheme.typography.bodySmall, color = caption, textAlign = TextAlign.Center, minLines = 2, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                            // The release status shares this line so a truncated title can't hide it.
+                                            Text(listOfNotNull(position, entry.releaseYear?.let { if (unreleased) "Out in $it" else it.toString() }).joinToString(" · "),
+                                                style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                                            Text(if (isCurrent) "This book" else entry.title, style = MaterialTheme.typography.bodySmall, color = caption, textAlign = TextAlign.Center, minLines = 2, maxLines = 2, overflow = TextOverflow.Ellipsis)
                                         }
                                     }
                                 }
