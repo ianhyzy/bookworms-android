@@ -258,6 +258,7 @@ class DefaultLibraryRepository(
                     publishSocial(social)
                 }
             } catch (cancelled: CancellationException) { throw cancelled }
+            catch (stale: Stale) { throw stale }
             catch (failure: Exception) {
                 val kind = (failure as? SourceFailure)?.kind
                 // A rejected login fails the source as a library sync does: it asks to reconnect and clears social data.
@@ -266,7 +267,6 @@ class DefaultLibraryRepository(
                     return false
                 }
                 return mutations.withLock {
-                    // A request that found this sync stale threw Stale, which this check throws again.
                     checkCurrent()
                     val message = if (kind == SourceFailure.Kind.PERMISSION)
                         "Hardcover denied access. Reconnect with read:social and read:users, along with the library read permissions."
