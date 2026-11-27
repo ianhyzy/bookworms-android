@@ -973,6 +973,11 @@ class BookwormsRemoteTest {
     @Test fun theExampleProfileShowsItsViewsAndLabelLocksViewChoicesAndConnectsFromMyShelf() {
         repository.state.value = repository.state.value.copy(example = true, social = null)
         launch()
+        // My Shelf enters at the covers, and Left from the first one reaches the drawer.
+        awaitInitialFocus()
+        press { pressDPadLeft() }
+        compose.waitUntil(5_000) { compose.onAllNodes(isFocused() and navigationItem).fetchSemanticsNodes().isNotEmpty() }
+        press { pressDPadRight() }
         awaitInitialFocus()
         compose.onNodeWithTag("example-label").assertIsDisplayed()
         // Every view without social data, whatever the reader chose.
@@ -985,6 +990,10 @@ class BookwormsRemoteTest {
         press { pressBack() }
         compose.onNodeWithText("Sign in to Hardcover").assertDoesNotExist()
         compose.onNodeWithTag("example-connect-hardcover").assertIsFocused()
+        // The drawer stays reachable from the button, as from the covers.
+        press { pressDPadLeft() }
+        compose.waitUntil(5_000) { compose.onAllNodes(isFocused() and navigationItem).fetchSemanticsNodes().isNotEmpty() }
+        press { pressDPadRight() }
         openSettingsSection("Views")
         compose.onNode(hasText("Feed") and hasClickAction()).assertIsNotEnabled()
         compose.onNode(hasText("My Shelf") and hasClickAction()).assertIsNotEnabled()

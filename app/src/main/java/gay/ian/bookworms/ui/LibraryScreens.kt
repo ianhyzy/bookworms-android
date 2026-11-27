@@ -88,18 +88,23 @@ internal fun ShelfScreen(
     var selectedId by rememberSaveable { mutableLongStateOf((start ?: books.first()).id) }
     val selected = books.firstOrNull { it.id == selectedId } ?: books.first()
     val statusFocus = remember { FocusRequester() }
-    Column(Modifier.fillMaxSize()) {
+    val shelfFocus = remember { FocusRequester() }
+    val hasStatus = filter != null || state.example
+    // The status row's buttons sit left of the first cover, so focus would enter there without this.
+    Column(Modifier.fillMaxSize().entryFocus(shelfFocus.takeIf { hasStatus })) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             Text("${state.preferences.collection.label()} · ${state.preferences.sort.label()}${if (state.preferences.reversed) " · Reversed" else ""}", style = MaterialTheme.typography.labelLarge)
             if (state.isPreparingArtwork) Text("Preparing covers…", style = MaterialTheme.typography.labelMedium)
         }
         Spacer(Modifier.height(12.dp))
-        BookShelf(books, state, artwork, onFocus = { selectedId = it.id }, open = open, modifier = Modifier.weight(1f),
-            downTo = statusFocus.takeIf { filter != null || state.example }, entryKey = start?.key())
+        BookShelf(books, state, artwork, onFocus = { selectedId = it.id }, open = open, modifier = Modifier.weight(1f).focusRequester(shelfFocus),
+            downTo = statusFocus.takeIf { hasStatus }, entryKey = start?.key())
         Spacer(Modifier.height(12.dp))
         BookCaption(selected, state, comparesCommunity = state.preferences.sort == Sort.HOT_TAKES)
         // The filter's clear button and the example profile's Connect Hardcover, below the caption as on tvOS.
-        if (filter != null || state.example) Row(Modifier.padding(top = 12.dp).focusRequester(statusFocus).focusGroup(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+        // They start where the first cover does: a button further left would be the nearest focus
+        // target Left of that cover, which must lead to the drawer.
+        if (hasStatus) Row(Modifier.padding(start = 8.dp, top = 12.dp).focusRequester(statusFocus).focusGroup(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
             if (filter != null) Button(onClick = { onClearFilter(selected) }, modifier = Modifier.testTag("clear-shelf-filter").semantics { contentDescription = "Clear filter: ${filter.name}" }) {
                 Icon(Icons.Default.Close, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(8.dp))
