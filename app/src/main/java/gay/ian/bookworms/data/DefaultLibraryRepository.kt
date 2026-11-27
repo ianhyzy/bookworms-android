@@ -37,11 +37,13 @@ class DefaultLibraryRepository(
     private val initialization = Mutex()
     private val refreshGate = Mutex()
     private var initialized = false
-    private var refreshTask: Deferred<Unit>? = null
+    /** Runs every refresh task, so an account change cancels them all, including one that a queued task waits for. */
+    private val refreshes = CoroutineScope(scope.coroutineContext + SupervisorJob(scope.coroutineContext.job))
+    /** The latest refresh task; guarded by [refreshGate]. */
+    private var refreshTask: RefreshTask? = null
     /**
-     * The latest social sync, set before it starts. A social preference change cancels it alone, so
-     * a library sync that is running keeps going. Reset when a refresh task starts, so a task that
-     * hasn't reached its social sync yet leaves it `null`.
+     * The latest social sync, from a refresh or a connection, set before it starts. A social
+     * preference change cancels it alone, so a library sync that is running keeps going.
      */
     @Volatile private var socialPass: Job? = null
     /** The latest artwork preparation, which an account change cancels instead of waiting for its downloads. */
@@ -78,17 +80,17 @@ class DefaultLibraryRepository(
     override suspend fun refresh(manual: Boolean, socialOnly: Boolean) {
         initialize()
         val work = refreshGate.withLock {
-            val active = refreshTask?.takeIf { it.isActive }
+            val active = refreshTask?.takeIf { it.work.isActive }
             // A social-only refresh follows a social preference change, so it can share a task only
-            // if that task's social sync hasn't started; otherwise it runs after the task ends.
-            active?.takeIf { !socialOnly || socialPass == null } ?: run {
+            // if no social sync has started since that task began; otherwise it runs after the task ends.
+            active?.takeIf { !socialOnly || socialPass === it.socialBefore }?.work ?: run {
                 if (manual && now() - lastManual in 0 until MANUAL_COOLDOWN && lastManual != 0L) {
                     mutable.update { it.copy(message = "Please wait a moment before refreshing again.") }
                     return
                 }
                 if (manual) lastManual = now()
-                socialPass = null
-                scope.async { active?.join(); performRefresh(manual, socialOnly) }.also { refreshTask = it }
+                refreshes.async { active?.work?.join(); performRefresh(manual, socialOnly) }
+                    .also { refreshTask = RefreshTask(it, socialPass) }
             }
         }
         try { work.await() } catch (_: CancellationException) {
@@ -435,7 +437,10 @@ class DefaultLibraryRepository(
         val result = mutations.withLock { ++generation }
         socialPass?.cancel()
         preparation?.cancel()
-        refreshGate.withLock { refreshTask?.cancelAndJoin(); refreshTask = null }
+        refreshGate.withLock {
+            refreshes.coroutineContext.job.children.toList().forEach { it.cancelAndJoin() }
+            refreshTask = null
+        }
         return result
     }
 
@@ -711,6 +716,8 @@ class DefaultLibraryRepository(
                 else "$name could not refresh. Check the connection; previously saved books remain available."
         }
     }
+    /** A refresh task and [socialPass] as it began, which tells whether the task's social sync has started. */
+    private class RefreshTask(val work: Deferred<Unit>, val socialBefore: Job?)
     private data class SocialFailure(val at: Long, val message: String, val views: Set<Destination>, val blocksRefresh: Boolean)
     private class AccountMismatch : Exception()
     /** The vault failed to read a source's saved login for a reason other than its absence. */

@@ -176,6 +176,23 @@ class RepositoryStorageTest {
         assertNull(credentials.read(Source.HARDCOVER))
         assertTrue(Source.HARDCOVER in artwork.invalidated)
     }
+    @Test fun disconnectStopsTheRefreshThatAQueuedSocialRefreshWaitsFor() = runBlocking {
+        repository.connectHardcover("fixture")
+        repository.updatePreferences(shelfOnly.copy(enabledViews = setOf(Destination.SHELF, Destination.COMPARISON), readerId = 8))
+        val started = CompletableDeferred<Unit>()
+        val stopped = CompletableDeferred<Unit>()
+        source.beforeRated = { reader ->
+            if (reader == 8L) { started.complete(Unit); try { awaitCancellation() } finally { stopped.complete(Unit) } }
+        }
+        val refresh = async { repository.refresh(manual = true) }
+        started.await()
+        // The running task's social sync has started, so this one is queued behind it.
+        val queued = async(Dispatchers.IO, start = CoroutineStart.UNDISPATCHED) { repository.refresh(socialOnly = true) }
+        repository.disconnect(Source.HARDCOVER)
+        assertNotNull("The old account's reader request stops", withTimeoutOrNull(5_000) { stopped.await() })
+        refresh.await(); queued.await()
+        assertTrue(repository.state.value.configurations.isEmpty())
+    }
     @Test fun disconnectThatCannotRemoveTheLoginStillRevokesItAndInvalidatesArtwork() = runBlocking {
         repository.connectHardcover(HardcoverLogin("fixture-access-1", "fixture-refresh-1", time + 7 * DAY))
         credentials.removeFailure = java.io.IOException("Fixture vault file stays")
