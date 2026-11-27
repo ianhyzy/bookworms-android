@@ -314,16 +314,17 @@ private fun DetailChip(text: String, action: String, modifier: Modifier, icon: I
 @Composable
 private fun FactsLine(book: Book) {
     val caption = MaterialTheme.colorScheme.onBackground.copy(alpha = .72f)
+    // A book read in print and on audio shows both format icons, as the shelf caption does.
     val facts = listOfNotNull(
-        book.formatLabel?.let { Triple(if (book.formatParts.size > 1) Icons.AutoMirrored.Filled.LibraryBooks else formatIcon(it), "Format", it) },
-        book.publicationYear?.let { Triple(Icons.Default.CalendarMonth, "Published", it.toString()) },
-        book.lengthLabel?.let { Triple(Icons.Default.AutoStories, "Length", it) },
-        book.readCount.takeIf { it > 1 }?.let { Triple(Icons.Default.Replay, "Read", "$it times") },
+        book.formatLabel?.let { Triple(book.formatParts.map(::formatIcon), "Format", it) },
+        book.publicationYear?.let { Triple(listOf(Icons.Default.CalendarMonth), "Published", it.toString()) },
+        book.lengthLabel?.let { Triple(listOf(Icons.Default.AutoStories), "Length", it) },
+        book.readCount.takeIf { it > 1 }?.let { Triple(listOf(Icons.Default.Replay), "Read", "$it times") },
     )
     FlowRow(horizontalArrangement = Arrangement.spacedBy(13.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        facts.forEach { (icon, label, value) ->
+        facts.forEach { (icons, label, value) ->
             Row(Modifier.testTag("detail-fact-$label").talkBackStop(), horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
-                Icon(icon, contentDescription = null, modifier = Modifier.size(16.dp), tint = caption)
+                Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) { icons.forEach { Icon(it, contentDescription = null, modifier = Modifier.size(16.dp), tint = caption) } }
                 Text("$label: $value", style = MaterialTheme.typography.titleSmall, color = caption, maxLines = 1)
             }
         }
