@@ -124,7 +124,7 @@ internal class FictionalLibraryReview(
         compose.onNodeWithContentDescription("QR code: open hardcover.app/account/api on your phone").assertIsDisplayed()
         compose.onNodeWithText("Enter token").remoteSelect()
         capture("12-hardcover-entry", hasTestTag("hardcover-phone-help"))
-        compose.onNodeWithText("Cancel").remoteSelect()
+        closeSignIn()
         settingsTab("Shelf")
         capture("14-settings-shelf", hasText("Books shown"))
         settingsTab("Views")
@@ -266,7 +266,7 @@ internal class FictionalLibraryReview(
             assertTextScale("Enter token", 1.5f)
             compose.onNodeWithContentDescription("QR code: open hardcover.app/account/api on your phone").assertIsDisplayed()
             capture("26-large-text-hardcover-qr", hasTestTag("hardcover-create-help"))
-            compose.onNodeWithText("Cancel").remoteSelect()
+            closeSignIn()
         } finally {
             // Scaling is local to this composition; no persistent device setting is changed.
             compose.runOnIdle {
@@ -283,6 +283,14 @@ internal class FictionalLibraryReview(
         device.pressDPadRight(); compose.waitForIdle()
         compose.onNode(hasText("Use an access token instead") and isFocused()).assertExists()
         device.pressDPadCenter(); compose.waitForIdle()
+    }
+
+    /** Token entry's Cancel returns to the sign-in card, and Back closes the card. */
+    private fun closeSignIn() {
+        compose.onNodeWithText("Cancel").remoteSelect()
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("BOOK-WORM").fetchSemanticsNodes().isNotEmpty() }
+        device.pressBack(); compose.waitForIdle()
+        compose.onNodeWithText("Sign in to Hardcover").assertDoesNotExist()
     }
 
     /** Moves to a Settings tab with the D-pad: Up reaches the tab row, and focusing a tab selects it. */
