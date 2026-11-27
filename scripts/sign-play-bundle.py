@@ -11,6 +11,8 @@ import sys
 import tempfile
 import zipfile
 
+from android_env import toolchain_env
+
 ROOT = Path(__file__).resolve().parent.parent
 KEYSTORE = ROOT / '.local/signing/bookworms-upload.p12'
 SERVICE = b'gay.ian.bookworms.play-upload'
@@ -82,7 +84,10 @@ def main():
     certificate = output.with_suffix('.upload-certificate.pem')
     if certificate.exists():
         parser.error(f'Refusing to overwrite certificate: {certificate}')
-    java_home = Path(os.environ.get('JAVA_HOME', '/Applications/Android Studio.app/Contents/jbr/Contents/Home'))
+    java_home = toolchain_env().get('JAVA_HOME')
+    if not java_home:
+        parser.error('Install Android Studio or set JAVA_HOME to a JDK.')
+    java_home = Path(java_home)
     keytool, jarsigner = str(java_home / 'bin/keytool'), str(java_home / 'bin/jarsigner')
     password = keychain()
     if args.initialize:

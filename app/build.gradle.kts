@@ -50,6 +50,27 @@ tasks.matching { it.name == "copyReleaseBaselineProfileIntoSrc" }.configureEach 
     }
 }
 
+// gay.ian.bookworms.ui.Text replaces tv-material3's Text, which adds an offscreen layer to every
+// label. Lint depends on this check, so every script and CI enforce it.
+val checkTextImports by tasks.registering {
+    group = "verification"
+    description = "Fails when a Kotlin source imports androidx.tv.material3.Text."
+    val sources = fileTree("src") { include("**/*.kt") }
+    inputs.files(sources)
+    doLast {
+        val offenders = sources.filter { file ->
+            file.useLines { lines -> lines.any { it == "import androidx.tv.material3.Text" } }
+        }
+        if (!offenders.isEmpty) {
+            throw GradleException(
+                "Use gay.ian.bookworms.ui.Text instead of androidx.tv.material3.Text in:\n" +
+                    offenders.joinToString("\n"),
+            )
+        }
+    }
+}
+tasks.named { it == "lint" }.configureEach { dependsOn(checkTextImports) }
+
 dependencies {
     baselineProfile(project(":baselineprofile"))
     implementation(platform(libs.compose.bom))

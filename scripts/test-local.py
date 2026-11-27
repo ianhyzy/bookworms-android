@@ -24,6 +24,7 @@ import sys
 import time
 import uuid
 
+from android_env import toolchain_env
 from local_test_report import write_reports
 from local_test_validation import ValidationError, discover_tests, validate_captures, validate_junit
 from private_fixture import PrivateFixtureError, load_private_fixture
@@ -169,30 +170,7 @@ class Run:
         self.output = ROOT / ".local/test-runs" / self.run_id
         self.output.mkdir(parents=True)
         (self.output / "logs").mkdir()
-        self.env = dict(os.environ)
-        if "ANDROID_HOME" not in os.environ:
-            local_props = ROOT / "local.properties"
-            if local_props.is_file():
-                for line in local_props.read_text(encoding="utf-8").splitlines():
-                    if line.startswith("sdk.dir="):
-                        sdk_val = line.split("=", 1)[1].strip().replace(r"\:", ":")
-                        self.env["ANDROID_HOME"] = sdk_val
-                        break
-        self.env.setdefault("ANDROID_HOME", str(ROOT / ".local/sdk"))
-        self.env.setdefault("GRADLE_USER_HOME", str(ROOT / ".local/gradle"))
-        studio_java = Path("/Applications/Android Studio.app/Contents/jbr/Contents/Home")
-        if studio_java.exists():
-            self.env.setdefault("JAVA_HOME", str(studio_java))
-        if sys.platform == "win32":
-            win_studio_jbr = Path("C:/Program Files/Android/Android Studio/jbr")
-            if win_studio_jbr.exists():
-                self.env.setdefault("JAVA_HOME", str(win_studio_jbr))
-            temurin = Path("C:/Program Files/Eclipse Adoptium/jdk-17.0.20.101-hotspot")
-            if temurin.exists():
-                self.env.setdefault("JAVA_HOME", str(temurin))
-        if self.env.get("JAVA_HOME"):
-            path_sep = ";" if sys.platform == "win32" else ":"
-            self.env["PATH"] = str(Path(self.env["JAVA_HOME"]) / "bin") + path_sep + self.env["PATH"]
+        self.env = toolchain_env(root=ROOT)
         # Target the local ADB server and our serial, never an inherited physical-TV target.
         for key in ("ANDROID_SERIAL", "ADB_SERVER_SOCKET", "ANDROID_ADB_SERVER_ADDRESS"):
             self.env.pop(key, None)

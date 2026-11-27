@@ -76,6 +76,21 @@ class SourceIdentityTests(unittest.TestCase):
         self.assertEqual(self.original, runner.source_identity(self.root))
 
 
+class ToolchainTests(unittest.TestCase):
+    def test_sdk_comes_from_the_environment_then_local_properties_then_the_repository(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            base = {"PATH": "/usr/bin", "JAVA_HOME": "/jdk"}
+            self.assertEqual(str(root / ".local/sdk"), runner.toolchain_env(base, root)["ANDROID_HOME"])
+            (root / "local.properties").write_text("sdk.dir=C\\:\\\\Android\\\\Sdk\n", encoding="utf-8")
+            env = runner.toolchain_env(base, root)
+            self.assertEqual("C:\\Android\\Sdk", env["ANDROID_HOME"])
+            self.assertEqual("/sdk", runner.toolchain_env(base | {"ANDROID_HOME": "/sdk"}, root)["ANDROID_HOME"])
+            self.assertEqual(str(root / ".local/gradle"), env["GRADLE_USER_HOME"])
+            self.assertEqual("/jdk", env["JAVA_HOME"])
+            self.assertTrue(env["PATH"].startswith(os.pathsep.join([str(Path("/jdk/bin")), str(Path("C:\\Android\\Sdk/platform-tools"))])))
+
+
 class MatrixTests(unittest.TestCase):
     def test_full_matrix_and_ui_subset_preserve_config(self) -> None:
         config = matrix()
