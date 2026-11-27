@@ -41,12 +41,7 @@ interface CredentialRepository {
      * Saves `secret` only while the saved secret still equals `expected`, so a renewed login never
      * replaces a newer connection or restores a removed one. Implementations make this atomic.
      */
-    suspend fun replace(source: Source, expected: String, secret: String): Boolean =
-        if (read(source) == expected) { write(source, secret); true } else false
-}
-interface PreferencesRepository {
-    val preferences: StateFlow<Preferences>
-    suspend fun update(preferences: Preferences)
+    suspend fun replace(source: Source, expected: String, secret: String): Boolean
 }
 /** A prepared cover file and its width-to-height ratio; `ratio` is `null` when it is not known yet. */
 data class CachedCover(val path: String, val ratio: Float?)
@@ -74,16 +69,16 @@ interface HardcoverGateway {
     /** Readers `ownerId` follows, leaving out readers they blocked; a block-list failure fails the request. */
     suspend fun following(token: String, ownerId: Long): List<Reader>
     /** The signed-in reader's public profile, for their name and photo; `null` when unavailable. */
-    suspend fun owner(token: String): Reader? = null
+    suspend fun owner(token: String): Reader?
     /** The newest feed event per book from followed readers, newest first; events without a book are left out. */
     suspend fun activities(token: String, ownerId: Long): List<Activity>
     suspend fun ratedBooks(token: String, readerId: Long): List<RatedBook>
     /** IDs of the books on `ownerId`'s Ignored shelf, which Friends' Picks never recommends. */
-    suspend fun ignoredBooks(token: String, ownerId: Long): Set<Long> = emptySet()
+    suspend fun ignoredBooks(token: String, ownerId: Long): Set<Long>
     /** Community reviews of `bookId`, leaving out readers `ownerId` blocked; a block-list failure fails the request. */
-    suspend fun reviews(token: String, bookId: Long, ownerId: Long): List<CommunityReview> = emptyList()
+    suspend fun reviews(token: String, bookId: Long, ownerId: Long): List<CommunityReview>
     /** The series with these IDs and their main books, fetched in batches during a library sync. */
-    suspend fun series(token: String, ids: Set<Long>): List<SeriesInfo> = emptyList()
+    suspend fun series(token: String, ids: Set<Long>): List<SeriesInfo>
 }
 interface CwaGateway {
     suspend fun library(server: String, username: String, password: String): List<Book>

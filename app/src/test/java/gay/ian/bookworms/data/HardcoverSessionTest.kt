@@ -137,5 +137,6 @@ class HardcoverSessionTest {
         override suspend fun read(source: Source) = values[source]
         override suspend fun write(source: Source, secret: String) { values[source] = secret }
         override suspend fun remove(source: Source) { values.remove(source) }
+        override suspend fun replace(source: Source, expected: String, secret: String) = (values[source] == expected).also { if (it) values[source] = secret }
     }
 }

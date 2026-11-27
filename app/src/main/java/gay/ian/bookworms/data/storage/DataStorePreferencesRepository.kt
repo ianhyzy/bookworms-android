@@ -5,7 +5,6 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import gay.ian.bookworms.domain.Preferences
-import gay.ian.bookworms.domain.PreferencesRepository
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
@@ -14,10 +13,11 @@ import kotlinx.serialization.json.Json
 
 private val Context.bookwormsPreferences by preferencesDataStore(name = "bookworms_preferences")
 
-class DataStorePreferencesRepository(context: Context) : PreferencesRepository {
+/** Saves preferences in DataStore and publishes them; [initialize] loads the saved copy before first use. */
+class DataStorePreferencesRepository(context: Context) {
     private val store = context.applicationContext.bookwormsPreferences
     private val value = MutableStateFlow(Preferences())
-    override val preferences = value.asStateFlow()
+    val preferences = value.asStateFlow()
     private val key = stringPreferencesKey("settings_v1")
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
 
@@ -27,7 +27,7 @@ class DataStorePreferencesRepository(context: Context) : PreferencesRepository {
             ?: Preferences().migrated()
     }
 
-    override suspend fun update(preferences: Preferences) {
+    suspend fun update(preferences: Preferences) {
         val validated = preferences.migrated().validated()
         store.edit { it[key] = json.encodeToString(validated) }
         value.value = validated

@@ -13,15 +13,17 @@ import java.security.KeyStore
 
 @RunWith(AndroidJUnit4::class)
 class KeystoreCredentialRepositoryTest {
-    @Test fun ciphertextIsDeviceOnlyAndInvalidationRequiresReconnect() = runBlocking {
+    @Test fun ciphertextStaysOutOfBackupsAndAnInvalidatedKeyReadsAsMissing() = runBlocking {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val vault = KeystoreCredentialRepository(context)
         val fixture = "fictional-test-credential"
         try {
             vault.write(Source.HARDCOVER, fixture)
             assertEquals(fixture, vault.read(Source.HARDCOVER))
-            val disk = File(context.noBackupFilesDir, "credentials/hardcover.vault").readBytes()
-            assertFalse(disk.toString(Charsets.UTF_8).contains(fixture))
+            // Android never backs up noBackupFilesDir, so the ciphertext can't reach another device.
+            val file = File(context.noBackupFilesDir, "credentials/hardcover.vault")
+            assertTrue(file.isFile)
+            assertFalse(file.readBytes().toString(Charsets.UTF_8).contains(fixture))
             KeyStore.getInstance("AndroidKeyStore").apply { load(null); deleteEntry("bookworms.credentials.v1.hardcover") }
             assertNull(vault.read(Source.HARDCOVER))
             vault.write(Source.HARDCOVER, fixture)
