@@ -65,7 +65,7 @@ class BookwormsViewModel(private val repository: LibraryRepository, private val 
         }
     }
     fun preferences(transform: (Preferences) -> Preferences) = action {
-        repository.updatePreferences { transform(it).validated() }
+        repository.updatePreferences(transform)
     }
     fun enable(source: Source, enabled: Boolean) = action { repository.setSourceEnabled(source, enabled) }
     fun disconnect(source: Source) = action { repository.disconnect(source) }

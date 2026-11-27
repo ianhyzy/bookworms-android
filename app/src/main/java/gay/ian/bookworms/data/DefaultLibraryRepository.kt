@@ -564,7 +564,7 @@ class DefaultLibraryRepository(
     override suspend fun updatePreferences(preferences: Preferences) = updatePreferences { preferences }
 
     /**
-     * Applies `transform` to the current preferences atomically and publishes the result without
+     * Applies `transform` to the current preferences atomically, validates the result, and publishes it without
      * re-reading saved libraries, so a remote press changes the screen at once. Artwork preparation
      * and any social refresh the change needs follow afterward, outside the lock.
      */
@@ -572,7 +572,7 @@ class DefaultLibraryRepository(
         initialize()
         val socialChanged = mutations.withLock {
             val previous = mutable.value.preferences
-            val next = transform(previous)
+            val next = transform(previous).validated()
             if (next == previous) return@withContext
             val socialChanged = previous.readerId != next.readerId || previous.activeViews != next.activeViews
             // A new reader or view set makes a running social sync stale; a library sync carries on.

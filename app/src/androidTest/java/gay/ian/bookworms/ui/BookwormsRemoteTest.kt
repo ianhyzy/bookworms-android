@@ -1050,7 +1050,7 @@ private class FixtureRepository : LibraryRepository {
     val disconnects = mutableListOf<Source>()
     override suspend fun initialize() = Unit
     override suspend fun refresh(manual: Boolean, socialOnly: Boolean) { refreshes++ }
-    override suspend fun updatePreferences(preferences: Preferences) { state.value = state.value.copy(preferences = preferences) }
+    override suspend fun updatePreferences(preferences: Preferences) { state.value = state.value.copy(preferences = preferences.validated()) }
     override suspend fun connectHardcover(token: String) = Unit
     override suspend fun connectCwa(server: String, username: String, password: String) = Unit
     override suspend fun setSourceEnabled(source: Source, enabled: Boolean) = Unit

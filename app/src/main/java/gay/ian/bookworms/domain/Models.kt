@@ -1,6 +1,11 @@
 package gay.ian.bookworms.domain
 
+import kotlinx.serialization.KSerializer
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.builtins.SetSerializer
+import kotlinx.serialization.builtins.serializer
+import kotlinx.serialization.encoding.Decoder
+import kotlinx.serialization.encoding.Encoder
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.time.format.DateTimeParseException
@@ -142,6 +147,7 @@ data class Preferences(
     val count: Int = BOOK_LIMIT,
     val progressStyle: ProgressStyle = ProgressStyle.VERTICAL,
     val appearance: Appearance = Appearance.SYSTEM,
+    @Serializable(with = KnownViews::class)
     val enabledViews: Set<Destination> = setOf(Destination.SHELF, Destination.YEAR_IN_REVIEW, Destination.FOLLOWING, Destination.COMPARISON, Destination.SHARED, Destination.FRIENDS_PICKS),
     /** Whether saved preferences have been offered Year in Review, so turning it off persists. */
     val yearInReviewOffered: Boolean = false,
@@ -156,6 +162,7 @@ data class Preferences(
      * Views ambient mode cycles through, chosen on the Ambient page. `null` follows the drawer, so
      * social data is never fetched for a view the user has not turned on somewhere.
      */
+    @Serializable(with = KnownViews::class)
     val ambientViews: Set<Destination>? = null,
     val viewMinutes: Int = 10,
     val sessionMinutes: Int = 0,
@@ -196,6 +203,15 @@ data class Preferences(
 
     /** Views whose data and artwork are prepared: those in the drawer or in ambient mode. */
     val activeViews: Set<Destination> get() = enabledViews + ambientDestinations
+}
+
+/** A saved view set that drops views this version doesn't know, as after a downgrade, instead of failing to decode. */
+internal object KnownViews : KSerializer<Set<Destination>> {
+    private val names = SetSerializer(String.serializer())
+    override val descriptor = names.descriptor
+    override fun serialize(encoder: Encoder, value: Set<Destination>) = names.serialize(encoder, value.mapTo(linkedSetOf()) { it.name })
+    override fun deserialize(decoder: Decoder): Set<Destination> =
+        names.deserialize(decoder).mapNotNullTo(linkedSetOf()) { name -> Destination.entries.firstOrNull { it.name == name } }
 }
 
 /** The views that show books, in drawer order: the ones the drawer and ambient mode each choose from. */

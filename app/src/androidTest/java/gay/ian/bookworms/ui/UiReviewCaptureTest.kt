@@ -271,7 +271,7 @@ class UiReviewCaptureTest : ReviewSession() {
         ))
         override suspend fun initialize() = Unit
         override suspend fun refresh(manual: Boolean, socialOnly: Boolean) = Unit
-        override suspend fun updatePreferences(preferences: Preferences) { state.value = state.value.copy(preferences = preferences) }
+        override suspend fun updatePreferences(preferences: Preferences) { state.value = state.value.copy(preferences = preferences.validated()) }
         override suspend fun connectHardcover(token: String) = error("Capture fixtures never connect accounts")
         override suspend fun connectCwa(server: String, username: String, password: String) = error("Capture fixtures never connect accounts")
         override suspend fun setSourceEnabled(source: Source, enabled: Boolean) = Unit

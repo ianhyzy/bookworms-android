@@ -10,7 +10,10 @@ interface LibraryRepository {
     suspend fun initialize()
     suspend fun refresh(manual: Boolean = false, socialOnly: Boolean = false)
     suspend fun updatePreferences(preferences: Preferences)
-    /** Applies `transform` to the current preferences; implementations make the read and write atomic. */
+    /**
+     * Applies `transform` to the current preferences and saves the [Preferences.validated] result;
+     * implementations make the read and write atomic.
+     */
     suspend fun updatePreferences(transform: (Preferences) -> Preferences) = updatePreferences(transform(state.value.preferences))
     suspend fun connectHardcover(token: String)
     /** Connects a hardcover.app/link login, whose refresh token keeps the TV signed in. */
