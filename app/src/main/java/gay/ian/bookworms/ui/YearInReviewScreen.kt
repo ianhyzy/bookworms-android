@@ -3,7 +3,6 @@
 package gay.ian.bookworms.ui
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
@@ -16,6 +15,7 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.tv.material3.*
@@ -40,8 +40,7 @@ internal fun YearInReviewScreen(state: LibraryState, years: List<YearInReview>, 
         StatusPanel("Your year in books", "Finished books with a recorded date appear here, grouped by year.")
         return
     }
-    // Statistics are text, not controls, so they take focus only for TalkBack.
-    val talkBack = LocalAccessibilityPreferences.current?.talkBack == true
+    // Fixed for the view's lifetime, as entryFocus requires; another year's shelf starts at its first book.
     val start = remember { review.shelf.firstOrNull { it.isEntry(entry) } }
     val shelfFocus = remember { FocusRequester() }
     var selectedId by rememberSaveable(review.year) { mutableStateOf((start ?: review.shelf.firstOrNull())?.id) }
@@ -51,16 +50,17 @@ internal fun YearInReviewScreen(state: LibraryState, years: List<YearInReview>, 
             Text("${review.year} in books", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
             Button(onClick = { picking = true }, modifier = Modifier.semantics { contentDescription = "Year: ${review.year}" }) { Text("${review.year} ▾") }
         }
-        Totals(review, Modifier.focusable(talkBack))
+        Totals(review, Modifier.talkBackStop())
         // Tall enough for three labeled lines, as on tvOS; the shelf takes the rest.
         Row(Modifier.fillMaxWidth().height(136.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-            MonthlyChart(review, Modifier.weight(1f).focusable(talkBack))
-            Highlights(review, Modifier.width(if (review.longest == null) 310.dp else 270.dp).focusable(talkBack))
-            if (review.longest != null) Records(review, Modifier.width(270.dp).focusable(talkBack))
+            MonthlyChart(review, Modifier.weight(1f).talkBackStop())
+            Highlights(review, Modifier.width(if (review.longest == null) 310.dp else 270.dp).talkBackStop())
+            if (review.longest != null) Records(review, Modifier.width(270.dp).talkBackStop())
         }
-        // Another year's shelf doesn't hold `start`.
-        BookShelf(review.shelf, state, artwork, onFocus = { selectedId = it.id }, open = open, modifier = Modifier.weight(1f).focusRequester(shelfFocus),
-            entryKey = start?.key()?.takeIf { key -> review.shelf.any { it.key() == key } })
+        // Each year's shelf starts over, as its caption does.
+        key(review.year) {
+            BookShelf(review.shelf, state, artwork, onFocus = { selectedId = it.id }, open = open, modifier = Modifier.weight(1f).focusRequester(shelfFocus), entryKey = start?.key())
+        }
         selected?.let { BookCaption(it, state) }
     }
     if (picking) OptionDialog("Choose a year", years.map { it.year }, review.year, { it.toString() }, dismiss = { picking = false }) { model.selectReviewYear(it); picking = false }
@@ -77,7 +77,7 @@ internal fun YearInReview.totals(): List<Triple<String, String, String>> {
     return listOf(
         Triple("Books read", number.format(books.size), if (reads > books.size) "${number.format(reads)} reads, with rereads" else "Finished in $year"),
         Triple("Pages", if (pages > 0) number.format(pages) else "—", pagesDetail),
-        Triple("Average rating", averageRating?.let { String.format(Locale.getDefault(), "%.1f", it) } ?: "—",
+        Triple("Average rating", averageRating?.averageScore() ?: "—",
             if (ratedBooks > 0) "From ${bookCount(ratedBooks)} rated" else "No ratings recorded"),
         Triple("Busiest month", busiestMonth?.let(::monthName) ?: "—", busiestMonth?.let { bookCount(monthlyCounts[it - 1]) }.orEmpty()),
     )
@@ -86,7 +86,7 @@ internal fun YearInReview.totals(): List<Triple<String, String, String>> {
 @Composable
 private fun Totals(review: YearInReview, modifier: Modifier) {
     val tiles = review.totals()
-    Row(modifier.fillMaxWidth().semantics(mergeDescendants = true) {}, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+    Row(modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
         tiles.forEach { (title, value, detail) ->
             Column(Modifier.weight(1f).background(MaterialTheme.colorScheme.surface.copy(alpha = .85f), RoundedCornerShape(14.dp)).padding(horizontal = 14.dp, vertical = 6.dp)) {
                 Text(title, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -102,8 +102,7 @@ private fun Totals(review: YearInReview, modifier: Modifier) {
 private fun MonthlyChart(review: YearInReview, modifier: Modifier) {
     val peak = review.monthlyCounts.max().coerceAtLeast(1)
     val summary = "Books by month: " + review.monthlyCounts.mapIndexed { index, count -> "${monthName(index + 1)} $count" }.joinToString(", ")
-    Column(modifier.fillMaxHeight().background(MaterialTheme.colorScheme.surface.copy(alpha = .85f), RoundedCornerShape(14.dp)).padding(horizontal = 14.dp, vertical = 8.dp)
-        .semantics(mergeDescendants = true) { contentDescription = summary }) {
+    Panel(modifier.semantics(mergeDescendants = true) { contentDescription = summary }, spacing = 0.dp) {
         Text("Books by month", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Row(Modifier.fillMaxWidth().weight(1f).clearAndSetSemantics {}, horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.Bottom) {
             review.monthlyCounts.forEachIndexed { index, count ->
@@ -120,7 +119,7 @@ private fun MonthlyChart(review: YearInReview, modifier: Modifier) {
 
 @Composable
 private fun Highlights(review: YearInReview, modifier: Modifier) {
-    Panel(modifier.semantics(mergeDescendants = true) {}) {
+    Panel(modifier) {
         Labeled("Top genres") { Text(review.genres.joinToString(" · ") { it.name }.ifEmpty { "No genres recorded" }, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis) }
         review.topAuthor?.let { Labeled("Most-read author") { Text("${it.name} · ${bookCount(it.count)}", style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis) } }
         if (review.formats.isNotEmpty()) Labeled("Formats") {
@@ -159,11 +158,11 @@ private fun Records(review: YearInReview, modifier: Modifier) {
     }
 }
 
-/** A Year in Review panel: up to three [Labeled] values. */
+/** A Year in Review panel, such as up to three [Labeled] values, `spacing` apart. */
 @Composable
-private fun Panel(modifier: Modifier, content: @Composable ColumnScope.() -> Unit) {
+private fun Panel(modifier: Modifier, spacing: Dp = 6.dp, content: @Composable ColumnScope.() -> Unit) {
     Column(modifier.fillMaxHeight().background(MaterialTheme.colorScheme.surface.copy(alpha = .85f), RoundedCornerShape(14.dp)).padding(horizontal = 14.dp, vertical = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp), content = content)
+        verticalArrangement = Arrangement.spacedBy(spacing), content = content)
 }
 
 /** A caption-styled label above its value. */

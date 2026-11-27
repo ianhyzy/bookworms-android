@@ -27,6 +27,7 @@ import androidx.compose.material.icons.filled.TabletAndroid
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.BlendMode
@@ -175,7 +176,7 @@ internal fun StarRating(rating: Double?, size: Dp = 22.dp) {
  */
 @Composable
 internal fun ReaderLabel(name: String, reader: Reader?, state: LibraryState, artwork: ArtworkRepository, style: TextStyle = MaterialTheme.typography.titleMedium, modifier: Modifier = Modifier) {
-    val avatar = reader?.avatarArtwork()?.let { artwork.cachedPath(it, state.configurations) }
+    val avatar = reader?.avatarArtwork()?.let { rememberCachedCover(it, state, artwork)?.path }
     var failed by remember(avatar, state.isPreparingArtwork) { mutableStateOf(false) }
     val size = with(androidx.compose.ui.platform.LocalDensity.current) { (style.fontSize * 1.5f).toDp() }
     Row(modifier, horizontalArrangement = Arrangement.spacedBy(size * .3f), verticalAlignment = Alignment.CenterVertically) {
@@ -194,8 +195,34 @@ internal fun LikesLabel(count: Int?) {
     if (count == null || count <= 0) return
     Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
         Icon(Icons.Default.FavoriteBorder, contentDescription = null, modifier = Modifier.size(14.dp), tint = LocalContentColor.current.copy(alpha = .7f))
-        Text(if (count == 1) "1 like" else "${NumberFormat.getIntegerInstance().format(count)} likes", style = MaterialTheme.typography.bodySmall, color = LocalContentColor.current.copy(alpha = .7f))
+        Text(likesText(count), style = MaterialTheme.typography.bodySmall, color = LocalContentColor.current.copy(alpha = .7f))
     }
+}
+
+/** "1 like" or "1,234 likes". */
+internal fun likesText(count: Int) = if (count == 1) "1 like" else "${NumberFormat.getIntegerInstance().format(count)} likes"
+
+/** Whether this review's text stays hidden: it's a spoiler, and `revealed` doesn't show spoilers automatically. */
+internal fun Review.isHidden(revealed: Boolean) = spoiler && !revealed
+
+/** A hidden spoiler review's text on a details card, which opens the review when selected. */
+internal const val SPOILER_CARD_TEXT = "Contains spoilers. Select to read."
+
+/** A hidden spoiler review's text in the Feed and Book Club panels, above their **Reveal spoilers** button. */
+internal const val SPOILER_PANEL_TEXT = "This review contains spoilers."
+
+/** A complete review under its byline. Opening it is the spoiler confirmation, so spoilers show. */
+@Composable
+internal fun ReviewDialog(text: String, book: Book?, byline: Byline, state: LibraryState, artwork: ArtworkRepository, dismiss: () -> Unit) {
+    LongTextDialog(text, dismiss = dismiss, book = book) { BylineRow(byline, state, artwork) }
+}
+
+/**
+ * Makes text that isn't a control, such as a statistic or a book fact, one item that takes focus
+ * only for TalkBack, which on TV reads what has focus.
+ */
+internal fun Modifier.talkBackStop() = composed {
+    semantics(mergeDescendants = true) {}.focusable(LocalAccessibilityPreferences.current?.talkBack == true)
 }
 
 @Composable

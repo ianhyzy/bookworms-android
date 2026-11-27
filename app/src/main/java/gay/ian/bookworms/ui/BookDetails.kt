@@ -103,6 +103,7 @@ internal fun BookDetails(
     // A social copy finds its series through this library's Hardcover copy.
     val series = remember(book, state.series, state.books) { state.seriesOf(book)?.takeIf { it.books.size > 1 } }
     val friends = remember(book.id, book.sources, state.social) { LibraryRules.friendsWhoRead(state.social, book) }
+    val revealed = remember(book, state.books, state.social, state.preferences.spoilersForRead) { state.revealsSpoilers(book) }
     var showsSeries by remember(book.key()) { mutableStateOf(false) }
     val seriesFocus = remember { FocusRequester() }
     val scope = rememberCoroutineScope()
@@ -182,12 +183,12 @@ internal fun BookDetails(
                     is ReviewsState.Loaded -> {
                         item { Text("Reviews", style = MaterialTheme.typography.titleLarge, modifier = Modifier.semantics { heading() }) }
                         if (current.reviews.isEmpty()) item { FocusableParagraph("No written reviews on Hardcover yet.") }
-                        items(current.reviews, key = { it.id }) { review -> ReviewCard(review, book, state.revealsSpoilers(book), state, artwork) }
+                        items(current.reviews, key = { it.id }) { review -> ReviewCard(review, book, revealed, state, artwork) }
                     }
                 }
                 if (friends.isNotEmpty()) {
                     item { Text("Friends who read this", style = MaterialTheme.typography.titleLarge, modifier = Modifier.semantics { heading() }) }
-                    items(friends, key = { "friend-${it.reader.id}" }) { friend -> FriendCard(friend, book, state.revealsSpoilers(book), state, artwork) }
+                    items(friends, key = { "friend-${it.reader.id}" }) { friend -> FriendCard(friend, book, revealed, state, artwork) }
                 }
                 item { Text("About this book", style = MaterialTheme.typography.titleLarge, modifier = Modifier.semantics { heading() }) }
                 item { FocusableParagraph(description, Modifier.testTag("description-preview"), maxLines = 6, onOverflow = { truncated = it }, book = book) }
@@ -209,61 +210,55 @@ internal fun BookDetails(
     LaunchedEffect(book.key()) { initialFocus.requestFocus() }
 }
 
-/** A community review showing five lines; selecting it opens the complete review. */
-@Composable
-private fun ReviewCard(review: CommunityReview, book: Book, revealed: Boolean, state: LibraryState, artwork: ArtworkRepository) {
-    var reading by remember { mutableStateOf(false) }
-    var focused by remember { mutableStateOf(false) }
-    val hidden = review.spoiler && !revealed
-    Column(
-        Modifier.fillMaxWidth()
-            .border(2.dp, if (focused) MaterialTheme.colorScheme.primary else Color.Transparent, RoundedCornerShape(12.dp))
-            .background(MaterialTheme.colorScheme.surface, RoundedCornerShape(12.dp))
-            .onFocusChanged { focused = it.isFocused }
-            .clickable { reading = true }
-            .padding(14.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(review.reader.name, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
-            StarRating(review.rating, size = 16.dp)
-            LikesLabel(review.likes)
-        }
-        BookText(if (hidden) "Contains spoilers. Select to read." else review.text, book, style = MaterialTheme.typography.bodyMedium, maxLines = 5, overflow = TextOverflow.Ellipsis)
-    }
-    if (reading) {
-        // Selecting the card is the spoiler confirmation; the review opens with spoilers shown.
-        LongTextDialog(review.text, dismiss = { reading = false }, book = book) {
-            BylineRow(Byline(review.reader.name, review.reader, review.rating, review.likes), state, artwork)
-        }
-    }
-}
-
 /**
- * A followed reader's rating, finish date, and up to three lines of their review, from their synced
- * library. Every card takes focus so the list scrolls with the remote; one with a review opens it
- * in full, which is the spoiler confirmation, as on community review cards.
+ * A card in details that a primary border marks while focused. With `review`, selecting the card
+ * opens it in full under `byline`, which is the spoiler confirmation; without one, the card still
+ * takes focus so the list scrolls with the remote.
  */
 @Composable
-private fun FriendCard(friend: FriendRead, book: Book, revealed: Boolean, state: LibraryState, artwork: ArtworkRepository) {
+private fun ReviewCardFrame(review: Review?, book: Book, byline: Byline, state: LibraryState, artwork: ArtworkRepository, modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
     var reading by remember { mutableStateOf(false) }
     var focused by remember { mutableStateOf(false) }
-    val review = friend.read.review?.takeIf { it.text.isNotBlank() }
-    val byline = Byline(friend.reader.name, friend.reader, friend.read.rating, friend.read.likes)
     Column(
-        Modifier.fillMaxWidth().testTag("friend-${friend.reader.id}")
+        modifier.fillMaxWidth()
             .border(2.dp, if (focused) MaterialTheme.colorScheme.primary else Color.Transparent, RoundedCornerShape(12.dp))
             .background(MaterialTheme.colorScheme.surface, RoundedCornerShape(12.dp))
             .onFocusChanged { focused = it.isFocused }
             .then(if (review != null) Modifier.clickable(onClickLabel = "Read review") { reading = true } else Modifier.semantics(mergeDescendants = true) {}.focusable())
             .padding(14.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
+        content = content,
+    )
+    if (reading && review != null) ReviewDialog(review.text, book, byline, state, artwork) { reading = false }
+}
+
+/** A community review showing five lines; selecting it opens the complete review. */
+@Composable
+private fun ReviewCard(review: CommunityReview, book: Book, revealed: Boolean, state: LibraryState, artwork: ArtworkRepository) {
+    val text = Review(review.text, review.spoiler)
+    ReviewCardFrame(text, book, Byline(review.reader.name, review.reader, review.rating, review.likes), state, artwork) {
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(review.reader.name, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+            StarRating(review.rating, size = 16.dp)
+            LikesLabel(review.likes)
+        }
+        BookText(if (text.isHidden(revealed)) SPOILER_CARD_TEXT else review.text, book, style = MaterialTheme.typography.bodyMedium, maxLines = 5, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+/**
+ * A followed reader's rating, finish date, and up to three lines of their review, from their synced
+ * library. Every card takes focus so the list scrolls with the remote; one with a review opens it.
+ */
+@Composable
+private fun FriendCard(friend: FriendRead, book: Book, revealed: Boolean, state: LibraryState, artwork: ArtworkRepository) {
+    val review = friend.read.review?.takeIf { it.text.isNotBlank() }
+    val byline = Byline(friend.reader.name, friend.reader, friend.read.rating, friend.read.likes)
+    ReviewCardFrame(review, book, byline, state, artwork, Modifier.testTag("friend-${friend.reader.id}")) {
         BylineRow(byline, state, artwork)
         friend.read.readAt?.let { Text("Finished ${state.preferences.dateStyle.format(it)}", style = MaterialTheme.typography.bodySmall, color = LocalContentColor.current.copy(alpha = .72f)) }
-        review?.let { BookText(if (it.spoiler && !revealed) "Contains spoilers. Select to read." else it.text, book, style = MaterialTheme.typography.bodyMedium, maxLines = 3, overflow = TextOverflow.Ellipsis) }
+        review?.let { BookText(if (it.isHidden(revealed)) SPOILER_CARD_TEXT else it.text, book, style = MaterialTheme.typography.bodyMedium, maxLines = 3, overflow = TextOverflow.Ellipsis) }
     }
-    if (reading && review != null) LongTextDialog(review.text, dismiss = { reading = false }, book = book) { BylineRow(byline, state, artwork) }
 }
 
 /**
@@ -296,13 +291,12 @@ private fun DetailChip(text: String, action: String, modifier: Modifier, icon: I
 
 /**
  * Format, publication year, length, such as "Length: 743 minutes" for an audiobook, and how many
- * times you finished the book when it's more than once; missing facts are left out. Each fact
- * takes focus only for TalkBack, which on TV reads what has focus.
+ * times you finished the book when it's more than once; missing facts are left out. Each fact is a
+ * [talkBackStop].
  */
 @Composable
 private fun FactsLine(book: Book) {
     val caption = MaterialTheme.colorScheme.onBackground.copy(alpha = .72f)
-    val talkBack = LocalAccessibilityPreferences.current?.talkBack == true
     val facts = listOfNotNull(
         book.formatLabel?.let { Triple(if (book.formatParts.size > 1) Icons.AutoMirrored.Filled.LibraryBooks else formatIcon(it), "Format", it) },
         book.publicationYear?.let { Triple(Icons.Default.CalendarMonth, "Published", it.toString()) },
@@ -311,7 +305,7 @@ private fun FactsLine(book: Book) {
     )
     FlowRow(horizontalArrangement = Arrangement.spacedBy(13.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         facts.forEach { (icon, label, value) ->
-            Row(Modifier.testTag("detail-fact-$label").semantics(mergeDescendants = true) {}.focusable(talkBack), horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.testTag("detail-fact-$label").talkBackStop(), horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
                 Icon(icon, contentDescription = null, modifier = Modifier.size(16.dp), tint = caption)
                 Text("$label: $value", style = MaterialTheme.typography.titleSmall, color = caption, maxLines = 1)
             }
@@ -406,11 +400,10 @@ private fun MetadataLabel(label: String, icon: ImageVector, modifier: Modifier =
     }
 }
 
-/** A labeled value in the metadata row, read as one item; it takes focus only for TalkBack. */
+/** A labeled value in the metadata row, a [talkBackStop]. */
 @Composable
 private fun MetadataItem(label: String, value: String, icon: ImageVector, modifier: Modifier = Modifier, lines: Int = 2) {
-    val talkBack = LocalAccessibilityPreferences.current?.talkBack == true
-    Column(modifier.semantics(mergeDescendants = true) {}.focusable(talkBack), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+    Column(modifier.talkBackStop(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         MetadataLabel(label, icon)
         Text(value, style = MaterialTheme.typography.titleSmall, maxLines = lines, overflow = TextOverflow.Ellipsis)
     }
@@ -434,7 +427,7 @@ private fun Ratings(book: Book, openReviews: (() -> Unit)?, modifier: Modifier =
     }
     val locale = LocalConfiguration.current.locales[0]
     val mine = book.personalRating?.score()
-    val average = book.communityRating?.let { String.format(locale, "%.1f", it) }
+    val average = book.communityRating?.averageScore()
     val count = book.communityRating?.let { "${NumberFormat.getIntegerInstance(locale).format(book.ratingsCount ?: 0)} ratings" }
     // The half-star bin that holds your rating.
     val yours = book.personalRating?.let { (it * 2).roundToInt() - 1 }?.takeIf { it in distribution.indices }

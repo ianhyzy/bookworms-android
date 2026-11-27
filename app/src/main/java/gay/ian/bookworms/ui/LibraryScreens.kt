@@ -138,7 +138,7 @@ internal fun BookCaption(book: Book, state: LibraryState, comparesCommunity: Boo
             // A gap means both ratings exist and are above zero.
             val community = book.communityRating.takeIf { comparesCommunity && book.ratingGap != null }
             if (mine != null && community != null) {
-                val average = String.format(java.util.Locale.ROOT, "%.1f", community)
+                val average = community.averageScore()
                 Text("You ★${mine.score()} · Community ★$average", style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.clearAndSetSemantics { contentDescription = "Your rating ${mine.score()}, community average $average" })
             } else if (mine != null) StarRating(mine, size = 18.dp)
@@ -147,9 +147,9 @@ internal fun BookCaption(book: Book, state: LibraryState, comparesCommunity: Boo
 }
 
 /**
- * A row of covers standing on a shelf board. A newly composed row starts at the book with
- * `entryKey`, and focus first enters there; afterward the row restores the cover last focused.
- * `describe` gives each cover's spoken label.
+ * A row of covers standing on a shelf board. A newly composed row that holds the book with
+ * `entryKey` starts there, and focus first enters there; afterward the row restores the cover last
+ * focused. `describe` gives each cover's spoken label.
  */
 @Composable
 internal fun BookShelf(
@@ -159,7 +159,9 @@ internal fun BookShelf(
     downTo: FocusRequester? = null, entryKey: String? = null,
     describe: (Book) -> String = ::coverDescription,
 ) {
-    val list = rememberLazyListState(initialFirstVisibleItemIndex = remember { entryKey?.let { key -> books.indexOfFirst { it.key() == key }.coerceAtLeast(0) } ?: 0 })
+    // `null` when this row doesn't hold the entry book, such as another year's shelf.
+    val entryIndex = remember(books, entryKey) { entryKey?.let { key -> books.indexOfFirst { it.key() == key }.takeIf { it >= 0 } } }
+    val list = rememberLazyListState(initialFirstVisibleItemIndex = entryIndex ?: 0)
     val entry = remember { FocusRequester() }
     val base = shelfBaseInset(compact) + BOARD_SHADOW
     BoxWithConstraints(modifier.fillMaxWidth()) {
@@ -167,14 +169,14 @@ internal fun BookShelf(
         ShelfBoard(Modifier.align(Alignment.BottomCenter).testTag("shelf-board"), compact)
         LazyRow(
             state = list,
-            modifier = Modifier.fillMaxSize().focusRestorer(if (entryKey != null) LocalDetailsReturn.current ?: entry else FocusRequester.Default).focusGroup(),
+            modifier = Modifier.fillMaxSize().restoringFocusGroup(entry.takeIf { entryIndex != null }),
             contentPadding = PaddingValues(start = 8.dp, end = 8.dp, top = FOCUS_ROOM, bottom = base),
             horizontalArrangement = Arrangement.spacedBy(24.dp),
             verticalAlignment = Alignment.Bottom,
         ) {
             items(books, key = { it.key() }) { book ->
                 CoverCard(book, state, artwork, coverHeight, onClick = { open(book) }, onFocus = { onFocus(book) }, description = describe(book), downTo = downTo,
-                    modifier = if (entryKey != null && book.key() == entryKey) Modifier.focusRequester(entry) else Modifier)
+                    modifier = if (entryIndex != null && book.key() == entryKey) Modifier.focusRequester(entry) else Modifier)
             }
         }
     }
@@ -208,7 +210,7 @@ internal fun CoverCard(
     onShelf: Boolean = true,
     downTo: FocusRequester? = null,
 ) {
-    val cover = artwork.cachedCover(book, state.configurations)
+    val cover = rememberCachedCover(book, state, artwork)
     // A prepared cover carries its proportions, so the card has its final size in its first frame.
     val ratio = when {
         cover == null -> 2f / 3f
@@ -271,6 +273,14 @@ private fun measuredRatio(path: String): Float {
 }
 
 /**
+ * `book`'s prepared cover, looked up again only when the book, the sources, or artwork preparation
+ * changes, so focus changes that recompose a card don't repeat the lookup.
+ */
+@Composable
+internal fun rememberCachedCover(book: Book, state: LibraryState, artwork: ArtworkRepository) =
+    remember(book, state.configurations, state.isPreparingArtwork) { artwork.cachedCover(book, state.configurations) }
+
+/**
  * Receives the cover whose Select opens details and its lazy item, so the item stays composed and
  * closing details returns focus to it. The app provides it around its views only; covers inside
  * details, such as the series pop-up's, report nowhere.
@@ -301,7 +311,7 @@ private fun DrawScope.contactShadow(alpha: Float) {
 @Composable
 internal fun BookArtwork(
     book: Book, state: LibraryState, artwork: ArtworkRepository, modifier: Modifier = Modifier, progressStyle: ProgressStyle = ProgressStyle.HIDDEN,
-    path: String? = artwork.cachedPath(book, state.configurations),
+    path: String? = rememberCachedCover(book, state, artwork)?.path,
 ) {
     // A failed file loads again after the next preparation, which stores missing covers again.
     var failed by remember(path, state.isPreparingArtwork) { mutableStateOf(false) }
@@ -364,7 +374,7 @@ internal fun FollowingScreen(state: LibraryState, artwork: ArtworkRepository, mo
                             book?.let { BookText(it.title, it, style = MaterialTheme.typography.titleMedium) }
                             ReaderLabel(activity.reader.name, activity.reader, state, artwork, MaterialTheme.typography.bodyMedium)
                             Text(activity.summary, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onBackground.copy(alpha = .75f))
-                            Text(listOfNotNull(activity.rating?.let { "Rated ${it.score()} / 5" }, activity.likes?.let { if (it == 1) "1 like" else "$it likes" },
+                            Text(listOfNotNull(activity.rating?.let { "Rated ${it.score()} / 5" }, activity.likes?.let(::likesText),
                                 activity.createdAt.takeIf { it.isNotBlank() }?.let(state.preferences.dateStyle::format)).joinToString(" · "),
                                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onBackground.copy(alpha = .65f))
                         }
@@ -398,6 +408,9 @@ internal fun ComparisonScreen(state: LibraryState, data: DisplayCollections, art
     val mine = data.mine.firstOrNull { it.book.id == mineId } ?: data.mine.firstOrNull()
     val theirs = data.theirs.firstOrNull { it.book.id == theirsId } ?: data.theirs.firstOrNull()
     val reader = state.selectedReader()
+    // Your row shows your own rating of each book.
+    val mineBooks = remember(data.mine) { data.mine.map { it.book.copy(personalRating = it.rating) } }
+    val theirBooks = remember(data.theirs) { data.theirs.map { it.book } }
     val empty = data.mine.isEmpty() && data.theirs.isEmpty()
     Column(Modifier.fillMaxSize().entryFocus(entryCover.takeIf { start != null }), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         // The controls share the first row label's line so the two shelves keep their height.
@@ -410,10 +423,10 @@ internal fun ComparisonScreen(state: LibraryState, data: DisplayCollections, art
         if (empty) SocialEmpty(state, "Compare your shelves", "Choose a reader you follow to compare rated books. A Hardcover connection is required.")
         else {
             CompareGrid(
-                data.mine.map { it.book.copy(personalRating = it.rating) }, data.theirs.map { it.book }, reader, state, artwork,
+                mineBooks, theirBooks, reader, state, artwork,
                 onFocus = { row, book -> if (row == 0) mineId = book.id else theirsId = book.id; theirRowActive = row == 1 },
                 open = { row, book -> open(if (row == 0) book else state.bookWithOwnReadingMetadata(book)) },
-                modifier = Modifier.weight(1f), start = start, entryCover = entryCover, entry = entry,
+                entryCover = entryCover, modifier = Modifier.weight(1f), start = start, entry = entry,
             )
             ComparisonCaption(state, artwork, if (theirRowActive) theirs else mine, reader)
         }
@@ -425,13 +438,14 @@ internal fun ComparisonScreen(state: LibraryState, data: DisplayCollections, art
 /**
  * Two shelves in one horizontally scrolling grid: each column holds your book and the reader's book
  * at the same position, so Up and Down move within a column and both rows scroll together. Covers
- * share one column width, so the rows line up. The grid starts at the column of `start`, a row and column, whose cover `entryCover` requests.
+ * share one column width, so the rows line up. The grid starts at the column of `start`, the row
+ * and column of `entry`, and focus first enters at that cover, which `entryCover` requests.
  */
 @Composable
 private fun CompareGrid(
     mine: List<Book>, theirs: List<Book>, reader: Reader?, state: LibraryState, artwork: ArtworkRepository,
-    onFocus: (row: Int, book: Book) -> Unit, open: (row: Int, book: Book) -> Unit, modifier: Modifier = Modifier,
-    start: Pair<Int, Int>? = null, entryCover: FocusRequester? = null, entry: Book? = null,
+    onFocus: (row: Int, book: Book) -> Unit, open: (row: Int, book: Book) -> Unit, entryCover: FocusRequester,
+    modifier: Modifier = Modifier, start: Pair<Int, Int>? = null, entry: Book? = null,
 ) {
     val list = rememberLazyListState(initialFirstVisibleItemIndex = start?.second ?: 0)
     val base = shelfBaseInset(compact = true) + BOARD_SHADOW
@@ -446,7 +460,7 @@ private fun CompareGrid(
         ReaderLabel(reader?.name ?: "Choose a reader", reader, state, artwork, MaterialTheme.typography.bodyMedium, Modifier.offset(y = rowHeight).height(labelHeight))
         LazyRow(
             state = list,
-            modifier = Modifier.fillMaxSize().focusRestorer(if (entry != null) LocalDetailsReturn.current ?: entryCover ?: FocusRequester.Default else FocusRequester.Default).focusGroup(),
+            modifier = Modifier.fillMaxSize().restoringFocusGroup(entryCover.takeIf { start != null }),
             contentPadding = PaddingValues(horizontal = 8.dp),
             horizontalArrangement = Arrangement.spacedBy(24.dp),
         ) {
@@ -459,10 +473,8 @@ private fun CompareGrid(
                         if (row == 1) Spacer(Modifier.height(labelHeight))
                         Box(Modifier.height(rowHeight).fillMaxWidth().padding(top = FOCUS_ROOM, bottom = base), contentAlignment = Alignment.BottomCenter) {
                             books.getOrNull(index)?.let { book ->
-                                val isEntry = entryCover != null && (
-                                    if (entry != null) row == start?.first && book.isEntry(entry)
-                                    else start == (row to index)
-                                )
+                                // Matched by book, not column, so the entry cover keeps its requester as the rows change.
+                                val isEntry = row == start?.first && book.isEntry(entry)
                                 CoverCard(book, state, artwork, coverHeight, onClick = { open(row, book) }, onFocus = { onFocus(row, book) }, columnWidth = columnWidth,
                                     modifier = if (isEntry) Modifier.focusRequester(entryCover) else Modifier)
                             }
@@ -535,8 +547,11 @@ internal fun SharedScreen(state: LibraryState, shared: List<SharedRead>, artwork
     var ordering by remember { mutableStateOf(false) }
     val start = remember { shared.firstOrNull { it.book.isEntry(entry) }?.book }
     val shelfFocus = remember { FocusRequester() }
-    var selectedId by rememberSaveable { mutableStateOf(start?.id) }
+    val readerId = state.preferences.readerId
+    // Another reader's shared reads start over at the first book, or at `entry` when they hold it.
+    var selectedId by rememberSaveable(readerId) { mutableStateOf(start?.id) }
     val selected = shared.firstOrNull { it.book.id == selectedId } ?: shared.firstOrNull()
+    val books = remember(shared) { shared.map { it.book } }
     Column(Modifier.fillMaxSize().entryFocus(shelfFocus.takeIf { start != null }), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
             BookText(selected?.book?.title.orEmpty(), selected?.book, modifier = Modifier.weight(1f), style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -551,30 +566,36 @@ internal fun SharedScreen(state: LibraryState, shared: List<SharedRead>, artwork
             val firstReview = listOf(selected.mine, selected.theirs).indexOfFirst { !it.review?.text.isNullOrBlank() }
             Spacer(Modifier.height(8.dp))
             // Covers at the tvOS size (290 points, about 145 dp) leave the reviews most of the screen.
-            BookShelf(shared.map { it.book }, state, artwork, onFocus = { selectedId = it.id }, open = open, modifier = Modifier.height(BOOK_CLUB_COVER + FOCUS_ROOM + shelfBaseInset(true) + BOARD_SHADOW).focusRequester(shelfFocus),
-                compact = true, downTo = reviewFocus.takeIf { firstReview >= 0 }, entryKey = start?.key())
+            // A new reader's shelf starts over, as its caption does.
+            key(readerId) {
+                BookShelf(books, state, artwork, onFocus = { selectedId = it.id }, open = open, modifier = Modifier.height(BOOK_CLUB_COVER + FOCUS_ROOM + shelfBaseInset(true) + BOARD_SHADOW).focusRequester(shelfFocus),
+                    compact = true, downTo = reviewFocus.takeIf { firstReview >= 0 }, entryKey = start?.key())
+            }
+            val reader = state.selectedReader()
+            val revealed = state.revealsSpoilers(selected.book)
             Row(Modifier.fillMaxWidth().weight(1f), horizontalArrangement = Arrangement.spacedBy(20.dp)) {
-                Column(Modifier.weight(1f).fillMaxHeight().background(MaterialTheme.colorScheme.surface, RoundedCornerShape(12.dp)).padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                        ReaderLabel("You", state.social?.owner, state, artwork)
-                        StarRating(selected.mine.rating)
-                        LikesLabel(selected.mine.likes)
-                    }
-                    ReviewPreview(selected.mine.review, selected.book, Byline("You", state.social?.owner, selected.mine.rating, selected.mine.likes), state, artwork, state.revealsSpoilers(selected.book), Modifier.weight(1f, fill = false), reviewFocus.takeIf { firstReview == 0 })
-                }
-                Column(Modifier.weight(1f).fillMaxHeight().background(MaterialTheme.colorScheme.surface, RoundedCornerShape(12.dp)).padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                        ReaderLabel(state.readerName() ?: "Reader", state.selectedReader(), state, artwork, modifier = Modifier.weight(1f, fill = false))
-                        StarRating(selected.theirs.rating)
-                        LikesLabel(selected.theirs.likes)
-                    }
-                    ReviewPreview(selected.theirs.review, selected.book, Byline(state.readerName() ?: "Reader", state.selectedReader(), selected.theirs.rating, selected.theirs.likes), state, artwork, state.revealsSpoilers(selected.book), Modifier.weight(1f, fill = false), reviewFocus.takeIf { firstReview == 1 })
-                }
+                ReviewColumn(Byline("You", state.social?.owner, selected.mine.rating, selected.mine.likes), selected.mine.review, selected.book, revealed, state, artwork,
+                    reviewFocus.takeIf { firstReview == 0 }, Modifier.weight(1f))
+                ReviewColumn(Byline(reader?.name ?: "Reader", reader, selected.theirs.rating, selected.theirs.likes), selected.theirs.review, selected.book, revealed, state, artwork,
+                    reviewFocus.takeIf { firstReview == 1 }, Modifier.weight(1f))
             }
         }
     }
     if (picker) ReaderDialog(state, model, artwork) { picker = false }
     if (ordering) OptionDialog("Sort shared reads by", SharedSort.entries, state.preferences.sharedSort, { it.label() }, dismiss = { ordering = false }) { choice -> model.preferences { it.copy(sharedSort = choice) }; ordering = false }
+}
+
+/** One reader's half of Book Club: their name, rating, and likes above their review. */
+@Composable
+private fun ReviewColumn(byline: Byline, review: Review?, book: Book, revealed: Boolean, state: LibraryState, artwork: ArtworkRepository, focus: FocusRequester?, modifier: Modifier) {
+    Column(modifier.fillMaxHeight().background(MaterialTheme.colorScheme.surface, RoundedCornerShape(12.dp)).padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
+            ReaderLabel(byline.name, byline.reader, state, artwork, modifier = Modifier.weight(1f, fill = false))
+            StarRating(byline.rating)
+            LikesLabel(byline.likes)
+        }
+        ReviewPreview(review, book, byline, state, artwork, revealed, Modifier.weight(1f, fill = false), focus)
+    }
 }
 
 /**
@@ -624,7 +645,7 @@ internal fun FriendPick.lovedBy(): String {
     return if (names.size <= 2) names.joinToString(" and ") else names.dropLast(1).joinToString(", ") + ", and " + names.last()
 }
 
-private fun FriendPick.average() = String.format(java.util.Locale.getDefault(), "%.1f", averageRating)
+private fun FriendPick.average() = averageRating.averageScore()
 
 @Composable
 private fun ReviewPreview(review: Review?, book: Book?, byline: Byline, state: LibraryState, artwork: ArtworkRepository, revealed: Boolean, modifier: Modifier = Modifier, focus: FocusRequester? = null, maxLines: Int = Int.MAX_VALUE) {
@@ -634,13 +655,12 @@ private fun ReviewPreview(review: Review?, book: Book?, byline: Byline, state: L
         return
     }
     Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        val hidden = review.spoiler && !revealed
+        val hidden = review.isHidden(revealed)
         // Fills the card's free height; the button opens the complete review.
-        BookText(if (hidden) "This review contains spoilers." else review.text, book, style = MaterialTheme.typography.bodyMedium, maxLines = maxLines, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+        BookText(if (hidden) SPOILER_PANEL_TEXT else review.text, book, style = MaterialTheme.typography.bodyMedium, maxLines = maxLines, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
         Button(onClick = { reading = true }, modifier = if (focus != null) Modifier.focusRequester(focus) else Modifier) { Text(if (hidden) "Reveal spoilers" else "Read review") }
     }
-    // Revealing is the spoiler confirmation; the review opens with spoilers shown.
-    if (reading) LongTextDialog(review.text, dismiss = { reading = false }, book = book) { BylineRow(byline, state, artwork) }
+    if (reading) ReviewDialog(review.text, book, byline, state, artwork) { reading = false }
 }
 
 /**
@@ -689,11 +709,10 @@ private fun SocialEmpty(state: LibraryState, title: String, message: String, loa
 }
 /** Social books carry another reader's metadata; detail labels always describe this account. */
 internal fun LibraryState.bookWithOwnReadingMetadata(book: Book): Book {
+    // Only Hardcover books are shared, so a book from another source has no reading metadata here.
     val isHardcover = Source.HARDCOVER in book.sources
-    val own = books.firstOrNull { isHardcover && Source.HARDCOVER in it.sources && it.id == book.id }
-    val rated = if (own == null) social?.ownBooks?.firstOrNull {
-        isHardcover && Source.HARDCOVER in it.book.sources && it.book.id == book.id
-    } else null
+    val own = if (isHardcover) books.firstOrNull { it.id == book.id && Source.HARDCOVER in it.sources } else null
+    val rated = if (isHardcover && own == null) social?.ownBooks?.firstOrNull { it.book.id == book.id && Source.HARDCOVER in it.book.sources } else null
     return book.copy(
         personalRating = own?.personalRating ?: rated?.rating,
         finishedDate = own?.finishedDate ?: rated?.readAt,
@@ -714,17 +733,25 @@ internal fun Book.isEntry(entry: Book?) = entry != null && id == entry.id && sou
 /**
  * With `target`, makes a view a focus group that focus first enters at `target`, the book whose
  * details reopened over the view after a filtered shelf; later entries restore the last focused item.
- * While details are open, the cover that opened them takes `target`'s place, so closing them returns
- * there. Callers pass `target` for the whole time the view is composed, or never.
+ * Callers pass `target` for the whole time the view is composed, or never.
  */
-internal fun Modifier.entryFocus(target: FocusRequester?) = if (target == null) this else composed {
-    focusRestorer(LocalDetailsReturn.current ?: target).focusGroup()
+internal fun Modifier.entryFocus(target: FocusRequester?) = if (target == null) this else restoringFocusGroup(target)
+
+/**
+ * Makes a row of covers a focus group that restores the item last focused, and that focus first
+ * enters at `target` when there is one. While details are open, the cover that opened them takes
+ * `target`'s place, so closing them returns there.
+ */
+internal fun Modifier.restoringFocusGroup(target: FocusRequester?) = composed {
+    focusRestorer(target?.let { LocalDetailsReturn.current ?: it } ?: FocusRequester.Default).focusGroup()
 }
 
 internal fun LibraryState.selectedReader() = social?.following?.firstOrNull { it.id == preferences.readerId }
 internal fun LibraryState.readerName() = selectedReader()?.name
 internal fun Book.key() = "${sources.sortedBy { it.name }.joinToString { it.name }}:$id"
-internal fun Double.score(): String = if (this % 1.0 == 0.0) toInt().toString() else String.format(java.util.Locale.ROOT, "%.1f", this)
+internal fun Double.score(): String = if (this % 1.0 == 0.0) toInt().toString() else averageScore()
+/** An average rating to one decimal, such as "4.0", in the same locale as [score]. */
+internal fun Double.averageScore(): String = String.format(java.util.Locale.ROOT, "%.1f", this)
 internal fun gay.ian.bookworms.domain.Collection.label() = when (this) { gay.ian.bookworms.domain.Collection.READ -> "Default"; gay.ian.bookworms.domain.Collection.OWNED -> "Owned"; gay.ian.bookworms.domain.Collection.ALL -> "All books" }
 internal fun ComparisonOrder.label() = when (this) { ComparisonOrder.RATING -> "Top rated · All time"; ComparisonOrder.RECENT -> "Recently read" }
 internal fun SharedSort.label() = when (this) { SharedSort.AGREEMENT -> "Rating agreement"; SharedSort.DISAGREEMENT -> "Rating disagreement" }
