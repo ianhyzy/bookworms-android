@@ -70,6 +70,20 @@ class LibraryRulesTest {
         val b = a.copy(id = 1000000000000000, sources = setOf(Source.CWA))
         assertEquals(2, LibraryRules.merge(listOf(SourceSnapshot(Source.HARDCOVER, "a", listOf(a), 0), SourceSnapshot(Source.CWA, "b", listOf(b), 0))).size)
     }
+    @Test fun `Hardcover books merge only by ID and a CWA book joins the first Hardcover match`() {
+        val first = Book(2, "Twin Title", "R. Writer", finishedDate = "2026-09-01")
+        val second = Book(3, "Twin Title", "R. Writer", finishedDate = "2026-08-01")
+        val repeat = first.copy(finishedDate = "2026-07-01")
+        val owned = Book(1_000_000_000_000_000, "twin title", "R. Writer", sources = setOf(Source.CWA), isOwned = true)
+        val alone = Book(1_000_000_000_000_001, "Only Owned", "R. Writer", sources = setOf(Source.CWA), isOwned = true)
+        val sameAlone = alone.copy(id = 1_000_000_000_000_002)
+        val result = LibraryRules.merge(listOf(SourceSnapshot(Source.CWA, "cwa", listOf(owned, alone, sameAlone), 1),
+            SourceSnapshot(Source.HARDCOVER, "hc", listOf(first, second, repeat), 1)))
+        assertEquals(listOf(2L, 3L, 1_000_000_000_000_001L, 1_000_000_000_000_002L), result.map { it.id }.sorted())
+        assertEquals(setOf(Source.HARDCOVER, Source.CWA), result.single { it.id == 2L }.sources)
+        assertEquals("2026-09-01", result.single { it.id == 2L }.finishedDate)
+        assertFalse(result.single { it.id == 3L }.isOwned)
+    }
     @Test fun `CWA ownership never supplies reading dates or ratings`() {
         val book = Book(1000000000000000, "Owned", sources = setOf(Source.CWA), isOwned = true)
         val merged = LibraryRules.merge(listOf(SourceSnapshot(Source.CWA, "a", listOf(book), 0))).single()

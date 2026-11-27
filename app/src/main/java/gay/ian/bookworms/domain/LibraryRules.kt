@@ -8,12 +8,23 @@ import kotlin.math.abs
 
 /** Prepares collections outside composition and preserves unknown values at the end of either order. */
 object LibraryRules {
+    /**
+     * Books from every snapshot, one per Hardcover ID. Hardcover books never merge with each other,
+     * even with the same title and author, because Hardcover can list one real book under two IDs
+     * and cleaning that up isn't the app's job. A CWA book has no Hardcover ID, so it joins the first
+     * Hardcover book with its normalized title and author ([matchingKey]), else stands alone.
+     * Hardcover supplies reading metadata; CWA adds ownership without replacing it.
+     */
     fun merge(snapshots: List<SourceSnapshot>): List<Book> {
         val merged = linkedMapOf<String, Book>()
+        val hardcoverKeys = hashMapOf<String, String>()
         snapshots.sortedBy { if (it.source == Source.HARDCOVER) 0 else 1 }.forEach { snapshot ->
             snapshot.books.forEach { original ->
                 val book = original.copy(sources = setOf(snapshot.source))
-                val key = matchingKey(book)
+                val own = "${snapshot.source}:${book.id}"
+                val title = matchingKey(book)
+                val key = if (snapshot.source == Source.HARDCOVER) own.also { if (title != null) hardcoverKeys.putIfAbsent(title, it) }
+                    else title?.let(hardcoverKeys::get) ?: own
                 val existing = merged[key]
                 merged[key] = if (existing == null) book else existing.copy(
                     isOwned = existing.isOwned || book.isOwned,
@@ -174,8 +185,9 @@ object LibraryRules {
         return readers
     }
 
-    private fun matchingKey(book: Book): String {
-        if (book.knownAuthor == null || book.title.isBlank()) return "${book.sources.firstOrNull()}:${book.id}"
+    /** The normalized title and author, or `null` when the title is blank or the author unknown. */
+    private fun matchingKey(book: Book): String? {
+        if (book.knownAuthor == null || book.title.isBlank()) return null
         fun normalized(value: String) = Normalizer.normalize(value, Normalizer.Form.NFD)
             .replace(Regex("\\p{M}+"), "").lowercase(Locale.ROOT).trim().replace(Regex("\\s+"), " ")
         return normalized(book.title) + "|" + normalized(book.author)
