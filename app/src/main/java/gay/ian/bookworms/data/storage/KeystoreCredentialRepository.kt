@@ -12,6 +12,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.IOException
 import java.security.KeyStore
 import javax.crypto.AEADBadTagException
 import javax.crypto.Cipher
@@ -69,11 +70,14 @@ class KeystoreCredentialRepository(context: Context) : CredentialRepository {
     }
 
     /**
-     * Deletes the ciphertext, then its key; call with [lock] held. Without the file the secret is
-     * gone, so a key that fails to delete doesn't fail Disconnect: the next save reuses it.
+     * Deletes the ciphertext, then its key; call with [lock] held. Throws when the file is still
+     * there afterward, because the secret is then still saved. Without the file the secret is gone,
+     * so a key that fails to delete doesn't fail Disconnect: the next save reuses it.
      */
     private fun delete(source: Source) {
-        file(source).delete()
+        val target = file(source)
+        target.delete()
+        if (target.baseFile.exists()) throw IOException("The saved credential could not be deleted.")
         runCatching { keyStore().deleteEntry(alias(source)) }
     }
 

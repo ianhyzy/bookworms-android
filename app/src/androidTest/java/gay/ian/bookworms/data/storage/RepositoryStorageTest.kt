@@ -176,6 +176,16 @@ class RepositoryStorageTest {
         assertNull(credentials.read(Source.HARDCOVER))
         assertTrue(Source.HARDCOVER in artwork.invalidated)
     }
+    @Test fun disconnectThatCannotRemoveTheLoginStillRevokesItAndInvalidatesArtwork() = runBlocking {
+        repository.connectHardcover(HardcoverLogin("fixture-access-1", "fixture-refresh-1", time + 7 * DAY))
+        credentials.removeFailure = java.io.IOException("Fixture vault file stays")
+        try { repository.disconnect(Source.HARDCOVER); fail("Expected Disconnect to report the failure") }
+        catch (_: java.io.IOException) { }
+        assertEquals(listOf("fixture-refresh-1"), revoked)
+        assertTrue(Source.HARDCOVER in artwork.invalidated)
+        assertTrue(repository.state.value.configurations.isEmpty())
+        assertNull(repository.state.value.preferences.readerId)
+    }
     @Test fun linksTheTvNoLongerKeepsAreRevokedButPersonalTokensNeverAre() = runBlocking {
         repository.connectHardcover(HardcoverLogin("fixture-access-1", "fixture-refresh-1", time + 7 * DAY))
         assertTrue(revoked.isEmpty())
@@ -631,7 +641,9 @@ class RepositoryStorageTest {
         var readFailure: Exception? = null
         override suspend fun read(source: Source) = readFailure?.let { throw it } ?: values[source]
         override suspend fun write(source: Source, secret: String) { values[source] = secret; readFailure = null; afterWrite() }
-        override suspend fun remove(source: Source) { values.remove(source) }
+        /** Thrown by [remove], which then keeps the secret, like a vault file that can't be deleted. */
+        var removeFailure: Exception? = null
+        override suspend fun remove(source: Source) { removeFailure?.let { throw it }; values.remove(source) }
         override suspend fun replace(source: Source, expected: String, secret: String) =
             (read(source) == expected).also { if (it) write(source, secret) }
     }

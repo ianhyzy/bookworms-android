@@ -31,6 +31,20 @@ class KeystoreCredentialRepositoryTest {
         } finally { vault.remove(Source.HARDCOVER) }
     }
 
+    @Test fun removeFailsWhileTheVaultFileRemains() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val vault = KeystoreCredentialRepository(context)
+        // A non-empty directory in the vault file's place can't be deleted.
+        val blocked = File(context.noBackupFilesDir, "credentials/cwa.vault")
+        try {
+            File(blocked, "fixture").apply { parentFile!!.mkdirs(); writeText("fictional") }
+            try { vault.remove(Source.CWA); fail("Expected remove to fail while the file remains") }
+            catch (_: java.io.IOException) { }
+            assertTrue(blocked.exists())
+        } finally { blocked.deleteRecursively() }
+        vault.remove(Source.CWA)
+    }
+
     @Test fun replaceSavesOnlyOverTheExpectedSecret() = runBlocking {
         val vault = KeystoreCredentialRepository(ApplicationProvider.getApplicationContext())
         try {

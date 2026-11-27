@@ -514,14 +514,17 @@ class DefaultLibraryRepository(
             // An unreadable vault has nothing to revoke; the reader can still remove the TV on Hardcover.
             val revocable = if (source != Source.HARDCOVER) null else try { refreshTokenOf(credentials.read(source)) }
                 catch (cancelled: CancellationException) { throw cancelled } catch (_: Exception) { null }
-            credentials.remove(source)
-            revocable?.let(session::revokeLater)
-            artwork.invalidate(source)
-            if (source == Source.HARDCOVER) {
-                preferences.update(preferences.preferences.value.copy(readerId = null))
-                socialFailures.clear()
+            // The snapshot is already gone, so a login the vault fails to remove still ends at
+            // Hardcover and loses its protected artwork; the failure then reaches the caller.
+            try { credentials.remove(source) } finally {
+                revocable?.let(session::revokeLater)
+                artwork.invalidate(source)
+                if (source == Source.HARDCOVER) {
+                    preferences.update(preferences.preferences.value.copy(readerId = null))
+                    socialFailures.clear()
+                }
+                publish()
             }
-            publish()
         }
         prepareArtwork()
     }
