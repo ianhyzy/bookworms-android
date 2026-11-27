@@ -1,5 +1,6 @@
 package gay.ian.bookworms.domain
 
+import java.text.Collator
 import java.text.Normalizer
 import java.time.LocalDate
 import java.time.Year
@@ -52,6 +53,7 @@ object LibraryRules {
     fun select(books: List<Book>, preferences: Preferences): List<Book> {
         val reading = if (preferences.collection == Collection.OWNED) emptyList() else books.filter { it.isReading }
             .sortedWith(compareByDescending<Book> { it.startedDate.orEmpty() }.thenByDescending { it.id }).take(READING_LIMIT)
+        val text = textOrder()
         val sorted = books.filter {
             it !in reading && when (preferences.collection) {
                 Collection.READ -> it.isFinished
@@ -64,8 +66,8 @@ object LibraryRules {
                 Sort.RATING -> compare(a.personalRating, b.personalRating, true, preferences.reversed)
                 Sort.YEAR -> compare(a.publicationYear, b.publicationYear, true, preferences.reversed)
                 Sort.LENGTH -> compare(a.pageCount, b.pageCount, false, preferences.reversed)
-                Sort.TITLE -> compare(a.title.takeIf { it.isNotBlank() }?.lowercase(Locale.ROOT), b.title.takeIf { it.isNotBlank() }?.lowercase(Locale.ROOT), false, preferences.reversed)
-                Sort.AUTHOR -> compare(a.knownAuthor?.lowercase(Locale.ROOT), b.knownAuthor?.lowercase(Locale.ROOT), false, preferences.reversed)
+                Sort.TITLE -> compare(a.title.takeIf { it.isNotBlank() }, b.title.takeIf { it.isNotBlank() }, false, preferences.reversed, text)
+                Sort.AUTHOR -> compare(a.knownAuthor, b.knownAuthor, false, preferences.reversed, text)
                 Sort.HOT_TAKES -> compare(a.ratingGap, b.ratingGap, true, preferences.reversed)
             }
             if (order != 0) order else a.id.compareTo(b.id)
@@ -76,14 +78,11 @@ object LibraryRules {
     /** One reader's comparison row: rated or dated books, by [Preferences.comparisonOrder], up to [Preferences.comparisonCount]. */
     fun comparison(books: List<RatedBook>, preferences: Preferences): List<RatedBook> = books
         .filter { if (preferences.comparisonOrder == ComparisonOrder.RATING) it.rating != null else it.readAt != null }
-        .sortedWith { a, b ->
-            val order = if (preferences.comparisonOrder == ComparisonOrder.RATING) compare(a.rating, b.rating, true, false)
+        .sortedWith(Comparator<RatedBook> { a, b ->
+            if (preferences.comparisonOrder == ComparisonOrder.RATING) compare(a.rating, b.rating, true, false)
                 else compare(a.readAt, b.readAt, true, false)
-            if (order != 0) order else {
-                val title = a.book.title.lowercase(Locale.ROOT).compareTo(b.book.title.lowercase(Locale.ROOT))
-                if (title != 0) title else a.book.id.compareTo(b.book.id)
-            }
-        }.take(preferences.comparisonCount)
+        }.thenBy(textOrder()) { it.book.title }.thenBy { it.book.id })
+        .take(preferences.comparisonCount)
 
     /**
      * Intersect full libraries before limiting; short shelves can miss shared titles.
@@ -99,7 +98,7 @@ object LibraryRules {
             else reviewed.thenByDescending(::gap).thenByDescending(::total)
         return mine.filter { it.rating != null }.distinctBy { it.book.id }.mapNotNull { own ->
             other[own.book.id]?.let { SharedRead(own.book, own, it) }
-        }.sortedWith(ratings.thenBy { it.book.title.lowercase(Locale.ROOT) }.thenBy { it.book.id })
+        }.sortedWith(ratings.thenBy(textOrder()) { it.book.title }.thenBy { it.book.id })
             .take(limit.coerceIn(1, BOOK_LIMIT))
     }
 
@@ -145,7 +144,7 @@ object LibraryRules {
             val fans = byReader.entries.sortedWith(compareByDescending<Map.Entry<Long, Double>> { it.value }.thenBy { it.key })
             FriendPick(books.getValue(id), fans.map { following.getValue(it.key) }, byReader.values.average())
         }.sortedWith(compareByDescending<FriendPick> { it.fans.size }.thenByDescending { it.averageRating }
-            .thenBy { it.book.title.lowercase(Locale.ROOT) }.thenBy { it.book.id }).take(limit.coerceAtLeast(0))
+            .thenBy(textOrder()) { it.book.title }.thenBy { it.book.id }).take(limit.coerceAtLeast(0))
     }
 
     /**
@@ -163,7 +162,7 @@ object LibraryRules {
             val reader = following[id] ?: return@mapNotNull null
             library.firstOrNull { it.book.id == book.id && it.isFinished }?.let { FriendRead(reader, it) }
         }.sortedWith(compareByDescending<FriendRead> { it.read.rating ?: -1.0 }
-            .thenBy { it.reader.name.lowercase(Locale.ROOT) }.thenBy { it.reader.id })
+            .thenBy(textOrder()) { it.reader.name }.thenBy { it.reader.id })
     }
 
     /** Up to `limit` followed readers to sync for Friends' Picks: most feed activity first, then following order. */
@@ -192,13 +191,30 @@ object LibraryRules {
             .replace(Regex("\\p{M}+"), "").lowercase(Locale.ROOT).trim().replace(Regex("\\s+"), " ")
         return normalized(book.title) + "|" + normalized(book.author)
     }
-    private fun <T : Comparable<T>> compare(a: T?, b: T?, descending: Boolean, reversed: Boolean): Int {
+    /** Orders `a` and `b` by `order`, descending unless `reversed` flips it; a missing value sorts last either way. */
+    private fun <T> compare(a: T?, b: T?, descending: Boolean, reversed: Boolean, order: Comparator<in T>): Int {
         if (a == b) return 0
         if (a == null) return 1
         if (b == null) return -1
-        return if (descending != reversed) b.compareTo(a) else a.compareTo(b)
+        return if (descending != reversed) order.compare(b, a) else order.compare(a, b)
     }
+    private fun <T : Comparable<T>> compare(a: T?, b: T?, descending: Boolean, reversed: Boolean) = compare(a, b, descending, reversed, naturalOrder())
 }
+
+/**
+ * A new comparator for text as readers expect it: by the default locale's alphabet, ignoring
+ * case, with each run of digits by its value, so "Volume 2" sorts before "Volume 10". Shelf title
+ * and author sorts, title tie-breaks, and reader names all use it. Each call makes its own
+ * collator, because collators aren't safe to share between threads.
+ */
+fun textOrder(): Comparator<String> {
+    val collator = Collator.getInstance().apply { strength = Collator.SECONDARY }
+    // ponytail: a number longer than 20 digits compares digit by digit; no title or name needs more.
+    fun key(text: String) = DIGITS.replace(text) { it.value.trimStart('0').padStart(20, '0') }
+    return Comparator { a, b -> collator.compare(key(a), key(b)) }
+}
+
+private val DIGITS = Regex("\\d+")
 
 /**
  * What each view shows, prepared from one library state: the browsing views, ambient mode, and the

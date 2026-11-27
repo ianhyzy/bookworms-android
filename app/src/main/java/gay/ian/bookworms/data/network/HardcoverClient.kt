@@ -10,6 +10,7 @@ import gay.ian.bookworms.domain.Review
 import gay.ian.bookworms.domain.SeriesInfo
 import gay.ian.bookworms.domain.SourceFailure
 import gay.ian.bookworms.domain.UNKNOWN_AUTHOR
+import gay.ian.bookworms.domain.textOrder
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
@@ -89,7 +90,7 @@ class HardcoverClient(
             val profile = row.obj("followed_user")?.let(::profile) ?: return@pages
             if (profile.id !in blocked) readers[profile.id] = profile
         }
-        return readers.values.sortedWith(compareBy<Reader> { it.name.lowercase() }.thenBy { it.id })
+        return readers.values.sortedWith(compareBy<Reader, String>(textOrder()) { it.name }.thenBy { it.id })
     }
 
     /**

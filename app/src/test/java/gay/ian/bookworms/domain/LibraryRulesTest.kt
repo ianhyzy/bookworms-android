@@ -92,6 +92,18 @@ class LibraryRulesTest {
         assertFalse(merged.isRead)
         assertTrue(LibraryRules.select(listOf(merged), Preferences(collection = Collection.READ)).isEmpty())
     }
+    @Test fun `titles authors and reader names sort numbers by value and ignore case`() {
+        val books = listOf(Book(1, "Volume 10", "Writer 10"), Book(2, "volume 2", "writer 2"), Book(3, "Volume 1", "Writer 1"), Book(4, "Volume 02", "Writer 2"))
+        assertEquals(listOf(3L, 2L, 4L, 1L), LibraryRules.select(books, Preferences(sort = Sort.TITLE)).map { it.id })
+        assertEquals(listOf(1L, 2L, 4L, 3L), LibraryRules.select(books, Preferences(sort = Sort.TITLE, reversed = true)).map { it.id })
+        assertEquals(listOf(3L, 2L, 4L, 1L), LibraryRules.select(books, Preferences(sort = Sort.AUTHOR)).map { it.id })
+        // Equal ratings fall back to the title, then the ID.
+        val rated = books.map { RatedBook(it, rating = 4.0) }
+        assertEquals(listOf(3L, 2L, 4L, 1L), LibraryRules.comparison(rated, Preferences()).map { it.book.id })
+        val readers = listOf(Reader(1, "r10", "Reader 10"), Reader(2, "r9", "reader 9"))
+        val social = SocialSnapshot("0", following = readers, readerBooks = readers.associate { it.id to listOf(RatedBook(books[0], readAt = "2026-01-01")) })
+        assertEquals(listOf(2L, 1L), LibraryRules.friendsWhoRead(social, books[0]).map { it.reader.id })
+    }
     @Test fun `every sort reverses known values but always leaves unknown values last`() {
         val first = Book(1, "Alpha", "Ann", finishedDate = "2026-09-01", personalRating = 3.0, communityRating = 1.0, publicationYear = 2000, pageCount = 100)
         val last = Book(2, "Beta", "Bob", finishedDate = "2026-09-02", personalRating = 5.0, communityRating = 4.5, publicationYear = 2020, pageCount = 400)
