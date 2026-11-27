@@ -474,4 +474,14 @@ data class LibraryState(
 class SourceFailure(val kind: Kind, message: String) : Exception(message) {
     /** [TIMEOUT] is a request the server didn't answer in time; [NETWORK] covers every other connection failure. */
     enum class Kind { AUTHENTICATION, PERMISSION, NETWORK, TIMEOUT, RATE_LIMIT, INVALID_DATA, INVALID_INPUT }
+
+    companion object {
+        /**
+         * Whether a failed social dataset means Feed and the comparison views couldn't load, as
+         * tvOS's `loadFailed`: Following or the feed failed for a reason a new sign-in wouldn't fix.
+         * A rejected login or a missing permission asks the reader to reconnect instead.
+         */
+        fun failsSocialLoad(dataset: String, kind: Kind?): Boolean =
+            kind != Kind.AUTHENTICATION && kind != Kind.PERMISSION && dataset in setOf("following", "activities")
+    }
 }

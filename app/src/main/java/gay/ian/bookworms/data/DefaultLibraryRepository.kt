@@ -284,10 +284,7 @@ class DefaultLibraryRepository(
                         "Bookworms needs permission to see the readers you follow. Disconnect Hardcover, then connect it again to allow it."
                     else safeMessage(failure, Source.HARDCOVER)
                     val cleared = if (kind == SourceFailure.Kind.PERMISSION) denied(social) else social
-                    // Feed and the comparison views say their data couldn't load only when Following or
-                    // the feed failed for a reason a new sign-in wouldn't fix, as on tvOS.
-                    val loadFailure = kind != SourceFailure.Kind.PERMISSION && dataset in setOf("following", "activities")
-                    socialFailures[dataset] = SocialFailure(now(), message, blocksRefresh = cleared == null, loadFailure)
+                    socialFailures[dataset] = SocialFailure(now(), message, blocksRefresh = cleared == null, SourceFailure.failsSocialLoad(dataset, kind))
                     if (cleared == null) dao.clearSocial()
                     else if (cleared != social) {
                         social = cleared

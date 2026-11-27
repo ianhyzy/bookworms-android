@@ -299,8 +299,10 @@ private class PrivateFixtureRepository(fixture: PrivateReviewFixture) : LibraryR
         books = fixture.books,
         social = fixture.social,
         socialFailures = privateSocialFailures(fixture.warnings),
-        // As in the app, Feed and the comparison views say they couldn't load only when Following or the feed failed for a reason other than access.
-        socialLoadFailed = fixture.warnings.any { it.substringBefore(':') in setOf("following", "activities") && it.split(':').getOrNull(1) !in setOf("AUTHENTICATION", "PERMISSION") },
+        socialLoadFailed = fixture.warnings.any { warning ->
+            val (dataset, kind) = warning.split(':').let { it[0] to it.getOrNull(1) }
+            SourceFailure.failsSocialLoad(dataset, SourceFailure.Kind.entries.firstOrNull { it.name == kind })
+        },
         snapshots = listOf(SourceSnapshot(Source.HARDCOVER, fixture.owner.id.toString(), fixture.books, fixture.preparedAt, fixture.series)),
         series = fixture.series.associateBy { it.id },
         configurations = listOf(SourceConfiguration(Source.HARDCOVER, fixture.owner.id.toString(), username = fixture.owner.username, requiresVerification = true,
