@@ -301,6 +301,5 @@ internal class FictionalLibraryReview(
         override suspend fun connectCwa(server: String, username: String, password: String) = error("Capture fixtures never connect accounts")
         override suspend fun setSourceEnabled(source: Source, enabled: Boolean) = Unit
         override suspend fun disconnect(source: Source) = Unit
-        override fun clearMessage() { state.value = state.value.copy(message = null) }
     }
 }

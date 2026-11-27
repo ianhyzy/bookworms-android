@@ -21,7 +21,6 @@ interface LibraryRepository {
     suspend fun connectCwa(server: String, username: String, password: String)
     suspend fun setSourceEnabled(source: Source, enabled: Boolean)
     suspend fun disconnect(source: Source)
-    fun clearMessage()
     /** Prepares covers for the Year in Review year the user chose; `null` selects the most recent year. */
     suspend fun selectReviewYear(year: Int?) = Unit
     /** Prepares covers for the My Shelf filter the user chose, as well as the unfiltered shelf; `null` clears it. */

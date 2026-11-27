@@ -237,6 +237,12 @@ data class SourceConfiguration(
     val server: String = "",
     val username: String = "",
     val requiresVerification: Boolean = false,
+    /**
+     * The signed-in reader's Hardcover profile, kept with the account outside the social snapshot,
+     * so a rejected login, which clears social data, keeps the drawer's photo and name across
+     * relaunches. A social sync downloads it; `null` until then, and for CWA.
+     */
+    val profile: Reader? = null,
 )
 
 @Serializable
@@ -322,8 +328,6 @@ data class Activity(
 @Serializable
 data class SocialSnapshot(
     val ownerId: String,
-    /** The signed-in reader's profile, loaded with `following`. */
-    val owner: Reader? = null,
     val following: List<Reader> = emptyList(),
     val activities: List<Activity> = emptyList(),
     val ownBooks: List<RatedBook> = emptyList(),
@@ -358,17 +362,48 @@ data class LibraryState(
     val snapshots: List<SourceSnapshot> = emptyList(),
     val books: List<Book> = emptyList(),
     val social: SocialSnapshot? = null,
-    val socialErrors: Map<Destination, String> = emptyMap(),
+    /** The messages of the social datasets whose latest sync failed, for Settings → Sources. */
+    val socialFailures: List<String> = emptyList(),
+    /**
+     * Whether Following or the feed failed in the latest social sync for a reason other than a
+     * rejected login or a missing permission, such as the network, as tvOS's `loadFailed`. Feed,
+     * Compare Shelves, and Book Club then say their data couldn't load rather than how to connect.
+     */
+    val socialLoadFailed: Boolean = false,
+    /** Sources whose latest library sync failed; a successful sync clears its entry. */
+    val failedSources: Set<Source> = emptySet(),
     val isLoading: Boolean = true,
     val isRefreshing: Boolean = false,
     val isPreparingArtwork: Boolean = false,
     val sample: Boolean = false,
+    /**
+     * The latest sync or source message, such as a failed sync, which Settings → Sources shows.
+     * It never opens a dialog, so a sync never interrupts the reader; the next sync clears it.
+     */
     val message: String? = null,
     /** Series of the active Hardcover snapshot by ID, or the sample series. */
     val series: Map<Long, SeriesInfo> = emptyMap(),
 ) {
     /** Whether a refresh can reach any source; it skips disabled sources and logins that need verification. */
     val canSync: Boolean get() = configurations.any { it.enabled && !it.requiresVerification }
+
+    /** Whether an enabled source is connected, as tvOS's `isConnected`; the sample library connects none. */
+    val isConnected: Boolean get() = !sample && configurations.any { it.enabled }
+
+    private val hardcover: SourceConfiguration? get() = configurations.firstOrNull { it.source == Source.HARDCOVER && it.enabled }
+
+    /**
+     * The signed-in reader's saved Hardcover profile while Hardcover is on. It outlives a rejected
+     * login, so the drawer and views still show whose account it is; Disconnect removes it.
+     */
+    val owner: Reader? get() = hardcover?.profile
+
+    /**
+     * Whether the enabled Hardcover source needs reconnecting, such as after Hardcover rejected its
+     * login, which marks the drawer's profile and Settings item. Never connecting Hardcover, or
+     * turning it off, shows no mark.
+     */
+    val hardcoverNeedsReconnect: Boolean get() = hardcover?.requiresVerification == true
 
     /** Whether the first-launch welcome modal should be offered. */
     val shouldOfferWelcome: Boolean get() =

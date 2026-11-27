@@ -119,6 +119,8 @@ object PrivateHardcoverFixtureTool {
         val books = client.library(token)
         val preparedAt = System.currentTimeMillis()
         println("Private Hardcover fixture: verified account and loaded ${books.size} library books.")
+        // The drawer's photo and name, which the app saves with the account; only the verified account's profile is kept.
+        val profile = loadOrEmpty<Reader>("profile", warnings) { listOfNotNull(client.owner(token)?.takeIf { it.id == owner.id }) }.values.singleOrNull()
         val series = loadOrEmpty<SeriesInfo>("series", warnings) { client.series(token, books.flatMap { it.seriesIds }.toSet(), previous = null) }
         // Following and the feed leave out blocked readers; a block list that cannot load fails them, never unfiltered.
         val following = loadOrEmpty<Reader>("following", warnings) { client.following(token, owner.id) }
@@ -164,6 +166,7 @@ object PrivateHardcoverFixtureTool {
             addAll(LibraryRules.comparison(selectedBooks, preferences).map { it.book })
             addAll(LibraryRules.shared(ownBooks.values, selectedBooks).map { it.book })
             addAll(picks.map { it.book })
+            addAll(listOfNotNull(profile?.avatarArtwork()))
             addAll(picks.flatMap { it.fans.take(3) }.distinctBy { it.id }.mapNotNull { it.avatarArtwork() })
             addAll(finishedOnThisDay(books, LocalDate.now()).take(ON_THIS_DAY_LIMIT))
             // Series covers last, starting with the shelf's series, so the cover bound drops them first.
@@ -176,6 +179,7 @@ object PrivateHardcoverFixtureTool {
             put("schemaVersion", 1)
             put("preparedAt", preparedAt)
             put("owner", json.encodeToJsonElement(owner))
+            profile?.let { put("profile", json.encodeToJsonElement(it)) }
             put("preferences", json.encodeToJsonElement(preferences))
             put("books", json.encodeToJsonElement(books))
             put("series", json.encodeToJsonElement(series.values))

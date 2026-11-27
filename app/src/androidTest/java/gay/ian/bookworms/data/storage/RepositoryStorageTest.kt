@@ -411,11 +411,30 @@ class RepositoryStorageTest {
     @Test fun ownerPhotoLoadsOnlyForTheVerifiedAccount() = runBlocking {
         repository.connectHardcover("fixture")
         repository.updatePreferences(shelfOnly.copy(enabledViews = setOf(Destination.SHELF, Destination.FOLLOWING)))
-        assertEquals("https://images.test/owner.jpg", repository.state.value.social!!.owner?.avatarUrl)
+        assertEquals("https://images.test/owner.jpg", repository.state.value.owner?.avatarUrl)
         source.owner = Reader(99, "someone-else")
         time += DefaultLibraryRepository.FRESHNESS
         repository.refresh()
-        assertNull(repository.state.value.social!!.owner)
+        assertNull(repository.state.value.owner)
+    }
+    @Test fun theSavedProfileOutlivesARejectedLoginAndRelaunchUntilDisconnect() = runBlocking {
+        repository.connectHardcover("fixture")
+        repository.updatePreferences(shelfOnly.copy(enabledViews = setOf(Destination.SHELF, Destination.FOLLOWING)))
+        source.failure = SourceFailure(SourceFailure.Kind.AUTHENTICATION, "private fixture detail")
+        time += DefaultLibraryRepository.FRESHNESS
+        repository.refresh()
+        val rejected = repository.state.value
+        assertTrue(rejected.hardcoverNeedsReconnect)
+        assertNull(rejected.social)
+        assertEquals("https://images.test/owner.jpg", rejected.owner?.avatarUrl)
+        assertEquals("The Hardcover login is invalid or expired.", rejected.message)
+        val restarted = createRepository()
+        restarted.initialize()
+        assertEquals(rejected.owner, restarted.state.value.owner)
+        assertTrue(restarted.state.value.hardcoverNeedsReconnect)
+        repository.disconnect(Source.HARDCOVER)
+        assertNull(repository.state.value.owner)
+        assertFalse(repository.state.value.hardcoverNeedsReconnect)
     }
     @Test fun readerSelectionCancelsOldResponseBeforePublishing() = runBlocking {
         repository.connectHardcover("fixture")
@@ -439,9 +458,11 @@ class RepositoryStorageTest {
         assertEquals(listOf(7L, 8L), source.ratedCalls)
         assertEquals(1, state.social!!.ownBooks.size)
         assertEquals(1, state.social.readerBooks[8]!!.size)
-        // Default preferences include Friends' Picks, which also reads the feed.
-        assertEquals(setOf(Destination.FOLLOWING, Destination.FRIENDS_PICKS), state.socialErrors.keys)
-        assertFalse(state.socialErrors.toString().contains("private fixture detail"))
+        // A failed feed shows in Settings → Sources and makes Feed say it couldn't load, never a dialog.
+        assertEquals(1, state.socialFailures.size)
+        assertFalse(state.socialFailures.toString().contains("private fixture detail"))
+        assertTrue(state.socialLoadFailed)
+        assertNull(state.message)
         repository.refresh()
         assertEquals(1, source.activitiesCalls)
         assertEquals(listOf(7L, 8L), source.ratedCalls)
@@ -457,7 +478,9 @@ class RepositoryStorageTest {
         assertEquals(0L, state.social.activitiesSyncedAt)
         assertFalse(state.social.ownBooks.isEmpty())
         assertFalse(state.social.readerBooks[8]!!.isEmpty())
-        assertEquals(setOf(Destination.FOLLOWING, Destination.FRIENDS_PICKS), state.socialErrors.keys)
+        assertEquals(listOf("Bookworms needs permission to see the readers you follow. Disconnect Hardcover, then connect it again to allow it."), state.socialFailures)
+        // A missing permission is a connection problem, not a failed load.
+        assertFalse(state.socialLoadFailed)
     }
     @Test fun deniedReaderLibrarySavesAsEmptyWithoutAMessage() = runBlocking {
         repository.connectHardcover("fixture")
@@ -469,7 +492,7 @@ class RepositoryStorageTest {
         val state = repository.state.value
         assertEquals(emptyList<RatedBook>(), state.social!!.readerBooks[8])
         assertEquals(time, state.social.readerSyncedAt[8])
-        assertTrue(state.socialErrors.isEmpty())
+        assertTrue(state.socialFailures.isEmpty())
         assertNull(state.message)
         // The empty library waits for its daily gate instead of the failure backoff.
         val calls = source.ratedCalls.size
@@ -519,11 +542,12 @@ class RepositoryStorageTest {
         source.readers = listOf(Reader(8, "kept"), Reader(9, "unfollowed"))
         source.ratedFailures[9] = SourceFailure(SourceFailure.Kind.NETWORK, "private fixture detail")
         repository.updatePreferences(shelfOnly.copy(enabledViews = setOf(Destination.SHELF, Destination.FRIENDS_PICKS)))
-        assertEquals(setOf(Destination.FRIENDS_PICKS), repository.state.value.socialErrors.keys)
+        assertEquals(1, repository.state.value.socialFailures.size)
+        assertFalse(repository.state.value.socialLoadFailed)
         source.readers = listOf(Reader(8, "kept"))
         time += DefaultLibraryRepository.FRESHNESS
         repository.refresh()
-        assertTrue(repository.state.value.socialErrors.isEmpty())
+        assertTrue(repository.state.value.socialFailures.isEmpty())
     }
     @Test fun failedIgnoredShelfFailsTheOwnLibraryInsteadOfReadingAsEmpty() = runBlocking {
         repository.connectHardcover("fixture")
@@ -532,7 +556,7 @@ class RepositoryStorageTest {
         // Reader 8 rated book 1 highly, but without the Ignored shelf no pick can show.
         assertEquals(0L, repository.state.value.social!!.ownBooksSyncedAt)
         assertTrue(LibraryRules.friendPicks(repository.state.value.social!!).isEmpty())
-        assertEquals(setOf(Destination.FRIENDS_PICKS), repository.state.value.socialErrors.keys)
+        assertEquals(1, repository.state.value.socialFailures.size)
         source.ignoredFailure = null
         source.ignored = setOf(1)
         time += DefaultLibraryRepository.FRESHNESS
@@ -571,13 +595,13 @@ class RepositoryStorageTest {
         source.ratedFailures[8] = SourceFailure(SourceFailure.Kind.NETWORK, "private fixture detail")
         val selection = shelfOnly.copy(enabledViews = setOf(Destination.SHELF, Destination.COMPARISON, Destination.SHARED), readerId = 8)
         repository.updatePreferences(selection)
-        assertEquals(setOf(Destination.COMPARISON, Destination.SHARED), repository.state.value.socialErrors.keys)
+        assertEquals(1, repository.state.value.socialFailures.size)
         repository.updatePreferences(selection.copy(readerId = 9))
         val state = repository.state.value
         assertEquals(listOf(7L, 8L, 9L), source.ratedCalls)
         assertFalse(state.social!!.readerBooks.containsKey(8))
         assertFalse(state.social.readerBooks[9]!!.isEmpty())
-        assertTrue(state.socialErrors.isEmpty())
+        assertTrue(state.socialFailures.isEmpty())
     }
     @Test fun failedReaderRefreshPreservesCompleteSharedLibrary() = runBlocking {
         repository.connectHardcover("fixture")

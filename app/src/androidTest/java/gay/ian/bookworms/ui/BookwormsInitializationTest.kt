@@ -96,7 +96,6 @@ class BookwormsInitializationTest {
             refreshes++
             refreshFailure?.let { throw it }
         }
-        override fun clearMessage() = Unit
         override suspend fun updatePreferences(preferences: Preferences) = error("Unexpected mutation")
         override suspend fun connectHardcover(token: String) = error("Unexpected mutation")
         override suspend fun connectCwa(server: String, username: String, password: String) = error("Unexpected mutation")

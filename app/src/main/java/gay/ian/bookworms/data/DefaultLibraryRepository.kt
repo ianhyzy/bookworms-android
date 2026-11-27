@@ -85,10 +85,8 @@ class DefaultLibraryRepository(
             // A social-only refresh follows a social preference change, so it can share a task only
             // if no social sync has started since that task began; otherwise it runs after the task ends.
             active?.takeIf { !socialOnly || socialPass === it.socialBefore }?.work ?: run {
-                if (manual && now() - lastManual in 0 until MANUAL_COOLDOWN && lastManual != 0L) {
-                    mutable.update { it.copy(message = "Please wait a moment before refreshing again.") }
-                    return
-                }
+                // A repeated press within the cooldown does nothing, as on tvOS.
+                if (manual && now() - lastManual in 0 until MANUAL_COOLDOWN && lastManual != 0L) return
                 if (manual) lastManual = now()
                 refreshes.async { active?.work?.join(); performRefresh(manual, socialOnly) }
                     .also { refreshTask = RefreshTask(it, socialPass) }
@@ -169,10 +167,9 @@ class DefaultLibraryRepository(
         val invalidAccount = failure is AccountMismatch || (failure as? SourceFailure)?.kind == SourceFailure.Kind.AUTHENTICATION || unreadable
         dao.putSource(row.copy(failedAt = now(), configuration = if (invalidAccount)
             json.encodeToString(config.copy(requiresVerification = true)) else row.configuration))
-        if (invalidAccount) {
-            if (source == Source.HARDCOVER) dao.clearSocial()
-            publish()
-        }
+        // The saved profile stays with the account, so the drawer keeps whose login it was.
+        if (invalidAccount && source == Source.HARDCOVER) dao.clearSocial()
+        publish()
         mutable.update { it.copy(message = safeMessage(failure, source)) }
         true
     }
@@ -227,6 +224,17 @@ class DefaultLibraryRepository(
                 } else if (failed) publishSocial(social)
             }
         }
+        /** Saves `profile` as the verified account's [SourceConfiguration.profile], outside the social snapshot. */
+        suspend fun saveProfile(profile: Reader?) {
+            mutations.withLock {
+                checkCurrent()
+                val row = dao.sources().firstOrNull { it.source == Source.HARDCOVER.name } ?: return
+                val saved = json.decodeFromString<SourceConfiguration>(row.configuration)
+                if (saved.accountId != config.accountId || saved.profile == profile) return
+                dao.putSource(row.copy(configuration = json.encodeToString(saved.copy(profile = profile))))
+                publish()
+            }
+        }
         if (socialViews.isEmpty()) return retainReaders(emptyMap())
         // The library sync may not run in this pass, so a failed login read here can ask to reconnect too.
         val token = try { secret(Source.HARDCOVER) } catch (cancelled: CancellationException) { throw cancelled }
@@ -234,12 +242,12 @@ class DefaultLibraryRepository(
         /**
          * Runs `request` for `dataset` when it is due. A denial saves `denied(social)`, which keeps
          * the snapshot by default, or clears the social data when that is `null`, and asks to
-         * reconnect with the social permissions.
+         * reconnect with the social permissions. Failures show only in Settings → Sources and in
+         * the views' own empty text, never in a dialog.
          */
         suspend fun load(
             dataset: String,
             syncedAt: Long,
-            views: Set<Destination>,
             denied: (SocialSnapshot) -> SocialSnapshot? = { it },
             request: suspend () -> Unit,
         ): Boolean {
@@ -274,24 +282,27 @@ class DefaultLibraryRepository(
                         "Bookworms needs permission to see the readers you follow. Disconnect Hardcover, then connect it again to allow it."
                     else safeMessage(failure, Source.HARDCOVER)
                     val cleared = if (kind == SourceFailure.Kind.PERMISSION) denied(social) else social
-                    socialFailures[dataset] = SocialFailure(now(), message, views, blocksRefresh = cleared == null)
+                    // Feed and the comparison views say their data couldn't load only when Following or
+                    // the feed failed for a reason a new sign-in wouldn't fix, as on tvOS.
+                    val loadFailure = kind != SourceFailure.Kind.PERMISSION && dataset in setOf("following", "activities")
+                    socialFailures[dataset] = SocialFailure(now(), message, blocksRefresh = cleared == null, loadFailure)
                     if (cleared == null) dao.clearSocial()
                     else if (cleared != social) {
                         social = cleared
                         dao.putSocial(SocialRow(payload = json.encodeToString(cleared)))
                     }
                     publishSocial(cleared)
-                    mutable.update { it.copy(message = message) }
                     cleared != null
                 }
             }
             return true
         }
-        if (!load("following", social.followingSyncedAt, socialViews, denied = { null }) {
+        if (!load("following", social.followingSyncedAt, denied = { null }) {
             val readers = hardcover.following(token, config.accountId.toLong())
-            // The profile must belong to the verified account; a mismatch or failure keeps no photo.
-            val owner = try { hardcover.owner(token)?.takeIf { it.id.toString() == config.accountId } }
-                catch (_: SourceFailure) { social.owner }
+            // The profile must belong to the verified account: a mismatch saves no photo, and a failed
+            // request keeps the saved profile.
+            val profile = try { Result.success(hardcover.owner(token)?.takeIf { it.id.toString() == config.accountId }) }
+                catch (failure: SourceFailure) { Result.failure(failure) }
             val allowed = readers.map { it.id }.toSet()
             mutations.withLock {
                 checkCurrent()
@@ -300,22 +311,23 @@ class DefaultLibraryRepository(
                     preferences.update(currentPreferences.copy(readerId = null))
                 }
             }
-            persist(social.copy(owner = owner, following = readers, followingSyncedAt = now(), syncedAt = now(),
+            persist(social.copy(following = readers, followingSyncedAt = now(), syncedAt = now(),
                 activities = social.activities.filter { it.reader.id in allowed },
                 readerBooks = social.readerBooks.filterKeys { it in allowed },
                 readerSyncedAt = social.readerSyncedAt.filterKeys { it in allowed }))
+            profile.onSuccess { saveProfile(it) }
         }) return
         // Independent datasets retain their own backoff. A feed failure must not block shelves or
         // picks, and selecting another reader must not inherit the previous reader's failed request.
         if (feedViews.isNotEmpty() && !load(
-            "activities", social.activitiesSyncedAt, feedViews,
+            "activities", social.activitiesSyncedAt,
             denied = { it.copy(activities = emptyList(), activitiesSyncedAt = 0) },
         ) {
             val activities = hardcover.activities(token, social.following.map { it.id })
             persist(social.copy(activities = activities, activitiesSyncedAt = now(), syncedAt = now()))
         }) return
         if ((comparisonViews + pickViews).isNotEmpty() && !load(
-            "own", social.ownBooksSyncedAt, comparisonViews + pickViews,
+            "own", social.ownBooksSyncedAt,
             denied = { it.copy(ownBooks = emptyList(), ignoredBooks = emptySet(), ownBooksSyncedAt = 0) },
         ) {
             val books = hardcover.ratedBooks(token, config.accountId.toLong())
@@ -343,7 +355,7 @@ class DefaultLibraryRepository(
             val picksOnly = views == PICKS_ONLY
             // A picks-only library lacks lower-rated reads, so Compare Shelves and Book Club download it again.
             val syncedAt = if (!picksOnly && id in social.pickOnlyReaders) 0L else social.readerSyncedAt[id] ?: 0L
-            if (!load("reader.$id", syncedAt, views) {
+            if (!load("reader.$id", syncedAt) {
                 // A followed reader can keep their library private. That library saves as empty with
                 // its sync date, so it waits for the daily gate like any other and asks for nothing;
                 // the reader's own login is fine.
@@ -402,7 +414,8 @@ class DefaultLibraryRepository(
     /**
      * Runs a connection to `source` as an account change, with the refresh indicator on. Every
      * failure, including a newer account change that superseded this one, reaches the caller as a
-     * [SourceFailure] with a safe message; only real cancellation is rethrown.
+     * [SourceFailure] with a safe message, which the sign-in shows where the reader asked to
+     * connect; only real cancellation is rethrown.
      */
     private suspend fun connect(source: Source, block: suspend (expected: Long) -> Unit) {
         val expected = beginAccountChange()
@@ -410,9 +423,7 @@ class DefaultLibraryRepository(
         try { block(expected) }
         catch (cancelled: CancellationException) { throw cancelled }
         catch (failure: Exception) {
-            val message = safeMessage(failure, source)
-            mutable.update { it.copy(message = message) }
-            throw SourceFailure((failure as? SourceFailure)?.kind ?: SourceFailure.Kind.NETWORK, message)
+            throw SourceFailure((failure as? SourceFailure)?.kind ?: SourceFailure.Kind.NETWORK, safeMessage(failure, source))
         } finally { mutable.update { it.copy(isRefreshing = false) } }
     }
 
@@ -456,10 +467,13 @@ class DefaultLibraryRepository(
         mutations.withLock { withContext(NonCancellable) { block() } }
     }
 
-    private suspend fun install(expected: Long, config: SourceConfiguration, books: List<Book>, secret: String, series: List<SeriesInfo>? = null) {
+    private suspend fun install(expected: Long, connected: SourceConfiguration, books: List<Book>, secret: String, series: List<SeriesInfo>? = null) {
         mutateAccounts {
             if (generation != expected) throw Stale()
-            val oldRow = dao.sources().firstOrNull { it.source == config.source.name }
+            val oldRow = dao.sources().firstOrNull { it.source == connected.source.name }
+            // Reconnecting the same account keeps its saved profile until the next social sync replaces it.
+            val config = connected.copy(profile = oldRow?.let { json.decodeFromString<SourceConfiguration>(it.configuration) }
+                ?.takeIf { it.accountId == connected.accountId }?.profile)
             // A vault that can't be read must not keep the new login from replacing it.
             val oldSecret = try { credentials.read(config.source) } catch (cancelled: CancellationException) { throw cancelled } catch (_: Exception) { null }
             artwork.invalidate(config.source)
@@ -592,7 +606,7 @@ class DefaultLibraryRepository(
             if (socialChanged) ++socialGeneration
             preferences.update(next)
             if (previous.readerId != next.readerId) socialFailures.keys.removeAll { it.startsWith("reader.") }
-            mutable.update { it.copy(preferences = if (it.sample) next.copy(readerId = SampleLibrary.reader.id) else next, socialErrors = socialErrors()) }
+            mutable.update { it.copy(preferences = if (it.sample) next.copy(readerId = SampleLibrary.reader.id) else next).withSocialFailures() }
             socialChanged
         }
         if (socialChanged) socialPass?.cancel()
@@ -618,10 +632,11 @@ class DefaultLibraryRepository(
         val bySeries = series.associateBy { it.id }
         // Equal values keep the published instances, so Compose keys compare by identity instead of
         // walking whole libraries on the main thread.
+        val failed = rows.filter { it.failedAt != 0L }.mapNotNull { row -> Source.entries.firstOrNull { it.name == row.source } }.toSet()
         mutable.update { it.copy(preferences = settings, configurations = configs, snapshots = snapshots,
             books = if (merged == it.books) it.books else merged, social = if (social == it.social) it.social else social,
             sample = sample, isLoading = false, series = if (bySeries == it.series) it.series else bySeries,
-            socialErrors = socialErrors()) }
+            failedSources = failed).withSocialFailures() }
     }
 
     /**
@@ -630,13 +645,13 @@ class DefaultLibraryRepository(
      * [publish] this reads no rows. Social syncs run only for a connected account, never the sample library.
      */
     private fun publishSocial(social: SocialSnapshot?) = mutable.update {
-        it.copy(preferences = preferences.preferences.value, social = if (social == it.social) it.social else social, socialErrors = socialErrors())
+        it.copy(preferences = preferences.preferences.value, social = if (social == it.social) it.social else social).withSocialFailures()
     }
 
-    private fun socialErrors() = Destination.entries.mapNotNull { view ->
-        socialFailures.values.filter { view in it.views }.map { it.message }.distinct()
-            .takeIf { it.isNotEmpty() }?.let { view to it.joinToString(" ") }
-    }.toMap()
+    /** `this` with [socialFailures] as the views and Settings → Sources read them; hold [mutations]. */
+    private fun LibraryState.withSocialFailures() = this@DefaultLibraryRepository.socialFailures.values.let { failures ->
+        copy(socialFailures = failures.map { it.message }.distinct(), socialLoadFailed = failures.any { it.loadFailure })
+    }
 
     private suspend fun prepareArtwork() = artworkAccounts.withLock { tracked({ preparation = it }) { prepareArtworkNow() } }
 
@@ -672,7 +687,7 @@ class DefaultLibraryRepository(
             // Photos for the readers the views name: the selected reader first, then each pick's first fans, feed authors, and other follows.
             val reader = preferences.readerId
             val readers = social?.following.orEmpty().sortedByDescending { it.id == reader }
-            val avatars = (listOfNotNull(social?.owner) + readers.take(1) + collections.picks.flatMap { it.fans.take(3) } + social?.activities.orEmpty().map { it.reader } + readers)
+            val avatars = (listOfNotNull(snapshot.owner) + readers.take(1) + collections.picks.flatMap { it.fans.take(3) } + social?.activities.orEmpty().map { it.reader } + readers)
                 .distinctBy { it.id }.take(40).mapNotNull { it.avatarArtwork() }
             artwork.prepare(covers.distinctBy { Triple(it.id, it.coverSource, it.coverUrl) } + avatars, snapshot.configurations)
             val browsing = browsingCovers(snapshot, shelf)
@@ -683,7 +698,9 @@ class DefaultLibraryRepository(
                 catch (_: Exception) { } // Optional covers; details show placeholders until a later preparation.
             }
         } catch (cancelled: CancellationException) { throw cancelled }
-        catch (_: Exception) { mutable.update { it.copy(message = "Some covers could not be prepared. Cached books remain available.") } }
+        // Covers that couldn't be prepared show substitute art until a later preparation; like a
+        // sync, preparation never interrupts the reader.
+        catch (_: Exception) { }
         finally { mutable.update { it.copy(isPreparingArtwork = false) } }
     }
 
@@ -705,8 +722,6 @@ class DefaultLibraryRepository(
             .mapNotNull { entry -> val own = owned[entry.id]; if (own == null) entry.coverUrl else own.coverUrl.takeIf { own.coverSource == Source.HARDCOVER } }
             .distinct()
     }
-
-    override fun clearMessage() { mutable.update { it.copy(message = null) } }
 
     /**
      * The reader-facing sentence for a failed sync or connection of `source`, without server
@@ -736,7 +751,8 @@ class DefaultLibraryRepository(
     }
     /** A refresh task and [socialPass] as it began, which tells whether the task's social sync has started. */
     private class RefreshTask(val work: Deferred<Unit>, val socialBefore: Job?)
-    private data class SocialFailure(val at: Long, val message: String, val views: Set<Destination>, val blocksRefresh: Boolean)
+    /** A social dataset's failed sync; `loadFailure` sets [LibraryState.socialLoadFailed]. */
+    private data class SocialFailure(val at: Long, val message: String, val blocksRefresh: Boolean, val loadFailure: Boolean)
     private class AccountMismatch : Exception()
     /** The vault failed to read a source's saved login for a reason other than its absence. */
     private class UnreadableVault(cause: Exception) : Exception(cause)

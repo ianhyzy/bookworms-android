@@ -19,6 +19,7 @@ import androidx.compose.material.icons.automirrored.filled.LibraryBooks
 import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.automirrored.filled.StarHalf
 import androidx.compose.material.icons.filled.AccountCircle
+import androidx.compose.material.icons.filled.Error
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.Headphones
 import androidx.compose.material.icons.filled.Star
@@ -175,14 +176,35 @@ internal fun StarRating(rating: Double?, size: Dp = 22.dp) {
  * readers without a cached photo show a person symbol.
  */
 @Composable
-internal fun ReaderLabel(name: String, reader: Reader?, state: LibraryState, artwork: ArtworkRepository, style: TextStyle = MaterialTheme.typography.titleMedium, modifier: Modifier = Modifier) {
+internal fun ReaderLabel(
+    name: String, reader: Reader?, state: LibraryState, artwork: ArtworkRepository, style: TextStyle = MaterialTheme.typography.titleMedium,
+    modifier: Modifier = Modifier, needsReconnect: Boolean = false,
+) {
     val avatar = reader?.avatarArtwork()?.let { rememberCachedCover(it, state, artwork)?.path }
     var failed by remember(avatar, state.isPreparingArtwork) { mutableStateOf(false) }
     val size = with(androidx.compose.ui.platform.LocalDensity.current) { (style.fontSize * 1.5f).toDp() }
     Row(modifier, horizontalArrangement = Arrangement.spacedBy(size * .3f), verticalAlignment = Alignment.CenterVertically) {
-        if (avatar != null && !failed) AsyncImage(File(avatar), contentDescription = null, contentScale = ContentScale.Crop, onError = { failed = true }, modifier = Modifier.size(size).clip(CircleShape))
-        else Icon(Icons.Default.AccountCircle, contentDescription = null, modifier = Modifier.size(size), tint = LocalContentColor.current.copy(alpha = .7f))
+        Box(Modifier.size(size)) {
+            if (avatar != null && !failed) AsyncImage(File(avatar), contentDescription = null, contentScale = ContentScale.Crop, onError = { failed = true }, modifier = Modifier.fillMaxSize().clip(CircleShape))
+            else Icon(Icons.Default.AccountCircle, contentDescription = null, modifier = Modifier.fillMaxSize(), tint = LocalContentColor.current.copy(alpha = .7f))
+            // At the photo's lower trailing corner, overhanging it slightly, as on tvOS.
+            if (needsReconnect) ReconnectMark(size * .55f, Modifier.align(Alignment.BottomEnd).offset(size * .18f, size * .18f))
+        }
         Text(name, style = style, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+/**
+ * The sign that Hardcover rejected the saved login, on the drawer's profile and its Settings item,
+ * as tvOS's `ReconnectMark`: a white exclamation mark on a red disc. TalkBack hears the state from
+ * the element it marks instead.
+ */
+@Composable
+internal fun ReconnectMark(size: Dp, modifier: Modifier = Modifier) {
+    Box(modifier.size(size).clearAndSetSemantics {}, contentAlignment = Alignment.Center) {
+        // The icon's exclamation mark is a cutout, so a white disc behind it shows through.
+        Box(Modifier.size(size * .6f).background(Color.White, CircleShape))
+        Icon(Icons.Default.Error, contentDescription = null, modifier = Modifier.fillMaxSize(), tint = Color(0xFFFF3B30))
     }
 }
 

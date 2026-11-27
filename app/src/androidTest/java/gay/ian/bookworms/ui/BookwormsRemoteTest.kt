@@ -885,7 +885,7 @@ class BookwormsRemoteTest {
             state.copy(books = state.books.map { it.copy(isOwned = false) }, preferences = state.preferences.copy(collection = gay.ian.bookworms.domain.Collection.OWNED))
         }
         // Nothing is owned, so My Shelf opens empty rather than on a cover.
-        launch(ready = hasText("No books in this collection"))
+        launch(ready = hasText("Make room for your books"))
         openSettingsSection("Shelf")
         val chips = listOf("Read Books", "Owned", "All books")
         reachFocusWithDpad(chips.map { hasText(it) }.reduce { any, next -> any or next } and isFocused())
@@ -1003,6 +1003,31 @@ class BookwormsRemoteTest {
         press { pressBack() }
         compose.onNodeWithText("Sign in to Hardcover").assertDoesNotExist()
         compose.onNode(hasText("Reconnect Hardcover") and isFocused()).assertExists()
+    }
+
+    @Test fun aRejectedLoginMarksTheDrawerOnlyWhileItIsClosed() {
+        launch()
+        // Opening the drawer first: a login rejected meanwhile leaves the open drawer unchanged.
+        compose.onNodeWithContentDescription("My Shelf").performSemanticsAction(SemanticsActions.RequestFocus)
+        compose.waitForIdle()
+        compose.onNodeWithTag("drawer-header").assertDoesNotExist()
+        compose.runOnIdle {
+            repository.state.value = repository.state.value.copy(configurations = listOf(SourceConfiguration(Source.HARDCOVER, "7", username = "robin",
+                requiresVerification = true, profile = Reader(7, "robin", "Robin Ash"))))
+        }
+        compose.waitForIdle()
+        compose.onNodeWithTag("drawer-header").assertDoesNotExist()
+        compose.onNode(hasStateDescription("Hardcover needs reconnecting")).assertDoesNotExist()
+        press { pressBack() }
+        compose.onNodeWithContentDescription(firstBook).assertIsFocused()
+        // Closed, the drawer takes the mark; the header takes no focus, and the Settings item says why.
+        compose.onNodeWithContentDescription("Settings").performSemanticsAction(SemanticsActions.RequestFocus)
+        compose.waitForIdle()
+        compose.onNodeWithTag("drawer-header").assert(hasContentDescription("Robin Ash")).assert(hasStateDescription("Needs reconnecting")).assertIsNotFocused()
+        compose.onNode(hasStateDescription("Hardcover needs reconnecting")).assertIsFocused()
+        press { pressDPadUp() }
+        compose.onNode(hasStateDescription("Hardcover needs reconnecting")).assertExists()
+        compose.onNodeWithTag("drawer-header").assertIsNotFocused()
     }
 
     private fun focusedTab(label: String) = (hasText(label) or hasAnyDescendant(hasText(label))) and isFocused()
@@ -1171,6 +1196,5 @@ private class FixtureRepository : LibraryRepository {
         disconnects += source
         state.value = state.value.copy(configurations = state.value.configurations.filter { it.source != source })
     }
-    override fun clearMessage() { state.value = state.value.copy(message = null) }
     override suspend fun communityReviews(book: Book) = SampleLibrary.reviews
 }

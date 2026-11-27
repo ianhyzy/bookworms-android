@@ -51,35 +51,35 @@ internal class PrivateLibraryReview(
 
         compose.onNodeWithContentDescription("My Shelf").focus()
         capture("private-02-expanded-drawer", "Private expanded drawer", hasText("Book Club"))
+        // The review has no credentials, so the drawer marks Hardcover as needing reconnecting.
+        compose.onNodeWithContentDescription("Settings").focus()
+        capture("private-20-reconnect-drawer", "Private drawer · Hardcover needs reconnecting", hasTestTag("drawer-header"))
         focusShelf(first)
         captureDetails("private-03-book-details", "Private book details", first)
 
         destination("Feed")
         val activity = fixture.social.activities.firstOrNull()
-        val feedMatcher = if (activity == null) hasText("Feed") else hasText("Latest from your readers")
+        val feedMatcher = if (activity == null) hasText("Your following feed") else hasText(activity.summary)
         if (activity != null) {
             val description = activity.book?.let { "${activity.reader.name}: ${activity.summary}, ${it.title}. Open details" }
             if (description != null) compose.onNodeWithContentDescription(description).focus()
             else compose.onNodeWithText("${activity.reader.name}: ${activity.summary}").focus()
         }
-        assertSourceStatus(Destination.FOLLOWING)
         assertSpoilersHidden(listOf(activity?.review))
         capture("private-04-feed", "Private feed · spoilers hidden", feedMatcher)
 
         destination("Compare Shelves")
         val mine = LibraryRules.comparison(fixture.social.ownBooks, repository.state.value.preferences)
         val theirs = LibraryRules.comparison(fixture.social.readerBooks[fixture.preferences.readerId].orEmpty(), repository.state.value.preferences)
-        val comparisonMatcher = if (mine.isEmpty() && theirs.isEmpty()) hasText("Compare your shelves") else hasText("You")
+        val comparisonMatcher = if (repository.state.value.selectedReader() == null) hasText("Compare Shelves") else hasText("You")
         if (mine.isNotEmpty()) compose.onAllNodesWithContentDescription(description(mine.first().book)).onFirst().focus()
         else if (theirs.isNotEmpty()) compose.onNodeWithContentDescription(description(theirs.first().book)).focus()
-        assertSourceStatus(Destination.COMPARISON)
         capture("private-05-side-by-side", "Private comparison", comparisonMatcher)
 
         destination("Book Club")
         val shared = LibraryRules.shared(fixture.social.ownBooks, fixture.social.readerBooks[fixture.preferences.readerId].orEmpty(), fixture.preferences.comparisonCount)
         val sharedMatcher = shared.firstOrNull()?.let { hasContentDescription(description(it.book)) } ?: hasText("Book Club")
         shared.firstOrNull()?.let { compose.onNodeWithContentDescription(description(it.book)).focus() }
-        assertSourceStatus(Destination.SHARED)
         assertSpoilersHidden(listOf(shared.firstOrNull()?.mine?.review, shared.firstOrNull()?.theirs?.review))
         capture("private-06-shared-reads", "Private Book Club · spoilers hidden", sharedMatcher)
 
@@ -88,7 +88,6 @@ internal class PrivateLibraryReview(
         val pickMatcher = LibraryRules.friendPicks(fixture.social).firstOrNull()
             ?.let { hasContentDescription("${it.book.title}, ${it.book.author}. Loved by", substring = true) }
         pickMatcher?.let { compose.onAllNodes(it).onFirst().focus() }
-        assertSourceStatus(Destination.FRIENDS_PICKS)
         capture("private-13-friends-picks", "Private Friends' Picks", pickMatcher ?: hasText("Friends' picks"))
 
         destination("Settings")
@@ -244,10 +243,6 @@ internal class PrivateLibraryReview(
         awaitShelf(first)
     }
 
-    private fun assertSourceStatus(destination: Destination) {
-        repository.state.value.socialErrors[destination]?.let { compose.onNodeWithText(it, substring = true).assertIsDisplayed() }
-    }
-
     private fun assertSpoilersHidden(reviews: List<Review?>) {
         reviews.filterNotNull().filter { it.spoiler && it.text.isNotBlank() }.distinctBy { it.text }.forEach {
             compose.onNodeWithText(it.text).assertDoesNotExist()
@@ -265,7 +260,7 @@ internal class PrivateLibraryReview(
         if (book != null) compose.onAllNodesWithContentDescription(description(book)).onFirst().focus()
     }
 
-    private fun shelfMatcher(book: Book?) = book?.let { hasContentDescription(description(it)) } ?: hasText("No books in this collection")
+    private fun shelfMatcher(book: Book?) = book?.let { hasContentDescription(description(it)) } ?: hasText(repository.state.value.emptyShelfTitle(null))
     private fun description(book: Book) = "${book.title}, ${book.author}. Open details"
 
     private fun updatePresentation(appearance: Appearance, scale: Float) {
@@ -282,6 +277,8 @@ private data class PrivateReviewFixture(
     val schemaVersion: Int,
     val preparedAt: Long,
     val owner: Reader,
+    /** The account's profile, for the drawer's photo and name; fixtures prepared before it was saved have none. */
+    val profile: Reader? = null,
     val preferences: Preferences,
     val books: List<Book>,
     val series: List<SeriesInfo>,
@@ -294,10 +291,13 @@ private class PrivateFixtureRepository(fixture: PrivateReviewFixture) : LibraryR
     override val state = MutableStateFlow(LibraryState(
         books = fixture.books,
         social = fixture.social,
-        socialErrors = privateSocialErrors(fixture.warnings),
+        socialFailures = privateSocialFailures(fixture.warnings),
+        // As in the app, Feed and the comparison views say they couldn't load only when Following or the feed failed for a reason other than access.
+        socialLoadFailed = fixture.warnings.any { it.substringBefore(':') in setOf("following", "activities") && it.split(':').getOrNull(1) !in setOf("AUTHENTICATION", "PERMISSION") },
         snapshots = listOf(SourceSnapshot(Source.HARDCOVER, fixture.owner.id.toString(), fixture.books, fixture.preparedAt, fixture.series)),
         series = fixture.series.associateBy { it.id },
-        configurations = listOf(SourceConfiguration(Source.HARDCOVER, fixture.owner.id.toString(), username = fixture.owner.username, requiresVerification = true)),
+        configurations = listOf(SourceConfiguration(Source.HARDCOVER, fixture.owner.id.toString(), username = fixture.owner.username, requiresVerification = true,
+            profile = fixture.profile?.takeIf { it.id == fixture.owner.id })),
         preferences = fixture.preferences.validated().copy(
             appearance = Appearance.DARK,
             enabledViews = Destination.entries.filter { it != Destination.SETTINGS }.toSet(),
@@ -314,7 +314,6 @@ private class PrivateFixtureRepository(fixture: PrivateReviewFixture) : LibraryR
     override suspend fun connectCwa(server: String, username: String, password: String) = error("Private review cannot connect accounts")
     override suspend fun setSourceEnabled(source: Source, enabled: Boolean) = Unit
     override suspend fun disconnect(source: Source) = Unit
-    override fun clearMessage() { state.value = state.value.copy(message = null) }
 }
 
 /** Translate only known status codes; never render arbitrary host diagnostic text in the app. */
@@ -343,16 +342,9 @@ private fun privateWarning(warning: String): String? {
     return "$label unavailable: $reason."
 }
 
-private fun privateSocialErrors(warnings: List<String>): Map<Destination, String> {
-    val dependencies = mapOf(
-        Destination.FOLLOWING to setOf("activities"),
-        // The owner's rated books count as synced only with their Ignored shelf.
-        Destination.COMPARISON to setOf("following", "ownBooks", "ignoredBooks", "readerBooks"),
-        Destination.SHARED to setOf("following", "ownBooks", "ignoredBooks", "readerBooks"),
-        Destination.FRIENDS_PICKS to setOf("following", "activities", "ownBooks", "ignoredBooks", "readerBooks", "pickReaderBooks"),
-    )
-    return dependencies.mapNotNull { (destination, datasets) ->
-        val issues = warnings.filter { it.substringBefore(':') in datasets }.mapNotNull(::privateWarning).distinct()
-        if (issues.isEmpty()) null else destination to (issues.joinToString(" ") + " Prepare a new host snapshot to retry.")
-    }.toMap()
+/** The social warnings Settings → Sources shows, as the app shows failed social datasets there. */
+private fun privateSocialFailures(warnings: List<String>): List<String> {
+    val datasets = setOf("following", "activities", "ownBooks", "ignoredBooks", "readerBooks", "pickReaderBooks")
+    val issues = warnings.filter { it.substringBefore(':') in datasets }.mapNotNull(::privateWarning).distinct()
+    return if (issues.isEmpty()) emptyList() else listOf(issues.joinToString(" ") + " Prepare a new host snapshot to retry.")
 }

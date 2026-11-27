@@ -22,21 +22,21 @@ class BookwormsViewModelTest {
     @Before fun setUp() = Dispatchers.setMain(dispatcher)
     @After fun tearDown() = Dispatchers.resetMain()
 
-    /** A repository whose Hardcover connections run the given blocks. */
+    /** A repository whose Hardcover connections and syncs run the given blocks. */
     private class Repository(
         val onToken: suspend () -> Unit = {},
         val onLink: suspend () -> Unit = {},
+        val onRefresh: suspend () -> Unit = {},
     ) : LibraryRepository {
         override val state = MutableStateFlow(LibraryState(isLoading = false))
         override suspend fun initialize() = Unit
-        override suspend fun refresh(manual: Boolean, socialOnly: Boolean) = Unit
+        override suspend fun refresh(manual: Boolean, socialOnly: Boolean) = onRefresh()
         override suspend fun updatePreferences(preferences: Preferences) = Unit
         override suspend fun connectHardcover(token: String) = onToken()
         override suspend fun connectHardcover(login: HardcoverLogin) = onLink()
         override suspend fun connectCwa(server: String, username: String, password: String) = Unit
         override suspend fun setSourceEnabled(source: Source, enabled: Boolean) = Unit
         override suspend fun disconnect(source: Source) = Unit
-        override fun clearMessage() = Unit
     }
 
     private val approving = object : HardcoverLinkGateway {
@@ -59,6 +59,16 @@ class BookwormsViewModelTest {
             assertFalse(model.busy.value)
             assertFalse(completed)
         }
+    }
+
+    @Test fun anAutomaticSyncNeverOpensADialogButSyncNowReportsItsOwnFailure() = runTest(dispatcher) {
+        val model = BookwormsViewModel(Repository(onRefresh = { throw SourceFailure(SourceFailure.Kind.NETWORK, "Fixture source is offline.") }))
+        model.foreground()
+        advanceUntilIdle()
+        assertNull(model.notice.value)
+        model.refresh()
+        advanceUntilIdle()
+        assertEquals("Fixture source is offline.", model.notice.value)
     }
 
     @Test fun aRejectedSignInCodeAsksForANewCode() = runTest(dispatcher) {

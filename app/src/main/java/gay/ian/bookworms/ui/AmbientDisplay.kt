@@ -59,7 +59,7 @@ internal fun AmbientScreen(state: LibraryState, model: BookwormsViewModel, canSt
             ChoiceRow("Switch views every", listOf(5, 10, 15), prefs.viewMinutes, { "$it minutes" }) { choice -> model.preferences { it.copy(viewMinutes = choice) } }
             ChoiceRow("Stop after", listOf(30, 60, 120, 0), prefs.sessionMinutes, { if (it == 0) "Until stopped" else if (it < 60) "$it minutes" else "${it / 60} hour${if (it > 60) "s" else ""}" }) { choice -> model.preferences { it.copy(sessionMinutes = choice) } }
             ToggleRow("Show my Hardcover profile QR code", prefs.showsProfileCode, note = when {
-                hardcoverProfileUrl(state.social?.owner?.username) != null -> "Guests can scan it to find you on Hardcover. It appears in ambient mode and the screensaver."
+                hardcoverProfileUrl(state.owner?.username) != null -> "Guests can scan it to find you on Hardcover. It appears in ambient mode and the screensaver."
                 state.sample -> "Connect Hardcover to show your profile."
                 else -> "Appears after Bookworms loads your Hardcover profile, which needs Feed, Compare Shelves, Book Club, or Friends' Picks turned on."
             }) { model.preferences { it.copy(showsProfileCode = !it.showsProfileCode) } }
@@ -81,7 +81,7 @@ internal fun AmbientDisplay(state: LibraryState, data: DisplayCollections, artwo
     // OLED burn-in protection: shift everything a few dp once a minute, in the same frame as the
     // content change, instead of animating every frame. The screen is static between changes.
     val step = DRIFT_STEPS[minute % DRIFT_STEPS.size]
-    val owner = state.social?.owner?.username
+    val owner = state.owner?.username
     val profile = if (state.preferences.showsProfileCode && !state.sample) hardcoverProfileUrl(owner) else null
     LaunchedEffect(Unit) { focus.requestFocus() }
     LaunchedEffect(started, state.preferences.sessionMinutes) {

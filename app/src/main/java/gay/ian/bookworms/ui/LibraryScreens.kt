@@ -75,12 +75,8 @@ internal fun ShelfScreen(
     open: (Book) -> Unit,
 ) {
     if (books.isEmpty()) {
-        if (filter != null) {
-            StatusPanel("No books on your shelf match", "No books match your shelf choices. Change Collection in Settings → Shelf.")
-            Button(onClick = { onClearFilter(null) }, modifier = Modifier.testTag("clear-shelf-filter").semantics { contentDescription = "Clear filter: ${filter.name}" }) { Text("Show all books") }
-        } else if (state.configurations.isNotEmpty() && state.configurations.none { it.enabled }) {
-            StatusPanel("Your sources are disabled", "Enable a source in Settings → Sources to show its books and reading activity.")
-        } else StatusPanel("No books in this collection", "Choose another shelf filter in Settings, or connect a source to bring your library to the TV.")
+        StatusPanel(state.emptyShelfTitle(filter), state.emptyShelfHint())
+        if (filter != null) Button(onClick = { onClearFilter(null) }, modifier = Modifier.testTag("clear-shelf-filter").semantics { contentDescription = "Clear filter: ${filter.name}" }) { Text("Show all books") }
         return
     }
     val start = remember { books.firstOrNull { it.isEntry(entry) } }
@@ -348,11 +344,9 @@ internal fun FollowingScreen(state: LibraryState, artwork: ArtworkRepository, en
     var selectedId by rememberSaveable { mutableStateOf(activities.getOrNull(start)?.id) }
     val selected = activities.firstOrNull { it.id == selectedId } ?: activities.firstOrNull()
     Column(Modifier.fillMaxSize().entryFocus(entryCover.takeIf { start >= 0 }), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        SocialStatus(state, Destination.FOLLOWING)
         if (selected == null) {
-            SocialEmpty(state, "Feed", "Activities from readers you follow appear here after a Hardcover refresh.")
+            StatusPanel("Your following feed", state.emptyFeedMessage())
         } else {
-            Text("Latest from your readers", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onBackground.copy(alpha = .65f))
             BoxWithConstraints(Modifier.fillMaxWidth().weight(1f)) {
                 val gap = 24.dp
                 val cardWidth = (maxWidth - gap * 3 - 16.dp) / 4
@@ -410,16 +404,15 @@ internal fun ComparisonScreen(state: LibraryState, data: DisplayCollections, art
     // Your row shows your own rating of each book.
     val mineBooks = remember(data.mine) { data.mine.map { it.book.copy(personalRating = it.rating) } }
     val theirBooks = remember(data.theirs) { data.theirs.map { it.book } }
-    val empty = data.mine.isEmpty() && data.theirs.isEmpty()
     Column(Modifier.fillMaxSize().entryFocus(entryCover.takeIf { start != null }), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         // The controls share the first row label's line so the two shelves keep their height.
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-            if (empty) Spacer(Modifier.weight(1f)) else ReaderLabel("You", state.social?.owner, state, artwork, MaterialTheme.typography.bodyMedium, Modifier.weight(1f))
+            if (reader == null) Spacer(Modifier.weight(1f)) else ReaderLabel("You", state.owner, state, artwork, MaterialTheme.typography.bodyMedium, Modifier.weight(1f))
             ReaderButton(state, artwork) { picker = true }
             OptionButton(state.preferences.comparisonOrder.label(), busy = data.preferences?.comparisonOrder != state.preferences.comparisonOrder) { ordering = true }
         }
-        SocialStatus(state, Destination.COMPARISON)
-        if (empty) SocialEmpty(state, "Compare your shelves", "Choose a reader you follow to compare rated books. A Hardcover connection is required.")
+        // With a reader, both shelves show even while empty, as on tvOS.
+        if (reader == null) StatusPanel("Compare Shelves", state.noReaderMessage())
         else {
             CompareGrid(
                 mineBooks, theirBooks, reader, state, artwork,
@@ -504,7 +497,7 @@ private fun ComparisonCaption(state: LibraryState, artwork: ArtworkRepository, s
         }
         if (selected != null) {
             Column(Modifier.padding(vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                listOf("You" to state.social?.owner, (reader?.name ?: "Reader") to reader).forEachIndexed { index, (name, person) ->
+                listOf("You" to state.owner, (reader?.name ?: "Reader") to reader).forEachIndexed { index, (name, person) ->
                     val rating = if (index == 0) ratings.first[selected.book.id] else ratings.second[selected.book.id]
                     Row(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
                         ReaderLabel(name, person, state, artwork, MaterialTheme.typography.bodySmall, Modifier.widthIn(max = 180.dp))
@@ -558,8 +551,7 @@ internal fun SharedScreen(state: LibraryState, shared: List<SharedRead>, artwork
             ReaderButton(state, artwork) { picker = true }
             OptionButton(state.preferences.sharedSort.label(), busy = sorting) { ordering = true }
         }
-        SocialStatus(state, Destination.SHARED)
-        if (selected == null) SocialEmpty(state, "Book Club", "Books both readers have rated appear here. Choose a followed reader, then refresh if needed.")
+        if (selected == null) StatusPanel("Book Club", state.emptySharedMessage())
         else {
             // Down from a cover reaches the first review action; the row's focus restorer brings Up back.
             val reviewFocus = remember { FocusRequester() }
@@ -574,7 +566,7 @@ internal fun SharedScreen(state: LibraryState, shared: List<SharedRead>, artwork
             val reader = state.selectedReader()
             val revealed = state.revealsSpoilers(selected.book)
             Row(Modifier.fillMaxWidth().weight(1f), horizontalArrangement = Arrangement.spacedBy(20.dp)) {
-                ReviewColumn(Byline("You", state.social?.owner, selected.mine.rating, selected.mine.likes), selected.mine.review, selected.book, revealed, state, artwork,
+                ReviewColumn(Byline("You", state.owner, selected.mine.rating, selected.mine.likes), selected.mine.review, selected.book, revealed, state, artwork,
                     reviewFocus.takeIf { firstReview == 0 }, Modifier.weight(1f))
                 ReviewColumn(Byline(reader?.name ?: "Reader", reader, selected.theirs.rating, selected.theirs.likes), selected.theirs.review, selected.book, revealed, state, artwork,
                     reviewFocus.takeIf { firstReview == 1 }, Modifier.weight(1f))
@@ -609,7 +601,6 @@ internal fun FriendsPicksScreen(state: LibraryState, picks: List<FriendPick>, ar
     var selectedId by rememberSaveable { mutableStateOf(start?.id) }
     val selected = picks.firstOrNull { it.book.id == selectedId } ?: picks.firstOrNull()
     Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        SocialStatus(state, Destination.FRIENDS_PICKS)
         if (selected == null) {
             SocialEmpty(state, "Friends' picks", "Books that people you follow rated ${LibraryRules.PICK_MINIMUM_RATING.score()} stars or higher, and you haven't read, appear here.",
                 loading = "Loading your friends' libraries…")
@@ -686,12 +677,52 @@ internal fun StatusPanel(title: String, body: String) {
     }
 }
 
-/** Explains a failed social load. Manual sync lives only in Settings. */
-@Composable
-private fun SocialStatus(state: LibraryState, destination: Destination) {
-    state.socialErrors[destination]?.let { error ->
-        Text("$error To try again, choose Settings → Sources → Sync now.", modifier = Modifier.fillMaxWidth(), style = MaterialTheme.typography.bodyMedium)
-    }
+/** My Shelf's empty title, as on tvOS: no match for the filter, a connected shelf with no books, or no source yet. */
+internal fun LibraryState.emptyShelfTitle(filter: ShelfFilter?) = when {
+    filter != null -> "No books on your shelf match"
+    isConnected -> "Your shelf is waiting"
+    else -> "Make room for your books"
+}
+
+/** What an empty My Shelf says under its title, as on tvOS. */
+internal fun LibraryState.emptyShelfHint() = when {
+    !isConnected -> "Connect a source in Settings to explore your books."
+    books.isNotEmpty() -> "No books match your shelf choices. Change Collection in Settings → Shelf."
+    failedSources.isNotEmpty() -> "Your books couldn't load. Check Settings → Sources, then sync again."
+    isRefreshing || snapshots.none { snapshot -> configurations.any { it.enabled && it.source == snapshot.source && it.accountId == snapshot.accountId } } -> "Loading your books…"
+    else -> "Your library has no books yet. Books you add appear after the next sync."
+}
+
+/**
+ * What Feed shows without activity, as on tvOS: loading while a sync runs; no recent activity once
+ * the feed has loaded and the latest sync succeeded; couldn't load after a failed sync or while the
+ * account's social data lacks it; otherwise how to connect.
+ */
+internal fun LibraryState.emptyFeedMessage() = when {
+    isRefreshing -> "Loading activity from people you follow…"
+    !socialLoadFailed && (social?.activitiesSyncedAt ?: 0) > 0 -> "People you follow have no recent activity."
+    socialLoadFailed || social != null -> "Activity from people you follow couldn't load. Try again later."
+    else -> "Connect Hardcover with social read permissions in Settings. Activity from people you follow appears here."
+}
+
+/**
+ * What Compare Shelves and Book Club show without a reader, as on tvOS: a pointer to the reader
+ * button when the reader follows someone; otherwise loading, how to follow readers once an empty
+ * Following list has loaded, couldn't load, or how to connect.
+ */
+internal fun LibraryState.noReaderMessage() = when {
+    social?.following.orEmpty().isNotEmpty() -> "Choose a reader above."
+    isRefreshing -> "Loading the people you follow…"
+    (social?.followingSyncedAt ?: 0) > 0 -> "Follow readers on Hardcover to compare your books with theirs."
+    socialLoadFailed || social != null -> "The people you follow couldn't load. Try again later."
+    else -> "Connect Hardcover with social read permissions in Settings to compare your books with people you follow."
+}
+
+/** What Book Club shows without shared books; a chosen reader's library can still be downloading. */
+internal fun LibraryState.emptySharedMessage() = when {
+    selectedReader() == null -> noReaderMessage()
+    isRefreshing -> "Loading books…"
+    else -> "No books with ratings from both readers are available."
 }
 
 @Composable

@@ -145,6 +145,9 @@ internal fun SettingsScreen(state: LibraryState, model: BookwormsViewModel, busy
                         }
                         if (state.isRefreshing) BusyIndicator(24.dp)
                     }
+                    // Sync results wait here rather than in a dialog. The Hardcover status above already
+                    // explains a rejected login.
+                    state.message?.takeIf { !state.hardcoverNeedsReconnect }?.let { Note(it) }
                 }
                 SettingsSection.GENERAL -> Columns({
                     SettingLabel("Appearance", "Follow the system or choose a color scheme.")
@@ -174,7 +177,8 @@ private fun SourcePanel(source: Source, state: LibraryState, busy: Boolean, mode
         // Sync marks a login Hardcover rejected as needing verification; the saved login stays until a new link replaces it.
         if (source == Source.HARDCOVER && config?.requiresVerification == true) {
             Text("The Hardcover login is invalid or expired.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary)
-        }
+        // A rejected login fails social syncs too; the status above covers both.
+        } else if (source == Source.HARDCOVER && state.socialFailures.isNotEmpty()) Note(state.socialFailures.joinToString(" "))
         if (config != null) ToggleRow("Enabled", config.enabled, enabled = !busy) { model.enable(source, !config.enabled) }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             if (source == Source.HARDCOVER) {
@@ -363,20 +367,8 @@ internal fun ReaderDialog(state: LibraryState, model: BookwormsViewModel, artwor
     val readers = state.social?.following.orEmpty()
     TvDialog(dismiss) {
         Text("Choose a followed reader", style = MaterialTheme.typography.headlineSmall)
-        if (readers.isEmpty()) {
-            val configuration = state.configurations.firstOrNull { it.source == Source.HARDCOVER }
-            val errors = listOfNotNull(state.socialErrors[Destination.COMPARISON], state.socialErrors[Destination.SHARED]).distinct()
-            val status = when {
-                state.isRefreshing -> "Loading readers you follow…"
-                errors.isNotEmpty() -> errors.joinToString(" ")
-                configuration == null -> "Connect Hardcover and refresh to load readers you follow."
-                !configuration.enabled -> "Enable Hardcover in Settings → Sources to load readers you follow."
-                configuration.requiresVerification -> "Select Reconnect Hardcover in Settings → Sources to load readers you follow."
-                state.social?.followingSyncedAt?.let { it > 0 } == true -> "No followed readers are available. Follow a reader on Hardcover, then refresh."
-                else -> "Refresh to load readers you follow."
-            }
-            Text(status, style = MaterialTheme.typography.bodyLarge, color = if (errors.isNotEmpty() && !state.isRefreshing) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
-        }
+        // Compare Shelves and Book Club say the same without a reader.
+        if (readers.isEmpty()) Text(state.noReaderMessage(), style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
         readers.forEachIndexed { index, reader ->
             Button(onClick = { model.preferences { it.copy(readerId = reader.id) }; dismiss() }, scale = ButtonDefaults.scale(focusedScale = 1f), modifier = Modifier.fillMaxWidth().then(if (index == 0) Modifier.focusRequester(initialFocus) else Modifier)) {
                 ReaderLabel("${reader.name} · @${reader.username}${if (reader.id == state.preferences.readerId) " ✓" else ""}", reader, state, artwork, MaterialTheme.typography.labelLarge)
