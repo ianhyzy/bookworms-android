@@ -39,7 +39,7 @@ class YearInReviewTest {
         val shelf = review.shelf
         assertEquals(BOOK_LIMIT, shelf.size)
         assertTrue(shelf.none { it.personalRating == 1.0 })
-        assertEquals(shelf.sortedBy { it.finishedDate }, shelf.sortedWith(compareBy<Book> { it.finishedDate }.thenBy { it.id }))
+        assertEquals(shelf.sortedWith(compareBy<Book> { it.finishedDate }.thenBy { it.id }), shelf)
     }
 
     @Test fun `every book of a series stands alone on the shelf`() {
@@ -95,5 +95,20 @@ class YearInReviewTest {
         )).single()
         assertEquals(listOf("Fantasy", "LGBTQ", "Litrpg"), review.genres.map { it.name })
         assertEquals("Litrpg", book(3, null, genres = listOf("Ciencia ficción", "litrpg")).primaryGenre)
+    }
+
+    @Test fun `a rating of zero counts as no rating everywhere`() {
+        val review = YearInReview.all(listOf(book(1, "2026-03-01", rating = 0.0), book(2, "2026-03-02", rating = 4.0))).single()
+        assertEquals(4.0, review.averageRating!!, 0.0)
+        assertEquals(1, review.ratedBooks)
+        assertEquals(2L, review.favorite?.id)
+        assertNull(book(1, null, rating = 0.0).copy(communityRating = 4.0).ratingGap)
+    }
+
+    @Test fun `an impossible date counts in no view`() {
+        val impossible = book(1, "2025-02-31")
+        assertTrue(YearInReview.all(listOf(impossible)).isEmpty())
+        assertTrue(finishedOnThisDay(listOf(impossible), java.time.LocalDate.of(2026, 2, 28)).isEmpty())
+        assertEquals("2025-02-31", DateStyle.MONTH_NAME.format("2025-02-31"))
     }
 }

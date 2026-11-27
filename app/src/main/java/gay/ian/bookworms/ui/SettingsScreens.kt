@@ -63,7 +63,9 @@ import gay.ian.bookworms.domain.*
 
 /**
  * Offers Calibre Web Automated in Settings. Off while the published privacy policy names Hardcover
- * as the only source; the client, storage, and sync code remain for when it returns.
+ * as the only source; the client, storage, and sync code remain for when it returns. Turning it on
+ * also needs `android.permission.ACCESS_LOCAL_NETWORK` declared in the manifest again, for CWA
+ * servers on a home network.
  */
 private const val OFFERS_CWA = false
 
@@ -72,92 +74,89 @@ private enum class SettingsSection(val title: String) { VIEWS("Views"), SHELF("S
 /**
  * Library, source, and app-wide choices in four tabbed sections. Per-view choices such as the
  * comparison reader and order live on their views; ambient timing lives on the Ambient page.
- * Settings always uses the system font so the font choice can be compared against it.
  */
 @Composable
-internal fun SettingsScreen(state: LibraryState, model: BookwormsViewModel, busy: Boolean, systemTypography: Typography, onConnect: (Source) -> Unit) {
+internal fun SettingsScreen(state: LibraryState, model: BookwormsViewModel, busy: Boolean, onConnect: (Source) -> Unit) {
     var disconnect by remember { mutableStateOf<Source?>(null) }
     var sectionName by rememberSaveable { mutableStateOf(SettingsSection.VIEWS.name) }
     val section = SettingsSection.valueOf(sectionName)
     val prefs = state.preferences
-    MaterialTheme(colorScheme = MaterialTheme.colorScheme, typography = systemTypography) {
-        Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(20.dp)) {
-            val selectedTab = remember { FocusRequester() }
-            // Entering the row lands on the selected tab, because focusing a tab selects it.
-            TabRow(selectedTabIndex = section.ordinal, modifier = Modifier.focusRestorer(selectedTab)) {
-                SettingsSection.entries.forEach { tab ->
-                    Tab(selected = tab == section, onFocus = { sectionName = tab.name }, modifier = if (tab == section) Modifier.focusRequester(selectedTab) else Modifier) {
-                        Text(tab.title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp))
-                    }
+    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(20.dp)) {
+        val selectedTab = remember { FocusRequester() }
+        // Entering the row lands on the selected tab, because focusing a tab selects it.
+        TabRow(selectedTabIndex = section.ordinal, modifier = Modifier.focusRestorer(selectedTab)) {
+            SettingsSection.entries.forEach { tab ->
+                Tab(selected = tab == section, onFocus = { sectionName = tab.name }, modifier = if (tab == section) Modifier.focusRequester(selectedTab) else Modifier) {
+                    Text(tab.title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp))
                 }
-            }
-            Column(Modifier.fillMaxSize().verticalScroll(remember(section) { ScrollState(0) }).padding(horizontal = 8.dp, vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(20.dp)) {
-                when (section) {
-                    SettingsSection.VIEWS -> Columns({
-                        SettingLabel("Views", "Choose which views appear in the menu. At least one stays on. Choose ambient views on the Ambient page.")
-                        prefs.drawerViews.size.let { shown ->
-                            Destination.entries.filter { it != Destination.AMBIENT && it != Destination.SETTINGS }.forEach { destination ->
-                                val enabled = destination in prefs.enabledViews
-                                // The last visible view stays on.
-                                ToggleRow(destination.title(), enabled, enabled = !(enabled && shown == 1)) { model.preferences { it.copy(enabledViews = if (enabled) it.enabledViews - destination else it.enabledViews + destination) } }
-                            }
-                        }
-                    }) {
-                        SettingLabel("Spoilers", "Control review spoilers across views.")
-                        ToggleRow("Show spoilers for read books", prefs.spoilersForRead) { model.preferences { it.copy(spoilersForRead = !it.spoilersForRead) } }
-                        Note(if (prefs.spoilersForRead) "Showing spoilers for books you have read on Hardcover. Ambient mode always hides them." else "Always hiding review spoilers. Select Reveal spoilers on a review to read it.")
-                        CountCard("Comparison limit", "Books per reader in Compare Shelves and Book Club. Choose the reader and order on each view.", prefs.comparisonCount) { value -> model.preferences { it.copy(comparisonCount = value) } }
-                    }
-                    SettingsSection.SHELF -> Columns({
-                        SettingLabel("Collection", "Choose which books appear. Default and All books lead with up to ${LibraryRules.READING_LIMIT} current reads; Default then shows read books.")
-                        // Only CWA marks books owned, so Owned is offered only when it would show something or is already chosen.
-                        val owned = remember(state.books) { state.books.any { it.isOwned } }
-                        val collections = gay.ian.bookworms.domain.Collection.entries.filter { it != gay.ian.bookworms.domain.Collection.OWNED || owned || prefs.collection == it }
-                        ChoiceRow(null, collections, prefs.collection, { it.label() }) { choice -> model.preferences { it.copy(collection = choice) } }
-                        SettingLabel("Order", "Unknown dates, ratings, and lengths stay last in either order.")
-                        ChoiceRow(null, Sort.entries, prefs.sort, { it.label() }) { choice -> model.preferences { it.copy(sort = choice) } }
-                        ToggleRow("Reverse order", prefs.reversed) { model.preferences { it.copy(reversed = !it.reversed) } }
-                        SettingLabel("Progress bars", "How current reads show progress on My Shelf and in ambient mode.")
-                        ChoiceRow(null, ProgressStyle.entries, prefs.progressStyle, { it.label() }) { choice -> model.preferences { it.copy(progressStyle = choice) } }
-                    }) {
-                        CountCard("Books shown", "Books from enabled sources on My Shelf.", prefs.count) { value -> model.preferences { it.copy(count = value) } }
-                        Button(onClick = {
-                            val defaults = Preferences()
-                            model.preferences { it.copy(collection = defaults.collection, sort = defaults.sort, reversed = defaults.reversed, count = defaults.count, progressStyle = defaults.progressStyle) }
-                        }) { Text("Reset shelf choices") }
-                    }
-                    SettingsSection.SOURCES -> {
-                        Note(if (OFFERS_CWA) "One account per source. Libraries are read-only and combined on your shelf. The app refreshes when it opens if your library is more than a day old."
-                            else "Your library is read-only. The app refreshes when it opens if your library is more than a day old.")
-                        Columns({ SourcePanel(Source.HARDCOVER, state, busy, model, onConnect) { disconnect = it } }) {
-                            if (OFFERS_CWA) SourcePanel(Source.CWA, state, busy, model, onConnect) { disconnect = it }
-                        }
-                        // Unavailable while no enabled source has a working login, such as after Hardcover rejects it.
-                        Button(onClick = model::refresh, enabled = !state.isRefreshing && !busy && state.canSync) {
-                            if (state.isRefreshing) BusyIndicator() else Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(20.dp))
-                            Spacer(Modifier.width(8.dp))
-                            Text(if (state.isRefreshing) "Syncing…" else "Sync now")
-                        }
-                        Note("${state.snapshots.sumOf { it.books.size }} source books stored locally · No cloud synchronization")
-                    }
-                    SettingsSection.GENERAL -> Columns({
-                        SettingLabel("Appearance", "Follow the system or choose a color scheme.")
-                        ChoiceRow(null, Appearance.entries, prefs.appearance, { it.name.lowercase().replaceFirstChar(Char::uppercase) }) { choice -> model.preferences { it.copy(appearance = choice) } }
-                        ToggleRow("Wood background", prefs.woodBackground) { model.preferences { it.copy(woodBackground = !it.woodBackground) } }
-                        Note("Turn off for a plain dark or light background across all views.")
-                        SettingLabel("Font", "Used throughout the app except Settings and the Ambient page.")
-                        ChoiceRow(null, FontStyle.entries, prefs.font, { if (it == FontStyle.SERIF) "Serif" else "Sans-serif" }) { choice -> model.preferences { it.copy(font = choice) } }
-                        Text("Hardcover.app is a great way to discover new books and share your favorite reads with friends.", style = MaterialTheme.typography.bodyLarge.copy(fontFamily = FontFamily.Serif))
-                    }) {
-                        SettingLabel("Date format", "Choose how dates appear.")
-                        ChoiceRow(null, DateStyle.entries, prefs.dateStyle, { it.label }) { choice -> model.preferences { it.copy(dateStyle = choice) } }
-                    }
-                }
-                Spacer(Modifier.height(12.dp))
             }
         }
-        disconnect?.let { source -> ConfirmationDialog("Disconnect ${source.label()}?", "Remove this account's credentials, local snapshot, and protected artwork from this device.", "Disconnect", busy, { model.disconnect(source); disconnect = null }, { disconnect = null }) }
+        Column(Modifier.fillMaxSize().verticalScroll(remember(section) { ScrollState(0) }).padding(horizontal = 8.dp, vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(20.dp)) {
+            when (section) {
+                SettingsSection.VIEWS -> Columns({
+                    SettingLabel("Views", "Choose which views appear in the menu. At least one stays on. Choose ambient views on the Ambient page.")
+                    prefs.drawerViews.size.let { shown ->
+                        BROWSING_VIEWS.forEach { destination ->
+                            val enabled = destination in prefs.enabledViews
+                            // The last visible view stays on.
+                            ToggleRow(destination.title(), enabled, enabled = !(enabled && shown == 1)) { model.preferences { it.copy(enabledViews = if (enabled) it.enabledViews - destination else it.enabledViews + destination) } }
+                        }
+                    }
+                }) {
+                    SettingLabel("Spoilers", "Control review spoilers across views.")
+                    ToggleRow("Show spoilers for read books", prefs.spoilersForRead) { model.preferences { it.copy(spoilersForRead = !it.spoilersForRead) } }
+                    Note(if (prefs.spoilersForRead) "Showing spoilers for books you have read on Hardcover. Ambient mode always hides them." else "Always hiding review spoilers. Select Reveal spoilers on a review to read it.")
+                    CountCard("Comparison limit", "Books per reader in Compare Shelves and Book Club. Choose the reader and order on each view.", prefs.comparisonCount) { value -> model.preferences { it.copy(comparisonCount = value) } }
+                }
+                SettingsSection.SHELF -> Columns({
+                    SettingLabel("Collection", "Choose which books appear. Default and All books lead with up to ${LibraryRules.READING_LIMIT} current reads; Default then shows read books.")
+                    // Only CWA marks books owned, so Owned is offered only when it would show something or is already chosen.
+                    val owned = remember(state.books) { state.books.any { it.isOwned } }
+                    val collections = gay.ian.bookworms.domain.Collection.entries.filter { it != gay.ian.bookworms.domain.Collection.OWNED || owned || prefs.collection == it }
+                    ChoiceRow(null, collections, prefs.collection, { it.label() }) { choice -> model.preferences { it.copy(collection = choice) } }
+                    SettingLabel("Order", "Unknown dates, ratings, and lengths stay last in either order.")
+                    ChoiceRow(null, Sort.entries, prefs.sort, { it.label() }) { choice -> model.preferences { it.copy(sort = choice) } }
+                    ToggleRow("Reverse order", prefs.reversed) { model.preferences { it.copy(reversed = !it.reversed) } }
+                    SettingLabel("Progress bars", "How current reads show progress on My Shelf and in ambient mode.")
+                    ChoiceRow(null, ProgressStyle.entries, prefs.progressStyle, { it.label() }) { choice -> model.preferences { it.copy(progressStyle = choice) } }
+                }) {
+                    CountCard("Books shown", "Books from enabled sources on My Shelf.", prefs.count) { value -> model.preferences { it.copy(count = value) } }
+                    Button(onClick = {
+                        val defaults = Preferences()
+                        model.preferences { it.copy(collection = defaults.collection, sort = defaults.sort, reversed = defaults.reversed, count = defaults.count, progressStyle = defaults.progressStyle) }
+                    }) { Text("Reset shelf choices") }
+                }
+                SettingsSection.SOURCES -> {
+                    Note(if (OFFERS_CWA) "One account per source. Libraries are read-only and combined on your shelf. The app refreshes when it opens if your library is more than a day old."
+                        else "Your library is read-only. The app refreshes when it opens if your library is more than a day old.")
+                    Columns({ SourcePanel(Source.HARDCOVER, state, busy, model, onConnect) { disconnect = it } }) {
+                        if (OFFERS_CWA) SourcePanel(Source.CWA, state, busy, model, onConnect) { disconnect = it }
+                    }
+                    // Unavailable while no enabled source has a working login, such as after Hardcover rejects it.
+                    Button(onClick = model::refresh, enabled = !state.isRefreshing && !busy && state.canSync) {
+                        if (state.isRefreshing) BusyIndicator() else Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(20.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text(if (state.isRefreshing) "Syncing…" else "Sync now")
+                    }
+                    Note("${state.snapshots.sumOf { it.books.size }} source books stored locally · No cloud synchronization")
+                }
+                SettingsSection.GENERAL -> Columns({
+                    SettingLabel("Appearance", "Follow the system or choose a color scheme.")
+                    ChoiceRow(null, Appearance.entries, prefs.appearance, { it.name.lowercase().replaceFirstChar(Char::uppercase) }) { choice -> model.preferences { it.copy(appearance = choice) } }
+                    ToggleRow("Wood background", prefs.woodBackground) { model.preferences { it.copy(woodBackground = !it.woodBackground) } }
+                    Note("Turn off for a plain dark or light background across all views.")
+                    SettingLabel("Font", "Used throughout the app except Settings and the Ambient page.")
+                    ChoiceRow(null, FontStyle.entries, prefs.font, { if (it == FontStyle.SERIF) "Serif" else "Sans-serif" }) { choice -> model.preferences { it.copy(font = choice) } }
+                    Text("Hardcover.app is a great way to discover new books and share your favorite reads with friends.", style = MaterialTheme.typography.bodyLarge.copy(fontFamily = FontFamily.Serif))
+                }) {
+                    SettingLabel("Date format", "Choose how dates appear.")
+                    ChoiceRow(null, DateStyle.entries, prefs.dateStyle, { it.label }) { choice -> model.preferences { it.copy(dateStyle = choice) } }
+                }
+            }
+            Spacer(Modifier.height(12.dp))
+        }
     }
+    disconnect?.let { source -> ConfirmationDialog("Disconnect ${source.label()}?", "Remove this account's credentials, local snapshot, and protected artwork from this device.", "Disconnect", busy, { model.disconnect(source); disconnect = null }, { disconnect = null }) }
 }
 
 @Composable

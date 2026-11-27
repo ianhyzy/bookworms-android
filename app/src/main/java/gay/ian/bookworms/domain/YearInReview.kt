@@ -48,7 +48,7 @@ data class YearInReview(
 
         /** One review for each year with a finished book, most recent year first. */
         fun all(books: List<Book>): List<YearInReview> = books
-            .flatMap { book -> book.finishes.mapNotNull { date -> yearMonth(date)?.let { (year, _) -> year to book.copy(finishedDate = date) } } }
+            .flatMap { book -> book.finishes.mapNotNull { date -> isoDate(date)?.let { it.year to book.copy(finishedDate = date) } } }
             .groupBy({ it.first }, { it.second })
             .toSortedMap(compareByDescending { it })
             .map { (year, finishes) -> of(year, finishes) }
@@ -57,7 +57,7 @@ data class YearInReview(
         private fun of(year: Int, finishes: List<Book>): YearInReview {
             // Each book once, with its latest finish this year; `finishes` lists newest first.
             val books = finishes.distinctBy { it.id to it.sources }.sortedWith(compareBy<Book> { it.finishedDate.orEmpty() }.thenBy { it.id })
-            val favorites = books.sortedWith(compareByDescending<Book> { it.personalRating ?: -1.0 }
+            val favorites = books.sortedWith(compareByDescending<Book> { it.validRating ?: -1.0 }
                 .thenByDescending { it.finishedDate.orEmpty() }.thenByDescending { it.id })
             val shelf = if (books.size <= BOOK_LIMIT) books else {
                 val kept = favorites.take(BOOK_LIMIT).map { it.id }.toSet()
@@ -68,9 +68,9 @@ data class YearInReview(
             val paged = withPages.mapNotNull { it.pageCount }
             val maximumPages = paged.maxOrNull()
             val minimumPages = paged.minOrNull()
-            val ratings = books.mapNotNull { it.personalRating }.filter { it in 0.0..5.0 }
+            val ratings = books.mapNotNull { it.validRating }
             // Each book once, as on tvOS, so the chart and busiest month count books, not rereads.
-            val months = IntArray(12).also { counts -> books.forEach { book -> book.finishedYearMonth()?.let { counts[it.second - 1]++ } } }.toList()
+            val months = IntArray(12).also { counts -> books.forEach { book -> book.finishedDay?.let { counts[it.monthValue - 1]++ } } }.toList()
             val most = months.max()
             return YearInReview(
                 year = year, books = books, reads = finishes.size, shelf = shelf,
@@ -79,10 +79,10 @@ data class YearInReview(
                 monthlyCounts = months, busiestMonth = if (most > 0) months.indexOf(most) + 1 else null,
                 formats = tally(books.flatMap { it.formatParts }),
                 genres = tally(books.flatMap { it.englishGenres().take(GENRES_PER_BOOK) }).take(5),
-                topAuthor = tally(books.map { it.author }.filter { it.isNotBlank() && it != "Unknown author" }).firstOrNull { it.count >= 2 },
+                topAuthor = tally(books.mapNotNull { it.knownAuthor }).firstOrNull { it.count >= 2 },
                 longest = withPages.lastOrNull { it.pageCount == maximumPages },
                 shortest = if (withPages.size < 2) null else withPages.lastOrNull { it.pageCount == minimumPages },
-                favorite = favorites.firstOrNull { it.personalRating?.let { rating -> rating > 0 && rating <= 5 } == true },
+                favorite = favorites.firstOrNull { it.validRating != null },
             )
         }
 
@@ -92,15 +92,8 @@ data class YearInReview(
     }
 }
 
-/** The year and month (1–12) of the recorded finish date, or `null` when it is missing or malformed. */
-fun Book.finishedYearMonth(): Pair<Int, Int>? = finishedDate?.let(::yearMonth)
-
-private fun yearMonth(date: String): Pair<Int, Int>? {
-    val parts = date.take(10).split("-")
-    val year = parts.getOrNull(0)?.toIntOrNull() ?: return null
-    val month = parts.getOrNull(1)?.toIntOrNull() ?: return null
-    return if (year > 0 && month in 1..12) year to month else null
-}
+/** The day of the recorded finish, or `null` when it is missing or malformed. */
+val Book.finishedDay: LocalDate? get() = finishedDate?.let(::isoDate)
 
 /** How many [finishedOnThisDay] books lead each ambient visit to My Shelf, one a minute. */
 const val ON_THIS_DAY_LIMIT = 5
@@ -110,9 +103,8 @@ const val ON_THIS_DAY_LIMIT = 5
  * appears once, as a copy whose [Book.finishedDate] is its latest finish on this day.
  */
 fun finishedOnThisDay(books: List<Book>, today: LocalDate): List<Book> {
-    val suffix = String.format(Locale.ROOT, "-%02d-%02d", today.monthValue, today.dayOfMonth)
     return books.mapNotNull { book ->
-        book.finishes.firstOrNull { date -> date.take(10).takeIf { it.endsWith(suffix) }?.take(4)?.toIntOrNull()?.let { it < today.year } == true }
+        book.finishes.firstOrNull { date -> isoDate(date)?.let { it.month == today.month && it.dayOfMonth == today.dayOfMonth && it.year < today.year } == true }
             ?.let { if (it == book.finishedDate) book else book.copy(finishedDate = it) }
     }.sortedWith(compareByDescending<Book> { it.finishedDate.orEmpty() }.thenByDescending { it.id })
 }
