@@ -31,8 +31,8 @@ class HardcoverSession(
     /** Spends a refresh token; see `HardcoverLinkClient.refresh`. */
     private val exchange: suspend (refreshToken: String) -> HardcoverLogin,
     private val now: () -> Long = System::currentTimeMillis,
-    /** Ends a login at Hardcover; see `HardcoverLinkClient.revoke`. The default does nothing, for tests that never revoke. */
-    private val revoke: suspend (refreshToken: String) -> Unit = {},
+    /** Ends a login at Hardcover; see `HardcoverLinkClient.revoke`. */
+    private val revoke: suspend (refreshToken: String) -> Unit,
     /** Runs revocations, which outlive the request that started them. */
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
 ) {
