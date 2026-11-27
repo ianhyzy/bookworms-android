@@ -23,20 +23,20 @@ internal class FictionalLibraryReview(
     private val repository = ReviewFixtureRepository()
     /** A plain generated cover for the owner's current read, so its progress overlay shows; other books use substitute art. */
     private var progressCover: String? = null
+    /** A plain generated photo for the signed-in reader's saved profile, which the drawer keeps after a rejected login. */
+    private var ownerPhoto: String? = null
     private val artwork = object : ArtworkRepository {
         override suspend fun prepare(books: List<Book>, configurations: List<SourceConfiguration>) = Unit
-        override fun cachedPath(book: Book, configurations: List<SourceConfiguration>): String? = progressCover?.takeIf { book.isReading }
+        override fun cachedPath(book: Book, configurations: List<SourceConfiguration>): String? =
+            progressCover?.takeIf { book.isReading } ?: ownerPhoto?.takeIf { book.coverUrl == OWNER.avatarUrl }
         override suspend fun invalidate(source: Source) = Unit
     }
     private val fontScale = mutableFloatStateOf(1f)
 
     fun capture() {
         startCaptures(InstrumentationRegistry.getArguments().getString("uiReviewRunId"), "Bookworms fictional fixture review")
-        progressCover = File(compose.activity.cacheDir, "ui-review-current-read.png").also { file ->
-            val image = Bitmap.createBitmap(400, 600, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.rgb(62, 92, 112)) }
-            file.outputStream().use { image.compress(Bitmap.CompressFormat.PNG, 100, it) }
-            image.recycle()
-        }.absolutePath
+        progressCover = plainImage("ui-review-current-read.png", 400, 600, Color.rgb(62, 92, 112))
+        ownerPhoto = plainImage("ui-review-owner-photo.png", 200, 200, Color.rgb(176, 112, 74))
         compose.setContent {
             // Stable frames still exercise the production disabled-animation behavior.
             val density = LocalDensity.current
@@ -151,8 +151,54 @@ internal class FictionalLibraryReview(
             repository.state.value = repository.state.value.let { it.copy(preferences = it.preferences.copy(progressStyle = ProgressStyle.VERTICAL)) }
         }
 
+        captureSyncStates()
         captureLargeTextScreens()
         finishCaptures("fictional")
+    }
+
+    /** Writes a plain image of `color` to the cache, for fixture artwork; returns its path. */
+    private fun plainImage(name: String, width: Int, height: Int, color: Int) = File(compose.activity.cacheDir, name).also { file ->
+        val image = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888).apply { eraseColor(color) }
+        file.outputStream().use { image.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        image.recycle()
+    }.absolutePath
+
+    /**
+     * A Hardcover login that needs reconnecting, with its saved profile: the drawer with its mark
+     * and Settings → Sources. Then a feed that failed to load and an empty Following list, on Feed
+     * and Compare Shelves. Starts and ends on My Shelf with the drawer closed, because the drawer
+     * takes a new mark only while closed.
+     */
+    private fun captureSyncStates() {
+        val previous = repository.state.value
+        try {
+            compose.runOnIdle {
+                repository.state.value = previous.copy(sample = false, configurations = listOf(
+                    SourceConfiguration(Source.HARDCOVER, OWNER.id.toString(), username = OWNER.username, requiresVerification = true, profile = OWNER)))
+            }
+            compose.waitForIdle()
+            compose.onNodeWithContentDescription("Settings").focus()
+            capture("36-reconnect-drawer", hasTestTag("drawer-header"))
+            destination("Settings")
+            settingsTab("Sources")
+            capture("37-reconnect-sources", hasText("The Hardcover login is invalid or expired."))
+            destination("My Shelf")
+            compose.onNodeWithContentDescription(FIRST_BOOK).focus()
+
+            compose.runOnIdle {
+                repository.state.value = previous.copy(social = SocialSnapshot(OWNER.id.toString(), followingSyncedAt = 1), socialLoadFailed = true,
+                    socialFailures = listOf("Hardcover could not refresh. Check the connection; previously saved books remain available."))
+            }
+            destination("Feed")
+            capture("38-feed-failed", hasText("Activity from people you follow couldn't load. Try again later."))
+            destination("Compare Shelves")
+            capture("39-compare-no-readers", hasText("Follow readers on Hardcover to compare your books with theirs."))
+        } finally {
+            compose.runOnIdle { repository.state.value = previous }
+            compose.waitForIdle()
+        }
+        destination("My Shelf")
+        compose.onNodeWithContentDescription(FIRST_BOOK).focus()
     }
 
     /**
@@ -245,6 +291,8 @@ internal class FictionalLibraryReview(
         private const val PRINT_AND_AUDIO = "A Field Guide to Elsewhere, Morgan Vale. Open details"
         /** Sample book 3, which the fixture leaves with no ratings or description. */
         private const val UNRATED = "The Last Lightkeeper, Sam River. Open details"
+        /** The invented signed-in reader whose saved profile the reconnect captures show. */
+        private val OWNER = Reader(7L, "robinash", "Robin Ash", "https://images.test/fictional-owner.jpg")
         private const val GUIDES = 2L
         private const val ATLASES = 3L
         private const val SPOILER_REVIEW = "The final chapter reveals why the orchard only blooms at night. A fictional spoiler used for this review."
