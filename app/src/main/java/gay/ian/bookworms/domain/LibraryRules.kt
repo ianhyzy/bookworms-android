@@ -224,19 +224,20 @@ private val DIGITS = Regex("\\d+")
 
 /**
  * What each view shows, prepared from one library state: the browsing views, ambient mode, and the
- * screensaver read these, and artwork preparation downloads their covers.
+ * screensaver read these, and artwork preparation downloads their covers. A view's collection is
+ * empty unless the view is in [Preferences.activeViews].
  */
 data class DisplayCollections(
     val shelf: List<Book> = emptyList(),
-    /** The reader's own Compare Shelves row; empty while neither the drawer nor ambient mode uses the view. */
+    /** The reader's own Compare Shelves row. */
     val mine: List<RatedBook> = emptyList(),
-    /** The selected followed reader's Compare Shelves row; empty while neither the drawer nor ambient mode uses the view. */
+    /** The selected followed reader's Compare Shelves row. */
     val theirs: List<RatedBook> = emptyList(),
-    /** Book Club's shared reads; empty while neither the drawer nor ambient mode uses the view. */
+    /** Book Club's shared reads. */
     val shared: List<SharedRead> = emptyList(),
-    /** Year in Review statistics for every year with a finished book, most recent first; empty while neither the drawer nor ambient mode uses the view. */
+    /** Year in Review statistics for every year with a finished book, most recent first. */
     val years: List<YearInReview> = emptyList(),
-    /** Friends' Picks in ranked order; empty while neither the drawer nor ambient mode uses the view. */
+    /** Friends' Picks in ranked order. */
     val picks: List<FriendPick> = emptyList(),
     /** Up to [ON_THIS_DAY_LIMIT] books finished on this date in earlier years; empty unless ambient mode shows My Shelf. */
     val onThisDay: List<Book> = emptyList(),
