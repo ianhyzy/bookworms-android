@@ -283,6 +283,9 @@ data class SeriesMembership(
  * reader has it. The Apple apps list a series the same way (`SeriesEntry`).
  */
 data class SeriesEntry(val id: Long, val title: String, val position: Double, val releaseYear: Int?, val coverUrl: String?, val book: Book?) {
+    /** Whether this entry is `book`'s: Hardcover's entry for it, or the library's copy standing in at its position. */
+    fun isFor(book: Book): Boolean = id == book.id || this.book?.id == book.id
+
     companion object {
         /**
          * The books of each series in `ids` in reading order, as tvOS's `SeriesEntry.listings`: a
@@ -311,6 +314,12 @@ data class SeriesEntry(val id: Long, val title: String, val position: Double, va
         }
     }
 }
+
+/**
+ * Where the series pop-up starts: `book`'s entry ([SeriesEntry.isFor]), else the first, because a
+ * book without a position, such as an omnibus, has no entry in the series it belongs to.
+ */
+fun List<SeriesEntry>.startIndex(book: Book): Int = indexOfFirst { it.isFor(book) }.coerceAtLeast(0)
 
 /**
  * A book's series as details show them, as on the Apple apps: [membership], the series the label

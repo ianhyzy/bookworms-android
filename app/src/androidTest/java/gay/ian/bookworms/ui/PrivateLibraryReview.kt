@@ -188,20 +188,24 @@ internal class PrivateLibraryReview(
     private fun captureDetailVariants(first: Book?) {
         val state = repository.state.value
         val year = java.time.Year.now().value
+        // The pop-up starts on the book's entry, which can be a stand-in that keeps Hardcover's ID, else on the first book.
+        fun start(book: Book, entries: List<SeriesEntry>) = entries[entries.startIndex(book)]
         captureShelfBook("private-14-series", "Private series pop-up", first, { state.shownSeries(it)?.let { shown -> shown.all.size == 1 && shown.opens } == true }) { book ->
             compose.onNodeWithTag("detail-series").remoteSelect()
-            hasTestTag("series-book-${book.id}")
+            val shown = state.shownSeries(book)!!
+            hasTestTag("series-book-${start(book, shown.listings.getValue(shown.membership.seriesId)).id}")
         }
         captureShelfBook("private-15-series-list", "Private series list", first, { (state.shownSeries(it)?.all?.size ?: 0) > 1 }) { book ->
             compose.onNodeWithTag("detail-series").remoteSelect()
             hasTestTag("series-row-${state.shownSeries(book)!!.membership.seriesId}")
         }
-        // The pop-up starts on the current book's page of 12, so the unreleased book must share it.
+        // The pop-up opens on its starting book's page, so the unreleased book must share it.
+        val pageSize = seriesPageSize(fontScale.floatValue)
         fun unreleased(book: Book) = state.shownSeries(book)?.let { shown ->
             shown.all.filter { shown.opens(it.seriesId) }.firstNotNullOfOrNull { membership ->
                 val books = shown.listings[membership.seriesId].orEmpty()
-                val page = books.indexOfFirst { it.id == book.id }.coerceAtLeast(0) / 12
-                books.withIndex().firstOrNull { (index, entry) -> (entry.releaseYear ?: 0) > year && index / 12 == page }?.let { membership.seriesId to it.value.id }
+                val page = books.startIndex(book) / pageSize
+                books.withIndex().firstOrNull { (index, entry) -> (entry.releaseYear ?: 0) > year && index / pageSize == page }?.let { membership.seriesId to it.value.id }
             }?.takeIf { shown.opens }
         }
         captureShelfBook("private-16-series-unreleased", "Private series pop-up · unreleased book", first, { unreleased(it) != null }) { book ->
@@ -236,9 +240,12 @@ internal class PrivateLibraryReview(
         device.pressDPadCenter()
         compose.waitForIdle()
         capture(name, label, show(shelf[index]))
-        // A series pop-up opened from the list takes three presses.
-        repeat(4) {
-            if (compose.onAllNodesWithText("Back to shelf").fetchSemanticsNodes().isNotEmpty()) { device.pressBack(); compose.waitForIdle() }
+        // Back closes one layer at a time; the deepest is a series pop-up opened from the list, over the list, over details.
+        var presses = 0
+        while (compose.onAllNodesWithText("Back to shelf").fetchSemanticsNodes().isNotEmpty()) {
+            check(presses++ < 3) { "Back did not close the details" }
+            device.pressBack()
+            compose.waitForIdle()
         }
         awaitShelf(first)
     }

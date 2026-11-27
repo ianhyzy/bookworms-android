@@ -82,6 +82,9 @@ class LibraryRulesTest {
         assertEquals(listOf(10L to 10L, 21L to 21L, 11L to 20L), listings.getValue(1).map { it.id to it.book?.id })
         assertEquals("Without Hardcover's list, the reader's own books show in order", listOf(31L, 30L), listings.getValue(2).map { it.id })
         assertFalse(3L in listings)
+        // The pop-up starts on the stand-in copy's entry, which keeps Hardcover's ID, and on the first book for a book the series gives no place.
+        assertEquals(2, listings.getValue(1).startIndex(library[1]))
+        assertEquals(0, listings.getValue(1).startIndex(Book(40, "An omnibus without a position")))
     }
     @Test fun `shelf filters match the exact author or any genre in display form`() {
         val book = Book(1, "A", "Alex Rowan", genres = listOf("Fantasy", "Mystery", "Romance", "litrpg"))

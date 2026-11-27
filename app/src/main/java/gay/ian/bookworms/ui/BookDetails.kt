@@ -559,9 +559,10 @@ private fun RatingDistribution(distribution: List<Int>, yours: Int?) {
 private fun SeriesBrowser(series: ShownSeries, current: Book, state: LibraryState, artwork: ArtworkRepository, dismiss: () -> Unit, open: (Book) -> Unit) {
     var opened by remember { mutableStateOf<Long?>(null) }
     var lastOpened by remember { mutableStateOf<Long?>(null) }
-    val single = series.membership.seriesId.takeIf { series.all.size == 1 }
-    val shown = (opened ?: single)?.let { id -> series.all.firstOrNull { it.seriesId == id }?.let { it to series.listings[id].orEmpty() } }
-    if (shown != null && shown.second.isNotEmpty()) SeriesPopup(shown.first.name, shown.second, current, state, artwork, dismiss = { if (opened != null) opened = null else dismiss() }, open)
+    val shownId = opened ?: series.membership.seriesId.takeIf { series.all.size == 1 }
+    // Listings hold only series with books to list, so a series with none shows the list instead.
+    val entries = shownId?.let(series.listings::get)
+    if (entries != null) SeriesPopup(series.all.first { it.seriesId == shownId }.name, entries, current, state, artwork, dismiss = { if (opened != null) opened = null else dismiss() }, open)
     else SeriesList(series, current, lastOpened ?: series.membership.seriesId, dismiss) { id ->
         lastOpened = id
         opened = id
@@ -607,23 +608,31 @@ private fun SeriesList(series: ShownSeries, current: Book, entry: Long, dismiss:
     }
 }
 
+/** The series pop-up's columns: tvOS's six, or five wider ones above 1.2 times text. */
+internal fun seriesColumns(fontScale: Float) = if (fontScale > 1.2f) 5 else 6
+
+/** The books on one page of the series pop-up, two rows of [seriesColumns]. */
+internal fun seriesPageSize(fontScale: Float) = seriesColumns(fontScale) * 2
+
 /**
  * The series' books ([SeriesEntry.listings]) on pages of two rows, opened from details. Covers come
  * only from prepared artwork, so opening it makes no request. Books you haven't read are faded;
  * selecting a book you own calls `open`, and other books show their position, year, and title only.
- * Focus starts on the current book, and the pager turns the page as focus crosses its edge.
+ * Focus starts on the current book, else on the first book when the series gives the current one
+ * no place ([startIndex]), and the pager turns the page as focus crosses its edge.
  */
 @Composable
 private fun SeriesPopup(name: String, entries: List<SeriesEntry>, current: Book, state: LibraryState, artwork: ArtworkRepository, dismiss: () -> Unit, open: (Book) -> Unit) {
     val density = LocalDensity.current
     val year = remember { LocalDate.now().year }
-    // tvOS's six columns, each 1.4 times a cover's width, so "#3 · Out in 2027" fits under its
-    // cover; larger text gets fewer, wider columns.
-    val columns = if (density.fontScale > 1.2f) 5 else 6
+    val columns = seriesColumns(density.fontScale)
+    val pageSize = seriesPageSize(density.fontScale)
+    // Each column is 1.4 times a cover's width, so "#3 · Out in 2027" fits under its cover.
     val columnWidth = 104.dp * density.fontScale.coerceIn(1f, 1.4f)
-    fun isCurrent(entry: SeriesEntry) = entry.id == current.id || entry.book?.id == current.id
-    val pages = remember(entries, columns) { entries.chunked(columns * 2) }
-    val pager = rememberPagerState(entries.indexOfFirst(::isCurrent).coerceAtLeast(0) / (columns * 2)) { pages.size }
+    val startIndex = remember(entries) { entries.startIndex(current) }
+    val start = entries[startIndex]
+    val pages = remember(entries, pageSize) { entries.chunked(pageSize) }
+    val pager = rememberPagerState(startIndex / pageSize) { pages.size }
     val initialFocus = remember { FocusRequester() }
     var focusPlaced by remember { mutableStateOf(false) }
     Dialog(onDismissRequest = dismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
@@ -644,7 +653,7 @@ private fun SeriesPopup(name: String, entries: List<SeriesEntry>, current: Book,
                                 Row(horizontalArrangement = Arrangement.spacedBy(18.dp), verticalAlignment = Alignment.Top) {
                                     row.forEach { entry ->
                                         val mine = entry.book
-                                        val isCurrent = isCurrent(entry)
+                                        val isCurrent = entry.isFor(current)
                                         val position = positionLabel(entry.position)
                                         val unreleased = (entry.releaseYear ?: 0) > year
                                         Column(Modifier.width(columnWidth), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -653,9 +662,9 @@ private fun SeriesPopup(name: String, entries: List<SeriesEntry>, current: Book,
                                                 description = "$position, ${entry.title}${if (unreleased) ", not yet released" else ""}${if (mine == null) ", not in your library" else ""}",
                                                 modifier = Modifier.testTag("series-book-${entry.id}")
                                                     .then(if (isCurrent || mine?.isFinished == true) Modifier else Modifier.graphicsLayer { alpha = .4f; compositingStrategy = CompositingStrategy.ModulateAlpha })
-                                                    .then(if (isCurrent) Modifier.focusRequester(initialFocus) else Modifier))
-                                            // The pager composes covers as it lays out, so the current one takes focus when it first appears.
-                                            if (isCurrent) LaunchedEffect(Unit) { if (!focusPlaced) { focusPlaced = true; initialFocus.requestFocus() } }
+                                                    .then(if (entry === start) Modifier.focusRequester(initialFocus) else Modifier))
+                                            // The pager composes covers as it lays out, so the starting one takes focus when it first appears.
+                                            if (entry === start) LaunchedEffect(Unit) { if (!focusPlaced) { focusPlaced = true; initialFocus.requestFocus() } }
                                             // The release status shares this line so a truncated title can't hide it.
                                             Text(listOfNotNull(position, entry.releaseYear?.let { if (unreleased) "Out in $it" else it.toString() }).joinToString(" · "),
                                                 style = MaterialTheme.typography.labelMedium, maxLines = 1)

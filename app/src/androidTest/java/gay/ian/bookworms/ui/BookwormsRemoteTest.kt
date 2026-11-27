@@ -860,6 +860,30 @@ class BookwormsRemoteTest {
         compose.onNodeWithTag("detail-series").assertIsFocused()
     }
 
+    @Test fun aSeriesThatGivesThisBookNoPlaceStartsOnItsFirstBook() {
+        val guides = SeriesInfo(4, "The Elsewhere Guides", listOf(SeriesInfo.SeriesBook(401, "A Guide to the Harbor", 1.0), SeriesInfo.SeriesBook(402, "A Guide to the Hills", 2.0)))
+        val first = SampleLibrary.books.first().let { book -> book.copy(seriesMemberships = book.seriesMemberships + SeriesMembership(4, guides.name, size = 5)) }
+        repository.state.value = repository.state.value.let { state ->
+            state.copy(books = listOf(first) + state.books.drop(1), series = state.series + (guides.id to guides))
+        }
+        launch()
+        awaitInitialFocus()
+        press { pressDPadRight() }
+        press { pressDPadCenter() }
+        press { pressDPadRight() }
+        press { pressDPadRight() }
+        compose.onNodeWithTag("detail-series").assertIsFocused()
+        press { pressDPadCenter() }
+        compose.onNodeWithTag("series-row-1").assertIsFocused()
+        press { pressDPadDown() }
+        compose.onNodeWithTag("series-row-4").assertIsFocused()
+        press { pressDPadCenter() }
+        compose.onNode(hasText("The Elsewhere Guides") and isHeading()).assertIsDisplayed()
+        compose.onNodeWithTag("series-book-401").assertIsFocused()
+        press { pressDPadRight() }
+        compose.onNodeWithTag("series-book-402").assertIsFocused()
+    }
+
     @Test fun aSeriesWithNothingToListIsTextThatFocusSkips() {
         // Without a fetched list, a series lists the reader's own books in it; here that's this book alone.
         repository.state.value = repository.state.value.let { state ->
