@@ -164,7 +164,7 @@ fun BookwormsApp(repository: LibraryRepository, artwork: ArtworkRepository, hard
     var suppressedKey by remember { mutableStateOf<Key?>(null) }
     val accessibility = LocalAccessibilityPreferences.current ?: rememberAccessibilityPreferences()
     // Read again when the app returns and when a presentation starts, so a new day is picked up but never changes mid-presentation.
-    var today by remember { mutableStateOf(LocalDate.now()) }
+    var today by remember { mutableStateOf(currentDate()) }
     val prepared = rememberDisplayCollections(state, today, shelfFilter)
     val data = prepared.data
     var shelfChange by remember { mutableStateOf<ShelfChange?>(null) }
@@ -183,7 +183,7 @@ fun BookwormsApp(repository: LibraryRepository, artwork: ArtworkRepository, hard
         var observedStart = false
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
-                Lifecycle.Event.ON_START -> { observedStart = true; today = LocalDate.now(); model.foreground() }
+                Lifecycle.Event.ON_START -> { observedStart = true; today = currentDate(); model.foreground() }
                 Lifecycle.Event.ON_STOP -> stopDisplay()
                 else -> Unit
             }
@@ -374,7 +374,7 @@ fun BookwormsApp(repository: LibraryRepository, artwork: ArtworkRepository, hard
                             Destination.AMBIENT, Destination.SETTINGS -> MaterialTheme(colorScheme = colors, typography = systemTypography) {
                                 if (destination == Destination.AMBIENT) AmbientScreen(state, model, canDisplay) {
                                     if (accessibility.talkBack) model.message("Ambient mode is unavailable while TalkBack is active.")
-                                    else { today = LocalDate.now(); model.display(true); ambient = true }
+                                    else { today = currentDate(); model.display(true); ambient = true }
                                 } else SettingsScreen(state, model, busy, onConnect = { credentials = it })
                             }
                         }

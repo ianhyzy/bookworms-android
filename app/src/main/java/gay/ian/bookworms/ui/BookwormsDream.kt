@@ -15,7 +15,7 @@ import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.darkColorScheme
 import gay.ian.bookworms.BookwormsApplication
-import java.time.LocalDate
+import gay.ian.bookworms.domain.currentDate
 
 /**
  * The system screensaver: the ambient presentation of the saved library, started by the TV's own
@@ -55,7 +55,7 @@ class BookwormsDream : DreamService(), LifecycleOwner, SavedStateRegistryOwner {
                 // The TV's timers end the dream, so the in-app session limit does not apply.
                 val state = library.copy(preferences = library.preferences.copy(sessionMinutes = 0))
                 // Read once, so a dream that runs past midnight keeps its on-this-day books.
-                val today = remember { LocalDate.now() }
+                val today = remember { currentDate() }
                 val prepared = rememberDisplayCollections(library, today)
                 val canDisplay = prepared.data.ambientViews(library.preferences, library.social).isNotEmpty()
                 LaunchedEffect(library.isLoading, prepared.ready, canDisplay) {

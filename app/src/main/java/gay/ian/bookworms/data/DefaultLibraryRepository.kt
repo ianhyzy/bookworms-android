@@ -14,8 +14,6 @@ import kotlinx.serialization.json.Json
 import gay.ian.bookworms.data.network.isSafeHttps
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import java.security.MessageDigest
-import java.time.Instant
-import java.time.ZoneId
 
 /** Coordinates complete snapshots, account generations, social datasets, and artwork preparation. */
 class DefaultLibraryRepository(
@@ -637,37 +635,35 @@ class DefaultLibraryRepository(
         mutable.update { it.copy(isPreparingArtwork = true) }
         try {
             val snapshot = mutable.value
-            val selected = LibraryRules.select(snapshot.books, snapshot.preferences)
+            val preferences = snapshot.preferences
+            // The covers the views show, by the views' own rules.
+            val collections = snapshot.displayCollections(currentDate(now()), shelfFilter)
+            // Browsing covers follow the unfiltered shelf, which a cleared filter returns to.
+            val shelf = if (shelfFilter == null) collections.shelf else LibraryRules.select(snapshot.books, preferences)
             val social = snapshot.social
-            val views = snapshot.preferences.activeViews
-            val reader = snapshot.preferences.readerId
-            val picks = if (Destination.FRIENDS_PICKS in views && social != null) LibraryRules.friendPicks(social) else emptyList()
-            val extras = buildList {
-                // The filter applies before the shelf's limit, so it can reach books past the unfiltered 40.
-                shelfFilter?.let { filter -> addAll(LibraryRules.select(snapshot.books.filter(filter::matches), snapshot.preferences)) }
-                if (Destination.FOLLOWING in views) addAll(social?.activities.orEmpty().mapNotNull { it.book }.take(20))
-                if (Destination.COMPARISON in views) {
-                    addAll(LibraryRules.comparison(social?.ownBooks.orEmpty(), snapshot.preferences).map { it.book })
-                    addAll(LibraryRules.comparison(social?.readerBooks?.get(reader).orEmpty(), snapshot.preferences).map { it.book })
-                }
-                if (Destination.YEAR_IN_REVIEW in views) {
-                    val years = YearInReview.all(snapshot.books)
-                    addAll((years.firstOrNull { it.year == reviewYear } ?: years.firstOrNull())?.shelf.orEmpty())
-                    // Ambient mode shows the most recent year, whichever year the view shows.
-                    if (Destination.YEAR_IN_REVIEW in snapshot.preferences.ambientDestinations) addAll(years.firstOrNull()?.shelf.orEmpty())
-                }
-                if (Destination.SHARED in views) addAll(LibraryRules.shared(social?.ownBooks.orEmpty(), social?.readerBooks?.get(reader).orEmpty(), snapshot.preferences.comparisonCount, snapshot.preferences.sharedSort).map { it.book })
-                addAll(picks.map { it.book })
-                if (Destination.SHELF in snapshot.preferences.ambientDestinations) {
-                    addAll(finishedOnThisDay(snapshot.books, Instant.ofEpochMilli(now()).atZone(ZoneId.systemDefault()).toLocalDate()).take(ON_THIS_DAY_LIMIT))
-                }
+            val years = collections.years
+            val covers = buildList {
+                addAll(shelf)
+                // A filter applies before the shelf's limit, so it can reach books past the unfiltered 40.
+                if (shelfFilter != null) addAll(collections.shelf)
+                addAll(collections.mine.map { it.book })
+                addAll(collections.theirs.map { it.book })
+                addAll(collections.shared.map { it.book })
+                addAll(collections.picks.map { it.book })
+                addAll(collections.onThisDay)
+                // Year in Review shows the year the reader chose, and ambient mode the most recent one.
+                addAll((years.firstOrNull { it.year == reviewYear } ?: years.firstOrNull())?.shelf.orEmpty())
+                if (Destination.YEAR_IN_REVIEW in preferences.ambientDestinations) addAll(years.firstOrNull()?.shelf.orEmpty())
+                // Feed reads the social snapshot directly: its 20 newest events, each with a book.
+                if (Destination.FOLLOWING in preferences.activeViews) addAll(social?.activities.orEmpty().mapNotNull { it.book })
             }
             // Photos for the readers the views name: the selected reader first, then each pick's first fans, feed authors, and other follows.
+            val reader = preferences.readerId
             val readers = social?.following.orEmpty().sortedByDescending { it.id == reader }
-            val avatars = (listOfNotNull(social?.owner) + readers.take(1) + picks.flatMap { it.fans.take(3) } + social?.activities.orEmpty().map { it.reader } + readers)
+            val avatars = (listOfNotNull(social?.owner) + readers.take(1) + collections.picks.flatMap { it.fans.take(3) } + social?.activities.orEmpty().map { it.reader } + readers)
                 .distinctBy { it.id }.take(40).mapNotNull { it.avatarArtwork() }
-            artwork.prepare((selected + extras).distinctBy { Triple(it.id, it.coverSource, it.coverUrl) } + avatars, snapshot.configurations)
-            val browsing = browsingCovers(snapshot, selected)
+            artwork.prepare(covers.distinctBy { Triple(it.id, it.coverSource, it.coverUrl) } + avatars, snapshot.configurations)
+            val browsing = browsingCovers(snapshot, shelf)
             // Not tracked by isPreparingArtwork, so ambient and the shelf never wait for series covers.
             browsingJob = scope.launch {
                 try { artwork.prefetchBrowsing(browsing, snapshot.configurations) }

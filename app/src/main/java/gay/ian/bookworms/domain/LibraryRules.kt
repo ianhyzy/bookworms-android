@@ -2,7 +2,9 @@ package gay.ian.bookworms.domain
 
 import java.text.Collator
 import java.text.Normalizer
+import java.time.Instant
 import java.time.LocalDate
+import java.time.ZoneId
 import java.time.Year
 import java.util.Locale
 import kotlin.math.abs
@@ -258,6 +260,12 @@ data class DisplayCollections(
             }
         }
 }
+
+/**
+ * The TV's calendar date at `epochMillis` in its time zone: the day on-this-day books are chosen
+ * for, in the views and in artwork preparation alike.
+ */
+fun currentDate(epochMillis: Long = System.currentTimeMillis()): LocalDate = Instant.ofEpochMilli(epochMillis).atZone(ZoneId.systemDefault()).toLocalDate()
 
 /**
  * Sorts, compares, and intersects the snapshot for display; call off the main thread. Only views in
