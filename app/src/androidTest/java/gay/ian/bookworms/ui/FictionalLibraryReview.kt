@@ -119,7 +119,7 @@ internal class FictionalLibraryReview(
         compose.onNodeWithText("Connect Hardcover").remoteSelect()
         compose.waitUntil(5_000) { compose.onAllNodesWithText("BOOK-WORM").fetchSemanticsNodes().isNotEmpty() }
         capture("40-hardcover-link", hasText("BOOK-WORM"))
-        compose.onNodeWithText("Use an access token instead").remoteSelect()
+        useAccessToken()
         capture("11-hardcover-qr", hasTestTag("hardcover-create-help"))
         compose.onNodeWithContentDescription("QR code: open hardcover.app/account/api on your phone").assertIsDisplayed()
         compose.onNodeWithText("Enter token").remoteSelect()
@@ -262,7 +262,7 @@ internal class FictionalLibraryReview(
             capture("25-large-text-settings", hasText("Connect Hardcover") and isFocused())
             compose.onNodeWithText("Connect Hardcover").remoteSelect()
             compose.waitUntil(5_000) { compose.onAllNodesWithText("BOOK-WORM").fetchSemanticsNodes().isNotEmpty() }
-            compose.onNodeWithText("Use an access token instead").remoteSelect()
+            useAccessToken()
             assertTextScale("Enter token", 1.5f)
             compose.onNodeWithContentDescription("QR code: open hardcover.app/account/api on your phone").assertIsDisplayed()
             capture("26-large-text-hardcover-qr", hasTestTag("hardcover-create-help"))
@@ -275,6 +275,14 @@ internal class FictionalLibraryReview(
             }
             compose.waitForIdle()
         }
+    }
+
+    /** Leaves the sign-in card for token entry as a reader does: the button row enters at New code, and Right reaches the token choice. */
+    private fun useAccessToken() {
+        compose.onNodeWithText("New code").focus()
+        device.pressDPadRight(); compose.waitForIdle()
+        compose.onNode(hasText("Use an access token instead") and isFocused()).assertExists()
+        device.pressDPadCenter(); compose.waitForIdle()
     }
 
     /** Moves to a Settings tab with the D-pad: Up reaches the tab row, and focusing a tab selects it. */
