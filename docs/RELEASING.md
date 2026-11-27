@@ -12,6 +12,8 @@ python3 scripts/setup-release-signing.py
 
 It creates a 4096-bit RSA key in a PKCS12 keystore with a random password, saves the keystore file and password to the 1Password item **Bookworms Android release key** in the Private vault (`--vault` picks another), and sets the repository secrets `BOOKWORMS_RELEASE_KEYSTORE_BASE64` and `BOOKWORMS_RELEASE_KEYSTORE_PASSWORD`. It prints only the certificate's SHA-256 fingerprint. It refuses to run when the item or either secret exists. `--replace` makes a new key and archives the old item, but copies signed with the old key then can't update in place: readers must uninstall, which deletes their saved data. If the script stops after saving the item, for example because `gh secret set` failed, run it again with `--replace`; before the first release, that loses nothing.
 
+The release key made on 27 November 2026 has the certificate SHA-256 fingerprint `38:34:FB:DE:BD:9D:32:54:27:15:4B:52:31:DF:CA:70:6D:2C:8F:96:E9:08:B5:F8:E4:8A:63:8D:6B:5B:B2:9B`. Every GitHub release must carry this certificate, so `adb install -r` can update an installed copy.
+
 The key belongs to GitHub releases only. It is separate from the retired Google Play upload key in `.local/signing`, so copies installed from Google Play can't update to a GitHub APK in place.
 
 Gradle signs release builds when `BOOKWORMS_RELEASE_KEYSTORE` (the keystore path) and `BOOKWORMS_RELEASE_KEYSTORE_PASSWORD` are set; otherwise, `./gradlew :app:assembleRelease` makes an unsigned `app-release-unsigned.apk`.
@@ -56,7 +58,7 @@ Readers can download a release only from a public repository. While the reposito
 
 1. Watch the run with `gh run watch` and read any failed step's log.
 2. Open the [latest release](https://github.com/ianhyzy/bookworms-android/releases/latest). Confirm that it is marked latest, has one `bookworms-vX.Y.Z.apk`, and links to the README's install prompt.
-3. Download the APK and compare its certificate with the fingerprint that the setup script printed:
+3. Download the APK and compare its certificate's SHA-256 fingerprint with the release key's in [One-time signing setup](#one-time-signing-setup):
 
    ```sh
    "$ANDROID_HOME/build-tools/37.0.0/apksigner" verify --print-certs bookworms-vX.Y.Z.apk
