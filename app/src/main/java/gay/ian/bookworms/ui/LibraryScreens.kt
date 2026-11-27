@@ -750,8 +750,8 @@ internal fun LibraryState.selectedReader() = social?.following?.firstOrNull { it
 internal fun LibraryState.readerName() = selectedReader()?.name
 internal fun Book.key() = "${sources.sortedBy { it.name }.joinToString { it.name }}:$id"
 internal fun Double.score(): String = if (this % 1.0 == 0.0) toInt().toString() else averageScore()
-/** An average rating to one decimal, such as "4.0", in the same locale as [score]. */
-internal fun Double.averageScore(): String = String.format(java.util.Locale.ROOT, "%.1f", this)
+/** An average rating to one decimal, such as "4.0", in the reader's locale. */
+internal fun Double.averageScore(): String = String.format(java.util.Locale.getDefault(), "%.1f", this)
 internal fun gay.ian.bookworms.domain.Collection.label() = when (this) { gay.ian.bookworms.domain.Collection.READ -> "Default"; gay.ian.bookworms.domain.Collection.OWNED -> "Owned"; gay.ian.bookworms.domain.Collection.ALL -> "All books" }
 internal fun ComparisonOrder.label() = when (this) { ComparisonOrder.RATING -> "Top rated · All time"; ComparisonOrder.RECENT -> "Recently read" }
 internal fun SharedSort.label() = when (this) { SharedSort.AGREEMENT -> "Rating agreement"; SharedSort.DISAGREEMENT -> "Rating disagreement" }
