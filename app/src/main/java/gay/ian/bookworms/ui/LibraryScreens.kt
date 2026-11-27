@@ -83,7 +83,7 @@ internal fun ShelfScreen(
         if (filter != null) Button(onClick = { onClearFilter(null) }, modifier = Modifier.testTag("clear-shelf-filter").semantics { contentDescription = "Clear filter: ${filter.name}" }) { Text("Show all books") }
         else if (state.offersExample) {
             Button(onClick = onShowExample, enabled = !openingExample, modifier = Modifier.testTag("view-example-profile")) { Text(stringResource(R.string.welcome_example_profile)) }
-            if (exampleFailed) FocusableParagraph(stringResource(R.string.example_profile_failed), focusable = false)
+            if (exampleFailed) Paragraph(stringResource(R.string.example_profile_failed), focusable = false)
         }
         return
     }
@@ -672,14 +672,14 @@ private fun ReviewPreview(review: Review?, book: Book?, byline: Byline, state: L
 }
 
 /**
- * Text that takes focus, so D-pad scrolling and TalkBack reach it. A soft platter, not an outline,
- * marks focus. With `maxLines`, the text ends in an ellipsis and `onOverflow` reports whether it
- * was cut short. Text about `book`, such as its description, is lettered as [BookText]. Without
- * `focusable`, for text beside a control that takes focus instead, as on tvOS, it keeps the same
- * width and padding.
+ * A full-width paragraph. By default it takes focus, so D-pad scrolling and TalkBack reach it, and
+ * a soft platter, not an outline, marks focus. Without `focusable`, for text beside a control that
+ * takes focus instead, as on tvOS, it keeps the same width and padding. With `maxLines`, the text
+ * ends in an ellipsis and `onOverflow` reports whether it was cut short. Text about `book`, such as
+ * its description, is lettered as [BookText].
  */
 @Composable
-internal fun FocusableParagraph(
+internal fun Paragraph(
     text: String, modifier: Modifier = Modifier, style: TextStyle = MaterialTheme.typography.bodyLarge,
     maxLines: Int = Int.MAX_VALUE, onOverflow: (Boolean) -> Unit = {}, book: Book? = null, focusable: Boolean = true,
 ) {
@@ -698,7 +698,7 @@ internal fun FocusableParagraph(
 internal fun StatusPanel(title: String, body: String, hasAction: Boolean = false) {
     Column(Modifier.fillMaxWidth().padding(vertical = 36.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text(title, style = MaterialTheme.typography.headlineSmall)
-        FocusableParagraph(body, focusable = !hasAction)
+        Paragraph(body, focusable = !hasAction)
     }
 }
 

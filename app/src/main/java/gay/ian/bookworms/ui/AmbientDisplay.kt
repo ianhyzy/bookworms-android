@@ -39,7 +39,7 @@ internal fun AmbientScreen(state: LibraryState, model: BookwormsViewModel, canSt
     Row(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(48.dp)) {
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(20.dp)) {
             Text("Ambient mode", style = MaterialTheme.typography.headlineMedium)
-            FocusableParagraph("Shows books from the views you choose here and changes them every minute. Press a direction, Select, or Back to return. TalkBack turns ambient mode off.")
+            Paragraph("Shows books from the views you choose here and changes them every minute. Press a direction, Select, or Back to return. TalkBack turns ambient mode off.")
             Button(onClick = start, enabled = canStart) {
                 Icon(Icons.Default.PlayArrow, contentDescription = null, Modifier.size(18.dp))
                 Spacer(Modifier.width(6.dp))

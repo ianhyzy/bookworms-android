@@ -89,7 +89,7 @@ internal fun HardcoverLinkContent(
         if (reverify) Text(stringResource(R.string.hardcover_link_reverify), style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.primary)
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(36.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                FocusableParagraph(
+                Paragraph(
                     stringResource(R.string.hardcover_link_instructions),
                     Modifier.focusRequester(initialFocus).testTag("hardcover-instructions"),
                 )
@@ -100,7 +100,7 @@ internal fun HardcoverLinkContent(
                             .background(MaterialTheme.colorScheme.onSurface.copy(alpha = .1f), RoundedCornerShape(14.dp))
                             .padding(horizontal = 16.dp, vertical = 2.dp)
                     ) {
-                        FocusableParagraph(
+                        Paragraph(
                             code,
                             Modifier.testTag("hardcover-link-code"),
                             MaterialTheme.typography.displaySmall.copy(
