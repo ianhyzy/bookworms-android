@@ -187,8 +187,9 @@ private class FeedHandler(private val page: HttpUrl, private val base: HttpUrl) 
         }
         if (localName == "entry" && stack.size == 2) {
             val item = entry ?: throw invalidFeed()
-            if (item.id.isBlank() || item.title.isBlank() || !item.acquisition) throw invalidFeed()
-            books.add(Book(
+            if (item.id.isBlank() || item.title.isBlank()) throw invalidFeed()
+            // An entry without an acquisition link is a book without files; the library leaves it out.
+            if (item.acquisition) books.add(Book(
                 id = CwaClient.bookId(base.toString(), item.id), title = item.title,
                 author = item.authors.map { it.collapseWhitespace() }.filter { it.isNotEmpty() }.distinct().joinToString(", ").ifBlank { UNKNOWN_AUTHOR },
                 description = cleanReview(item.summary), coverUrl = item.cover, publicationYear = item.year,

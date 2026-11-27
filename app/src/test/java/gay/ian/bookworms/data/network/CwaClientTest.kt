@@ -45,6 +45,17 @@ class CwaClientTest {
         assertEquals("Basic Zml4dHVyZTpmaXh0dXJlLXBhc3N3b3Jk", request.getHeader("Authorization"))
         assertEquals("/opds/new?page=2", server.takeRequest().path)
     }
+    @Test fun `an entry without files is skipped and a repeated ID keeps its first entry`() = runBlocking {
+        val noFiles = """<entry><id>urn:book:3</id><title>Book 3</title><author><name>Reader Writer</name></author></entry>"""
+        val repeated = """<entry><id>urn:book:1</id><title>Book 1 again</title><link rel="http://opds-spec.org/acquisition" href="/download/1b"/></entry>"""
+        enqueue(feed(entry(1) + noFiles + repeated, """<link rel="next" href="/opds/new?page=2"/>"""))
+        enqueue(feed(entry(2) + repeated))
+        val books = client.library(url("/"), "fixture", "secret")
+        assertEquals(listOf("Book 1", "Book 2"), books.sortedBy { it.title }.map { it.title })
+        // An entry without an ID or title still fails the catalog.
+        enqueue(feed("""<entry><title>No ID</title><link rel="http://opds-spec.org/acquisition" href="/download/4"/></entry>"""))
+        expectFailure(SourceFailure.Kind.INVALID_DATA) { client.library(url("/"), "fixture", "secret") }
+    }
     @Test fun `same-origin redirect keeps authentication`() = runBlocking {
         server.enqueue(MockResponse().setResponseCode(302).setHeader("Location", "/opds/books"))
         enqueue(feed(entry(1)))
