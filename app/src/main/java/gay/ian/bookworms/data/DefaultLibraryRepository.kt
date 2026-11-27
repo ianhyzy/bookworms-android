@@ -230,11 +230,16 @@ class DefaultLibraryRepository(
         // The library sync may not run in this pass, so a failed login read here can ask to reconnect too.
         val token = try { secret(Source.HARDCOVER) } catch (cancelled: CancellationException) { throw cancelled }
             catch (failure: Exception) { recordFailure(expected, Source.HARDCOVER, failure); return }
+        /**
+         * Runs `request` for `dataset` when it is due. A denial saves `denied(social)`, which keeps
+         * the snapshot by default, or clears the social data when that is `null`, and asks to
+         * reconnect with the social permissions.
+         */
         suspend fun load(
             dataset: String,
             syncedAt: Long,
             views: Set<Destination>,
-            denied: (SocialSnapshot) -> SocialSnapshot?,
+            denied: (SocialSnapshot) -> SocialSnapshot? = { it },
             request: suspend () -> Unit,
         ): Boolean {
             val (due, blocked) = mutations.withLock {
@@ -336,11 +341,14 @@ class DefaultLibraryRepository(
             val picksOnly = views == PICKS_ONLY
             // A picks-only library lacks lower-rated reads, so Compare Shelves and Book Club download it again.
             val syncedAt = if (!picksOnly && id in social.pickOnlyReaders) 0L else social.readerSyncedAt[id] ?: 0L
-            if (!load(
-                "reader.$id", syncedAt, views,
-                denied = { it.copy(readerBooks = it.readerBooks - id, readerSyncedAt = it.readerSyncedAt - id, pickOnlyReaders = it.pickOnlyReaders - id) },
-            ) {
-                val library = hardcover.ratedBooks(token, id)
+            if (!load("reader.$id", syncedAt, views) {
+                // A followed reader can keep their library private. That library saves as empty with
+                // its sync date, so it waits for the daily gate like any other and asks for nothing;
+                // the reader's own login is fine.
+                val library = try { hardcover.ratedBooks(token, id) } catch (denied: SourceFailure) {
+                    if (denied.kind != SourceFailure.Kind.PERMISSION) throw denied
+                    emptyList()
+                }
                 val books = if (picksOnly) pickRatings(library) else library
                 persist(social.copy(readerBooks = social.readerBooks + (id to books), readerSyncedAt = social.readerSyncedAt + (id to now()),
                     pickOnlyReaders = if (picksOnly) social.pickOnlyReaders + id else social.pickOnlyReaders - id, syncedAt = now()))

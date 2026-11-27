@@ -423,6 +423,24 @@ class RepositoryStorageTest {
         assertFalse(state.social.readerBooks[8]!!.isEmpty())
         assertEquals(setOf(Destination.FOLLOWING, Destination.FRIENDS_PICKS), state.socialErrors.keys)
     }
+    @Test fun deniedReaderLibrarySavesAsEmptyWithoutAMessage() = runBlocking {
+        repository.connectHardcover("fixture")
+        repository.updatePreferences(Preferences(readerId = 8))
+        assertFalse(repository.state.value.social!!.readerBooks[8]!!.isEmpty())
+        source.ratedFailures[8] = SourceFailure(SourceFailure.Kind.PERMISSION, "private fixture detail")
+        time += DefaultLibraryRepository.FRESHNESS
+        repository.refresh()
+        val state = repository.state.value
+        assertEquals(emptyList<RatedBook>(), state.social!!.readerBooks[8])
+        assertEquals(time, state.social.readerSyncedAt[8])
+        assertTrue(state.socialErrors.isEmpty())
+        assertNull(state.message)
+        // The empty library waits for its daily gate instead of the failure backoff.
+        val calls = source.ratedCalls.size
+        time += DefaultLibraryRepository.FAILURE_BACKOFF
+        repository.refresh()
+        assertEquals(calls, source.ratedCalls.size)
+    }
     @Test fun friendsPicksSyncsUpToTenReadersAndTurningItOffPrunesThemWithoutADownload() = runBlocking {
         repository.connectHardcover("fixture")
         source.readers = (8L..19L).map { Reader(it, "reader$it") }
