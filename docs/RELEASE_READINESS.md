@@ -1,8 +1,8 @@
 # Release readiness
 
-Use this checklist for each candidate. Local builds, emulator passes, physical-TV checks, and Google Play acceptance establish different facts. An earlier result applies only to the artifact and environment it names.
+Use this checklist for each candidate. Local builds, emulator passes, physical-TV checks, and a published GitHub release establish different facts. An earlier result applies only to the artifact and environment it names.
 
-The repository contains the implementation, test fixtures, launcher and store assets, signing helper, and release-validation tooling. It does not establish the current Play Console state, public policy hosting, or completion of the physical checks below.
+The repository contains the implementation, test fixtures, launcher assets, the signing setup script, the release workflow, and release-validation tooling. It does not establish public policy hosting or completion of the physical checks below.
 
 ## Product and data constraints
 
@@ -19,14 +19,14 @@ See [architecture](ARCHITECTURE.md), [privacy](PRIVACY.md), and [UI review](UI_R
 
 ## Candidate build and automated checks
 
-1. Select a version name and an unused, increasing version code in [the application build](../app/build.gradle.kts). Check the existing Play application before choosing the code; discarding a release draft does not make an uploaded code reusable.
+1. Select a version name and a version code above every earlier GitHub release's in [the application build](../app/build.gradle.kts). Android refuses to install a lower version code over a higher one.
 2. Follow [testing](TESTING.md): run lint, JVM tests, the debug build, and instrumentation on API 31 and a newer Google TV image. Exercise the 16 KB image separately. Review failures, unexpected skips, and missing evidence.
-3. Regenerate Baseline Profiles after material UI changes and inspect the generated source changes. Build the optimized release bundle in a separate Gradle invocation.
-4. Validate the exact bundle with bundletool and `scripts/verify-release.py`. The repository verifier checks packaged profiles, the presence of both ARM ABIs when native code exists, 64-bit ELF segment alignment, and accidental packaging of signing material (`.jks`, `.keystore`, `.p12`, `.pfx`, `.key`, or `.pem` files). It does not validate signing, manifest policy, Play acceptance, or runtime behavior.
-5. Inspect generated APKs for 16 KB ZIP alignment and verify startup on the 16 KB TV emulator. Confirm native-library support for both 32-bit and 64-bit ARM for the final dependency set.
-6. Sign with the existing upload key and validate that exact signed artifact. Never regenerate an existing app's upload key for routine updates. Keep the key and its recovery material outside Git.
+3. Regenerate Baseline Profiles after material UI changes and inspect the generated source changes.
+4. The [release workflow](../.github/workflows/release.yml) builds the signed APK, verifies its signature with `apksigner`, and runs `scripts/verify-release.py` on it. The verifier checks the packaged Baseline Profile, the presence of both ARM ABIs when native code exists, 64-bit ELF segment alignment, and accidental packaging of signing material (`.jks`, `.keystore`, `.p12`, `.pfx`, `.key`, or `.pem` files). It does not validate the manifest or runtime behavior.
+5. Verify startup on the 16 KB TV emulator. Confirm native-library support for both 32-bit and 64-bit ARM for the final dependency set.
+6. Sign only with the GitHub release key. Never replace it for a routine update, because copies signed with another key can't update in place. Keep the key and its password in 1Password, outside Git.
 
-Use [release preparation](RELEASING.md) for commands and [Internal testing](INTERNAL_TESTING.md) for signing and the dedicated Android TV track. A development-signed preview is useful for authorized local tests but is not the Play upload artifact.
+Use [releasing](RELEASING.md) for the signing setup, the example profile, and the tag that publishes a release.
 
 ## Physical-TV gates
 
@@ -45,21 +45,15 @@ Record each result against the exact optimized candidate. Retain the device mode
 
 Use fictional fixtures for automated failure and interruption scenarios. Do not deliberately invalidate or wipe a user's real library or Keystore to reproduce a test. Preserve accounts during physical checks; additional hands-on gates remain pending unless candidate-specific evidence records them.
 
-## Store and distribution gates
+## Distribution gates
 
-Check the existing Play Console application before making changes. Local preparation does not authorize publishing a new release.
-
-- Confirm the final application ID, version code, signing setup, tester access, countries, content rating, pricing, review contact, and current target-SDK eligibility.
-- Use the dedicated Android TV testing/release track with the required Leanback manifest feature. A mobile-track validation error is not a reason to enable phones.
-- Recheck Google's [TV app quality requirements](https://developer.android.com/docs/quality-guidelines/tv-app-quality) for the candidate, including applicable native ABIs, 16 KB support, launcher assets, and device compatibility. Do not treat a historical requirements review as current acceptance.
-- Validate the final signed App Bundle and inspect actual Play errors. Keep R8 mapping information; supply matching native symbols when available. A missing third-party native symbol file is separate from a bundle rejection.
-- Review the [listing draft](store/LISTING.md) and [store assets](store/ASSETS.md). Capture unaltered screenshots from the candidate with fictional or authorized content, and confirm artwork and source-service distribution rights.
-- Add this Android app to the [published privacy policy](https://ian.gay/bookworms-privacy-policy/), which covers only the Apple TV, iPhone, and Mac apps, before the next Play release or listing update. Describe Android Keystore credential storage and the absence of iCloud. Verify the policy and support URLs, and complete Data safety declarations from the real data flows in [privacy](PRIVACY.md), including source credentials.
-- Provide authorized read-only reviewer access and instructions for features requiring an account. Sample mode alone does not verify social-source integration.
-- Verify install and update through the TV's Google Play account using the tester opt-in flow. A local ADB install does not establish Play availability, distribution signing compatibility, or store acceptance.
+- Confirm that the release workflow published the APK, marked the release latest, and included the install prompt. See [check the release](RELEASING.md#check-the-release).
+- Recheck Google's [TV app quality requirements](https://developer.android.com/docs/quality-guidelines/tv-app-quality) that apply to a sideloaded app, including target SDK, native ABIs, 16 KB support, launcher icon and banner, and device compatibility.
+- Install the published APK with the [install prompt](install-prompt.txt) on a TV with no earlier copy, and with `adb install -r` over the previous GitHub release.
+- Confirm that the example profile in the APK is the intended one, because every reader can see it.
 
 ## Record and retain evidence
 
 Follow [verification](VERIFICATION.md) for local artifact locations. Store logs, screenshots, benchmark results, and hashes under ignored `.local/` paths. Keep these procedures in Git, not private library captures or stale measurements presented as current results.
 
-For each delivery, report what passed, what was tested only on an emulator, what was checked on physical hardware, and which release gates remain unverified. Do not call the candidate store-ready because it builds, installs, or uploads successfully.
+For each delivery, report what passed, what was tested only on an emulator, what was checked on physical hardware, and which release gates remain unverified. Do not call the candidate release-ready because it builds, installs, or publishes successfully.

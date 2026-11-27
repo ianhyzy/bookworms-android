@@ -20,7 +20,7 @@ Bookworms is a Kotlin and Compose for TV app for Android 12/API 31 and later. Us
 | Ambient presentation | [AmbientDisplay.kt](app/src/main/java/gay/ian/bookworms/ui/AmbientDisplay.kt), [DisplayTimeline.kt](app/src/main/java/gay/ian/bookworms/ui/DisplayTimeline.kt) |
 | Build, versions, and profiles | [app/build.gradle.kts](app/build.gradle.kts), [dependency catalog](gradle/libs.versions.toml), [baselineprofile](baselineprofile) |
 
-Read [development](docs/DEVELOPMENT.md), [architecture](docs/ARCHITECTURE.md), [UI design](docs/UI_REVIEW.md), [testing](docs/TESTING.md), and [privacy](docs/PRIVACY.md) before changing the corresponding behavior. Use [release preparation](docs/RELEASING.md) and [release readiness](docs/RELEASE_READINESS.md) for distribution. Preserve [asset attribution](docs/ASSETS.md) and [store artwork sources](docs/store/ASSETS.md).
+Read [development](docs/DEVELOPMENT.md), [architecture](docs/ARCHITECTURE.md), [UI design](docs/UI_REVIEW.md), [testing](docs/TESTING.md), and [privacy](docs/PRIVACY.md) before changing the corresponding behavior. Use [releasing](docs/RELEASING.md) and [release readiness](docs/RELEASE_READINESS.md) for distribution through GitHub Releases. Preserve [asset attribution](docs/ASSETS.md).
 
 Run commands from this repository root:
 
@@ -33,10 +33,10 @@ Run commands from this repository root:
 | Offline review using the prepared private snapshot | `scripts/test-local.sh --ui --private --open` |
 | Lint, JVM tests, and debug APK | `scripts/check.sh` |
 | Instrumentation on an isolated TV emulator | `scripts/test-tv.sh emulator-SERIAL` |
-| Optimized release bundle | `./gradlew :app:bundleRelease` after selecting the toolchain |
-| Packaged profile and native-library checks | `python3 scripts/verify-release.py app/build/outputs/bundle/release/app-release.aab` |
+| Optimized release APK | `./gradlew :app:assembleRelease` after selecting the toolchain |
+| Packaged profile and native-library checks | `python3 scripts/verify-release.py app/build/outputs/apk/release/app-release.apk` |
 
-Use the checked-in wrapper and pinned dependency catalog. Build the release bundle separately from lint to avoid concurrent release-generation tasks contending for generated files. Follow [Testing](docs/TESTING.md) for Baseline Profile generation and device checks.
+Use the checked-in wrapper and pinned dependency catalog. Build the release APK separately from lint to avoid concurrent release-generation tasks contending for generated files. Follow [Testing](docs/TESTING.md) for Baseline Profile generation and device checks.
 
 ## Product and native TV behavior
 
@@ -77,7 +77,7 @@ Use the checked-in wrapper and pinned dependency catalog. Build the release bund
 - Run lint, JVM tests, a debug build, and relevant TV instrumentation for behavior changes. Major navigation/data changes require minimum-API and current Google TV coverage. Keep real D-pad journeys that do not first inject semantic focus.
 - Verify account changes, denied access, partial refreshes, large snapshots, Keystore invalidation, focus restoration, spoiler controls, recreation, and display exit when affected.
 - Regenerate Baseline Profiles after material UI changes. Check optimized artifacts, ABI coverage, and 16 KB compatibility. Separate functional tests and profile collection from repeatable physical-TV performance measurements.
-- Documentation-only changes need command/path/link and staged-content review; do not claim new runtime tests unless they ran. Record skipped, blocked, emulator, physical-device, and Play results separately.
+- Documentation-only changes need command/path/link and staged-content review; do not claim new runtime tests unless they ran. Record skipped, blocked, emulator, physical-device, and release results separately.
 - Do not reset, uninstall, replace credentials, or run fixture instrumentation on a physical user's app to make a test pass. Use a matching-certificate update when authorized and preserve saved data.
 
 ## Before you push
@@ -103,8 +103,9 @@ Check each item that your change touches. These are the problems that reviews ha
 ## Git, versioning, and releases
 
 - Keep this an independent repository; never initialize or commit the parent folder or sibling app. Verify author/committer identity before a commit. Keep identity changes repository-local unless explicitly requested.
-- Commit source, tests, wrapper files, Room schemas, generated Baseline Profiles, owned design sources, and documented fictional store assets. Exclude SDKs, caches, build outputs, device captures, exports, diagnostics, private keys, and signing material. Inspect staged paths and content before committing.
-- Local commits do not authorize a remote, push, Play upload, tester invitation, or publication. Follow the user's actual scope without asking again for actions already authorized.
+- Commit source, tests, wrapper files, Room schemas, generated Baseline Profiles, and owned design sources. Exclude SDKs, caches, build outputs, device captures, exports, diagnostics, private keys, and signing material. Inspect staged paths and content before committing.
+- Local commits do not authorize a remote, push, tag, or release. Follow the user's actual scope without asking again for actions already authorized.
 - `app/build.gradle.kts` owns `versionName` and `versionCode`; preserve application ID `gay.ian.bookworms`. [Release readiness](docs/RELEASE_READINESS.md#candidate-build-and-automated-checks) explains how to choose them; don't bump versions for routine local edits.
-- Reuse the existing upload key. `.local/signing` contains durable private material, not disposable build cache. Never generate a replacement key to fix a routine signing issue or expose its password.
-- Preserve each upload candidate and its mapping/symbols with source commit, toolchain, expected version, hashes, and results in ignored local artifacts. Validate the exact signed candidate and use the dedicated Android TV track. A locally signed APK/AAB does not establish Play acceptance or physical-TV readiness.
+- Releases are signed APKs on GitHub Releases, published by the [release workflow](.github/workflows/release.yml) when a version tag is pushed; [Releasing](docs/RELEASING.md) has the steps. Google Play distribution has ended.
+- Reuse the GitHub release key in the repository secrets and 1Password. Never generate a replacement key to fix a routine signing issue or expose its password; `scripts/setup-release-signing.py` refuses to replace it without `--replace`. `.local/signing` holds the retired Play upload key; keep it, because it is durable private material, not build cache.
+- The example profile is the owner's private reading. It lives in the draft release `example-profile`, never in Git. A locally signed APK does not establish physical-TV readiness.
