@@ -38,17 +38,18 @@ class HardcoverSession(
 ) {
     private val lock = Mutex()
     /**
-     * The access token the latest renewal replaced and its replacement. A request that began with the
-     * replaced token gets the new one, from [latest] before it is sent or from [renew] once rejected.
-     * Written only while holding [lock].
+     * The newest renewed access token and every access token its login replaced in this process. A
+     * request that began with any replaced token gets the newest one, from [latest] before it is sent
+     * or from [renew] once rejected, however many renewals happened since. Renewing a login that
+     * isn't the head, such as a new connection's, starts a new chain. Written only while holding [lock].
      */
-    @Volatile private var renewal: Pair<String, String>? = null
+    @Volatile private var renewals: Renewals? = null
 
     /**
-     * The token to send in place of `token`: the latest renewal's replacement when it replaced
-     * `token`, so the rest of a sync skips a token Hardcover already rejected. Reads memory only.
+     * The token to send in place of `token`: the newest renewal's token when a renewal replaced
+     * `token`, so the rest of a sync skips tokens Hardcover already rejected. Reads memory only.
      */
-    fun latest(token: String): String = renewal?.takeIf { it.first == token }?.second ?: token
+    fun latest(token: String): String = renewals?.takeIf { token in it.replaced }?.head ?: token
 
     /**
      * The saved access token, renewed first once [renewsAt] arrives; `null` without a saved login. When early renewal fails for a reason that may pass, the current token is
@@ -74,7 +75,7 @@ class HardcoverSession(
     suspend fun renew(rejected: String): String? = lock.withLock {
         val (saved, login) = load() ?: return@withLock null
         when {
-            login.accessToken != rejected -> login.accessToken.takeIf { rejected == renewal?.first }
+            login.accessToken != rejected -> login.accessToken.takeIf { renewals?.let { it.head == login.accessToken && rejected in it.replaced } == true }
             login.refreshToken == null -> null
             else -> renew(saved, login)
         }
@@ -95,7 +96,8 @@ class HardcoverSession(
             next.refreshToken?.takeIf { it != login.refreshToken }?.let(::revokeLater)
             return@withContext null
         }
-        renewal = login.accessToken to next.accessToken
+        val chain = renewals?.takeIf { it.head == login.accessToken }?.replaced.orEmpty()
+        renewals = Renewals(next.accessToken, chain + login.accessToken)
         next.accessToken
     }
 
@@ -121,6 +123,9 @@ class HardcoverSession(
      */
     private fun renewsAt(login: HardcoverLogin, expiresAt: Long): Long =
         expiresAt - (login.issuedAt?.let { minOf(RENEW_MARGIN, (expiresAt - it) / 2) } ?: RENEW_MARGIN)
+
+    /** `head`, the saved login's access token, and the access tokens that renewals replaced on the way to it. */
+    private data class Renewals(val head: String, val replaced: Set<String>)
 
     companion object {
         /** The longest an access token renews before it expires: one day of its week. */

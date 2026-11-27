@@ -94,6 +94,22 @@ class HardcoverSessionTest {
         assertEquals(listOf("fixture-refresh-1"), spent)
     }
 
+    @Test fun `a sync's first token maps to the newest one after two renewals`() = runTest {
+        saveLink()
+        assertEquals("fixture-access-2", session.renew("fixture-access-1"))
+        assertEquals("fixture-access-3", session.renew("fixture-access-2"))
+        assertEquals("fixture-access-3", session.latest("fixture-access-1"))
+        assertEquals("fixture-access-3", session.renew("fixture-access-1"))
+        assertEquals(listOf("fixture-refresh-1", "fixture-refresh-2"), spent)
+    }
+
+    @Test fun `a new connection's login doesn't answer for the previous login's tokens`() = runTest {
+        saveLink()
+        assertEquals("fixture-access-2", session.renew("fixture-access-1"))
+        vault.values[Source.HARDCOVER] = HardcoverLogin("fixture-new-access", "fixture-new-refresh", time + 7 * day).encoded()
+        assertNull(session.renew("fixture-access-1"))
+    }
+
     @Test fun `a token from another login is never answered with the saved one`() = runTest {
         saveLink()
         assertNull("A new connection's rejected token must not fall back to the saved account", session.renew("fixture-new-account"))
