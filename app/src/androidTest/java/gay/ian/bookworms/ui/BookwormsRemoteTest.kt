@@ -370,6 +370,27 @@ class BookwormsRemoteTest {
         compose.onNodeWithText("Books shown").assertIsDisplayed()
     }
 
+    @Test fun switchingYearsEntersTheNewYearsShelfAtItsFirstBook() {
+        launch()
+        compose.onNodeWithContentDescription("Year in Review").remoteSelect()
+        compose.onNodeWithText("2026 in books").assertIsDisplayed()
+        // The sample library's 2026 shelf starts with Small Wonders; one reread also finished in 2025.
+        compose.onNodeWithContentDescription("Small Wonders, Jamie Brook. Open details").performSemanticsAction(SemanticsActions.RequestFocus)
+        compose.onNodeWithContentDescription("Small Wonders, Jamie Brook. Open details").assertIsFocused()
+        repeat(3) { press { pressDPadRight() } }
+        assertNotEquals("Small Wonders, Jamie Brook. Open details", focusedCover())
+        compose.onNodeWithContentDescription("Year: 2026").remoteSelect()
+        compose.onNode(hasText("2026 ✓") and isFocused()).assertExists()
+        press { pressDPadDown() }
+        press { pressDPadCenter() }
+        compose.onNodeWithText("2025 in books").assertIsDisplayed()
+        press { pressDPadDown() }
+        val first = "The Last Lightkeeper, Sam River. Open details"
+        awaitFocus(first)
+        compose.onNodeWithContentDescription(first).assertIsDisplayed()
+        compose.onNode(hasText("The Last Lightkeeper") and !hasContentDescription(first)).assertIsDisplayed()
+    }
+
     @Test fun yearInReviewSummarizesTheYearAndOpensDetails() {
         launch()
         compose.onNodeWithContentDescription("Year in Review").remoteSelect()
@@ -506,7 +527,18 @@ class BookwormsRemoteTest {
         compose.onNodeWithText("Start ambient mode").assertIsDisplayed()
     }
 
-    @Test fun enablingAScreenReaderEndsDisplayAndBlocksAutomaticPresentation() {
+    @Test fun ambientKeepsTheScreenOnWithAnimationsOff() {
+        compose.setContent {
+            CompositionLocalProvider(LocalAccessibilityPreferences provides AccessibilityPreferences(talkBack = false, animations = false)) { BookwormsApp(repository, artwork) }
+        }
+        compose.waitUntil { compose.onAllNodesWithContentDescription(firstBook).fetchSemanticsNodes().isNotEmpty() }
+        startAmbient()
+        compose.runOnIdle { assertEquals(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON, compose.activity.window.attributes.flags and WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
+        press { pressBack() }
+        compose.runOnIdle { assertEquals(0, compose.activity.window.attributes.flags and WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
+    }
+
+    @Test fun enablingAScreenReaderEndsDisplayAndRefusesToStartWhileTalkBackIsOn() {
         val accessibility = mutableStateOf(AccessibilityPreferences(talkBack = false, animations = true))
         compose.setContent {
             CompositionLocalProvider(LocalAccessibilityPreferences provides accessibility.value) { BookwormsApp(repository, artwork) }
@@ -776,7 +808,7 @@ class BookwormsRemoteTest {
     }
 
     @Test fun firstLaunchWithoutSourcesOffersWelcomePopupAndSupportsChoiceNavigation() {
-        repository.state.value = repository.state.value.let { it.copy(preferences = it.preferences.copy(welcomeCompleted = false, signInOffered = false)) }
+        repository.state.value = repository.state.value.let { it.copy(preferences = it.preferences.copy(welcomeCompleted = false)) }
         val link = object : HardcoverLinkGateway {
             override suspend fun requestCode() = LinkCode("fictional-device-code", "BOOK-WORM", 5)
             override suspend fun poll(deviceCode: String): LinkPoll = awaitCancellation()
@@ -813,7 +845,7 @@ class BookwormsRemoteTest {
     }
 
     @Test fun welcomePopupExploreSampleShowsPreparationAndCompletesWelcome() {
-        repository.state.value = repository.state.value.let { it.copy(preferences = it.preferences.copy(welcomeCompleted = false, signInOffered = false)) }
+        repository.state.value = repository.state.value.let { it.copy(preferences = it.preferences.copy(welcomeCompleted = false)) }
         compose.setContent { BookwormsApp(repository, artwork) }
         compose.waitUntil(5_000) { compose.onAllNodesWithTag("library-welcome").fetchSemanticsNodes().isNotEmpty() }
         press { pressDPadDown() }
@@ -1004,7 +1036,7 @@ private class FixtureRepository : LibraryRepository {
         series = mapOf(SampleLibrary.series.id to SampleLibrary.series),
         sample = true, isLoading = false,
         // Past the first-launch sign-in card, which its own test opens.
-        preferences = Preferences(readerId = reader.id, signInOffered = true),
+        preferences = Preferences(readerId = reader.id, welcomeCompleted = true),
         social = SocialSnapshot(
             ownerId = "7", following = listOf(reader),
             activities = listOf(Activity(91L, reader, SampleLibrary.books.first(), "Finished a book", "2026-09-17", 4.0, 3, Review("The ending is a surprise.", spoiler = true))),
