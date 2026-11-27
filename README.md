@@ -15,7 +15,7 @@ To install on your TV, grab the `.apk` from the [latest release](https://github.
 Help me install Bookworms, an Android TV app, on my Android TV or Google TV from this computer with adb. Before each step I must do at the TV, tell me what to press and wait for me.
 
 1. Check that `adb version` works. If it doesn't, install Android SDK Platform Tools (https://developer.android.com/tools/releases/platform-tools, or my package manager).
-2. Have me turn on Developer options: on Google TV, Settings > System > About, then press Select on "Android TV OS build" seven times. On other TVs, press the Build entry under About.
+2. Have me turn on Developer options: on Google TV, Settings > System > About, then press Select on "Android TV OS build" seven times. On other TVs, press the Build entry under About seven times.
 3. Have me open Developer options (under Settings > System, or Device Preferences) and connect:
    - Android TV 13 or later: turn on Wireless debugging, open it, choose "Pair device with pairing code", and read you the IP address, port, and code. Run `adb pair IP:PORT`, enter the code, then run `adb connect` with the IP address and port shown on the Wireless debugging screen, which differs from the pairing port.
    - Older versions: turn on USB debugging (and Network debugging if listed), find the TV's IP address in its network settings, and run `adb connect IP:5555`. If that's refused, connect a USB cable, run `adb tcpip 5555`, unplug it, and connect again.

@@ -43,7 +43,7 @@ The debug APK is `app/build/outputs/apk/debug/app-debug.apk`. Build the release 
 
 ```sh
 ./gradlew :app:assembleRelease
-python3 scripts/verify-release.py app/build/outputs/apk/release/app-release.apk
+python3 scripts/verify-release.py app/build/outputs/apk/release/app-release-unsigned.apk
 ```
 
 The release build enables code and resource shrinking. Gradle signs it only when the GitHub release key's environment variables are set, as in the release workflow; otherwise, the APK is unsigned. See [releasing](RELEASING.md) for signing and publication.

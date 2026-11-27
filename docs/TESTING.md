@@ -137,7 +137,7 @@ source scripts/android-env.sh
 ANDROID_SERIAL=emulator-5582 ./gradlew :app:generateReleaseBaselineProfile \
   -Pandroid.testInstrumentationRunnerArguments.class=gay.ian.bookworms.baselineprofile.BookwormsBaselineProfile
 ./gradlew :app:assembleRelease
-python3 scripts/verify-release.py app/build/outputs/apk/release/app-release.apk
+python3 scripts/verify-release.py app/build/outputs/apk/release/app-release-unsigned.apk
 ```
 
 The plugin merges every capture left in `baselineprofile/build`, so the clean step keeps rules for removed code out of the generated profile. When the plugin copies the result into `app/src/release/generated/baselineProfiles`, the app build marks every method rule hot (`H`): ART compiles only hot methods ahead of time, and captures mark most methods startup (`S`) or post-startup (`P`) only. The test-only `baselineprofile` module closes the first-launch welcome popup or Hardcover sign-in card with Back; opening it requests an anonymous link code from Hardcover. It captures sample-library startup, remote browsing, details, and opening Compare Shelves and Book Club from the drawer. It also supplies optimized startup and frame-timing benchmarks:

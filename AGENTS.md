@@ -34,7 +34,7 @@ Run commands from this repository root:
 | Lint, JVM tests, and debug APK | `scripts/check.sh` |
 | Instrumentation on an isolated TV emulator | `scripts/test-tv.sh emulator-SERIAL` |
 | Optimized release APK | `./gradlew :app:assembleRelease` after selecting the toolchain |
-| Packaged profile and native-library checks | `python3 scripts/verify-release.py app/build/outputs/apk/release/app-release.apk` |
+| Packaged profile and native-library checks | `python3 scripts/verify-release.py app/build/outputs/apk/release/app-release-unsigned.apk` |
 
 Use the checked-in wrapper and pinned dependency catalog. Build the release APK separately from lint to avoid concurrent release-generation tasks contending for generated files. Follow [Testing](docs/TESTING.md) for Baseline Profile generation and device checks.
 

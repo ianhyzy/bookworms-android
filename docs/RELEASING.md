@@ -1,6 +1,6 @@
 # Releasing
 
-Bookworms for Android TV ships as a signed APK on the repository's [GitHub Releases](https://github.com/ianhyzy/bookworms-android/releases) page. Pushing a version tag runs the [release workflow](../.github/workflows/release.yml), which builds the release APK with the example profile, signs it, checks it, and publishes a release with the APK and the [install prompt](install-prompt.txt) in its notes. Keep the application ID `gay.ian.bookworms` and the signing key stable, so that `adb install -r` updates an installed copy and keeps its data.
+Bookworms for Android TV ships as a signed APK on the repository's [GitHub Releases](https://github.com/ianhyzy/bookworms-android/releases) page. Pushing a version tag runs the [release workflow](../.github/workflows/release.yml), which builds the release APK with the example profile, signs it, checks it, and publishes a release with the APK and notes that link to the README's install prompt. Keep the application ID `gay.ian.bookworms` and the signing key stable, so that `adb install -r` updates an installed copy and keeps its data.
 
 ## One-time signing setup
 
@@ -10,11 +10,11 @@ The owner runs this once on his Mac, signed in to 1Password (`op`) and GitHub (`
 python3 scripts/setup-release-signing.py
 ```
 
-It creates a 4096-bit RSA key in a PKCS12 keystore with a random password, saves the keystore file and password to the 1Password item **Bookworms Android release key** in the Private vault (`--vault` picks another), and sets the repository secrets `BOOKWORMS_RELEASE_KEYSTORE_BASE64` and `BOOKWORMS_RELEASE_KEYSTORE_PASSWORD`. It prints only the certificate's SHA-256 fingerprint. It refuses to run when the item or either secret exists. `--replace` makes a new key and archives the old item, but copies signed with the old key then can't update in place: readers must uninstall, which deletes their saved data.
+It creates a 4096-bit RSA key in a PKCS12 keystore with a random password, saves the keystore file and password to the 1Password item **Bookworms Android release key** in the Private vault (`--vault` picks another), and sets the repository secrets `BOOKWORMS_RELEASE_KEYSTORE_BASE64` and `BOOKWORMS_RELEASE_KEYSTORE_PASSWORD`. It prints only the certificate's SHA-256 fingerprint. It refuses to run when the item or either secret exists. `--replace` makes a new key and archives the old item, but copies signed with the old key then can't update in place: readers must uninstall, which deletes their saved data. If the script stops after saving the item, for example because `gh secret set` failed, run it again with `--replace`; before the first release, that loses nothing.
 
 The key belongs to GitHub releases only. It is separate from the retired Google Play upload key in `.local/signing`, so copies installed from Google Play can't update to a GitHub APK in place.
 
-Gradle signs release builds when `BOOKWORMS_RELEASE_KEYSTORE` (the keystore path) and `BOOKWORMS_RELEASE_KEYSTORE_PASSWORD` are set; otherwise, `./gradlew :app:assembleRelease` makes an unsigned APK.
+Gradle signs release builds when `BOOKWORMS_RELEASE_KEYSTORE` (the keystore path) and `BOOKWORMS_RELEASE_KEYSTORE_PASSWORD` are set; otherwise, `./gradlew :app:assembleRelease` makes an unsigned `app-release-unsigned.apk`.
 
 ## Refresh the example profile
 
@@ -38,6 +38,8 @@ The example profile is the owner's recent reading, shown before sign-in. It is p
 Never publish the draft. Delete the exported folder when the upload finishes. A new profile reaches readers with the next release.
 
 ## Publish a release
+
+Readers can download a release only from a public repository. While the repository is private, the workflow still publishes the release, with a warning, and only collaborators can download it.
 
 1. Choose the version in [the application build](../app/build.gradle.kts): a new `versionName` and a `versionCode` above every earlier release's, because Android refuses to install a lower code over a higher one.
 2. Merge the version change into `main` through a reviewed pull request, after the checks in [Testing](TESTING.md) and the [physical-TV gates](RELEASE_READINESS.md#physical-tv-gates) that the release affects.

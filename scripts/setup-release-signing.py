@@ -44,14 +44,21 @@ def existing_secrets(repo):
 
 
 def item_exists(op, vault):
-    return run([op, 'item', 'get', ITEM, '--vault', vault, '--format', 'json'], check=False).returncode == 0
+    """Whether the key's item exists. Any other failure, such as a declined 1Password prompt or two
+    items with the item's title, stops the script rather than reading as a missing item."""
+    result = run([op, 'item', 'get', ITEM, '--vault', vault, '--format', 'json'], check=False)
+    if result.returncode == 0:
+        return True
+    if "isn't an item" in result.stderr:
+        return False
+    sys.exit(f'op failed:\n{result.stderr.strip()}')
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument('--repo', default='ianhyzy/bookworms-android')
     parser.add_argument('--vault', default='Private', help='1Password vault for the key (default: Private)')
-    parser.add_argument('--op', default='/opt/homebrew/bin/op')
+    parser.add_argument('--op', default='op')
     parser.add_argument('--replace', action='store_true',
                         help='Replace an existing key; installed copies then need a reinstall.')
     args = parser.parse_args(argv)
@@ -97,7 +104,11 @@ def main(argv=None):
 
         encoded = base64.b64encode(keystore.read_bytes()).decode()
         for name, value in ((KEYSTORE_SECRET, encoded), (PASSWORD_SECRET, password)):
-            run(['gh', 'secret', 'set', name, '--repo', args.repo], stdin=value)
+            result = run(['gh', 'secret', 'set', name, '--repo', args.repo], stdin=value, check=False)
+            if result.returncode:
+                # The secrets may now disagree, and the saved item makes a plain rerun refuse.
+                sys.exit(f'gh secret set {name} failed:\n{result.stderr.strip()}\n'
+                         'The key is saved in 1Password. Run this script again with --replace.')
 
     print(f'Saved the release key to 1Password ("{ITEM}" in {args.vault}) and set '
           f'{KEYSTORE_SECRET} and {PASSWORD_SECRET} on {args.repo}.')
