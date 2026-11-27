@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Resolve the JDK, Android SDK, and Gradle home for every repository script.
 
-Paths that are already set are kept. Otherwise the SDK comes from `sdk.dir` in
-`local.properties`, else `.local/sdk`; Gradle uses `.local/gradle`; and the JDK is the first
-installed of Android Studio's bundled JDK and Eclipse Temurin 17.
+The SDK is `sdk.dir` in `local.properties`, which the Android Gradle plugin also prefers, else
+`ANDROID_HOME`, else `.local/sdk`. A `JAVA_HOME` or `GRADLE_USER_HOME` that is already set is
+kept; otherwise Gradle uses `.local/gradle`, and the JDK is the first installed of Android
+Studio's bundled JDK and the newest Eclipse Temurin 17. An empty variable counts as unset.
 
 Run `android_env.py COMMAND...` to run a command from the repository root with these paths, or
 `android_env.py --exports` to print them as POSIX shell exports for `android-env.sh`.
@@ -40,17 +41,19 @@ def _installed_jdk() -> str | None:
     for candidate in JDK_CANDIDATES:
         if Path(candidate).is_dir():
             return candidate
-    temurin = sorted(Path(TEMURIN_17).glob("jdk-17*")) if Path(TEMURIN_17).is_dir() else []
+    # By version numbers, so jdk-17.0.12 is newer than jdk-17.0.9.
+    temurin = sorted(Path(TEMURIN_17).glob("jdk-17*"), key=lambda path: [int(part) for part in re.findall(r"\d+", path.name)]) \
+        if Path(TEMURIN_17).is_dir() else []
     return str(temurin[-1]) if temurin else None
 
 
 def toolchain_env(environ=None, root: Path = ROOT) -> dict[str, str]:
     """Return a copy of `environ` with the toolchain paths filled in and on `PATH`."""
     env = dict(os.environ if environ is None else environ)
-    if "ANDROID_HOME" not in env:
-        env["ANDROID_HOME"] = _local_sdk(root) or str(root / ".local/sdk")
-    env.setdefault("GRADLE_USER_HOME", str(root / ".local/gradle"))
-    if "JAVA_HOME" not in env and (jdk := _installed_jdk()):
+    env["ANDROID_HOME"] = _local_sdk(root) or env.get("ANDROID_HOME") or str(root / ".local/sdk")
+    if not env.get("GRADLE_USER_HOME"):
+        env["GRADLE_USER_HOME"] = str(root / ".local/gradle")
+    if not env.get("JAVA_HOME") and (jdk := _installed_jdk()):
         env["JAVA_HOME"] = jdk
     tools = [str(Path(env["JAVA_HOME"]) / "bin")] if env.get("JAVA_HOME") else []
     tools.append(str(Path(env["ANDROID_HOME"]) / "platform-tools"))
