@@ -57,10 +57,12 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Density
 import androidx.tv.material3.*
 import coil3.compose.AsyncImage
+import gay.ian.bookworms.R
 import gay.ian.bookworms.domain.*
 import java.io.File
 import kotlin.math.roundToInt
@@ -73,15 +75,15 @@ import kotlin.math.roundToInt
 internal fun ShelfScreen(
     state: LibraryState, books: List<Book>, artwork: ArtworkRepository,
     filter: ShelfFilter? = null, entry: Book? = null, onClearFilter: (Book?) -> Unit = {},
-    exampleFailed: Boolean = false, onShowExample: () -> Unit = {}, onConnect: () -> Unit = {},
+    openingExample: Boolean = false, exampleFailed: Boolean = false, onShowExample: () -> Unit = {}, onConnect: () -> Unit = {},
     open: (Book) -> Unit,
 ) {
     if (books.isEmpty()) {
         StatusPanel(state.emptyShelfTitle(filter), state.emptyShelfHint())
         if (filter != null) Button(onClick = { onClearFilter(null) }, modifier = Modifier.testTag("clear-shelf-filter").semantics { contentDescription = "Clear filter: ${filter.name}" }) { Text("Show all books") }
         else if (state.offersExample) {
-            Button(onClick = onShowExample, modifier = Modifier.testTag("view-example-profile")) { Text("View example profile") }
-            if (exampleFailed) FocusableParagraph("The example profile couldn't be opened.")
+            Button(onClick = onShowExample, enabled = !openingExample, modifier = Modifier.testTag("view-example-profile")) { Text(stringResource(R.string.welcome_example_profile)) }
+            if (exampleFailed) FocusableParagraph(stringResource(R.string.example_profile_failed))
         }
         return
     }

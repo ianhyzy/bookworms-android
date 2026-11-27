@@ -131,10 +131,7 @@ data class HardcoverLogin(val accessToken: String, val refreshToken: String? = n
     companion object {
         private val json = Json { ignoreUnknownKeys = true }
 
-        /**
-         * Reads [encoded] output. A saved login that cannot be read, such as the bare token that
-         * builds with token entry saved, must be signed in again.
-         */
+        /** Reads [encoded] output. A saved login that isn't this JSON form must be signed in again. */
         fun decode(saved: String): HardcoverLogin =
             runCatching { json.decodeFromString<HardcoverLogin>(saved) }.getOrElse {
                 throw SourceFailure(SourceFailure.Kind.AUTHENTICATION, SourceFailure.REJECTED_HARDCOVER_LOGIN)

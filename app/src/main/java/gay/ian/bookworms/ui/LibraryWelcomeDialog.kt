@@ -48,6 +48,7 @@ internal fun LibraryWelcomeDialog(
     val state by model.library.collectAsStateWithLifecycle()
     val openingExample by model.openingExample.collectAsStateWithLifecycle()
     val exampleFailed by model.exampleFailed.collectAsStateWithLifecycle()
+    val failed = exampleFailed == ExampleEntry.WELCOME
     // Set from View example profile until its read ends: the empty shelf counts as ready meanwhile.
     var awaitingExample by remember { mutableStateOf(false) }
 
@@ -65,9 +66,9 @@ internal fun LibraryWelcomeDialog(
     }
 
     LaunchedEffect(awaitingExample, openingExample) {
-        if (awaitingExample && !openingExample) {
+        if (awaitingExample && openingExample == null) {
             awaitingExample = false
-            if (model.exampleFailed.value) stage = WelcomeStage.CHOICES
+            if (model.exampleFailed.value == ExampleEntry.WELCOME) stage = WelcomeStage.CHOICES
         }
     }
     // When in PREPARATION, watch for library and artwork readiness to finish automatically.
@@ -96,10 +97,10 @@ internal fun LibraryWelcomeDialog(
                             connectFocus = connectFocus,
                             exampleFocus = exampleFocus,
                             offersExample = state.offersExample,
-                            exampleFailed = exampleFailed,
+                            exampleFailed = failed,
                             onConnect = { stage = WelcomeStage.CONNECTION },
                             onShowExample = {
-                                model.showExample()
+                                model.showExample(ExampleEntry.WELCOME)
                                 awaitingExample = true
                                 stage = WelcomeStage.PREPARATION
                             },

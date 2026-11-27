@@ -27,7 +27,7 @@ class BookwormsInitializationTest {
     @Test fun failedOpeningPreservesDataAndDismissedNoticeStillAllowsRetry() = runTest {
         val repository = OpeningRepository()
         val saved = repository.state.value
-        val model = BookwormsViewModel(repository)
+        val model = BookwormsViewModel(repository, FictionalHardcoverLink)
         runCurrent()
         assertTrue(model.initializationFailed.value)
         assertEquals(saved, model.library.value)
@@ -62,7 +62,7 @@ class BookwormsInitializationTest {
 
     @Test fun successfulOpeningClearsRetryStateEvenWhenNetworkRefreshFails() = runTest {
         val repository = OpeningRepository()
-        val model = BookwormsViewModel(repository)
+        val model = BookwormsViewModel(repository, FictionalHardcoverLink)
         runCurrent()
         assertTrue(model.initializationFailed.value)
         repository.failure = null

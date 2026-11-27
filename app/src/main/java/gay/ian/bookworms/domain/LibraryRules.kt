@@ -227,7 +227,7 @@ private val DIGITS = Regex("\\d+")
 /**
  * What each view shows, prepared from one library state: the browsing views, ambient mode, and the
  * screensaver read these, and artwork preparation downloads their covers. A view's collection is
- * empty unless the view is in [LibraryState.activeViews].
+ * empty unless the view is in [LibraryState.preparedViews].
  */
 data class DisplayCollections(
     val shelf: List<Book> = emptyList(),
@@ -276,11 +276,11 @@ fun currentDate(epochMillis: Long = System.currentTimeMillis()): LocalDate = Ins
 
 /**
  * Sorts, compares, and intersects the snapshot for display; call off the main thread. Only views in
- * [LibraryState.activeViews] get their collections. `today` chooses the on-this-day books.
+ * [LibraryState.preparedViews] get their collections. `today` chooses the on-this-day books.
  * `shelfFilter` applies before the shelf's sort and limit.
  */
 fun LibraryState.displayCollections(today: LocalDate, shelfFilter: ShelfFilter? = null): DisplayCollections {
-    val views = activeViews
+    val views = preparedViews
     val own = social?.ownBooks.orEmpty()
     val theirs = social?.readerBooks?.get(preferences.readerId).orEmpty()
     val compares = Destination.COMPARISON in views

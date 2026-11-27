@@ -42,7 +42,7 @@ internal class PrivateLibraryReview(
             CompositionLocalProvider(
                 LocalAccessibilityPreferences provides AccessibilityPreferences(talkBack = false, animations = false),
                 LocalDensity provides Density(density.density, fontScale.floatValue),
-            ) { BookwormsApp(repository, artwork) }
+            ) { BookwormsApp(repository, artwork, FictionalHardcoverLink) }
         }
         val first = LibraryRules.select(fixture.books, repository.state.value.preferences).firstOrNull()
         awaitShelf(first)

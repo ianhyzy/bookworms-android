@@ -25,7 +25,7 @@ class LibraryStateTest {
         val choice = Preferences(enabledViews = setOf(Destination.FOLLOWING), ambientViews = setOf(Destination.SHARED))
         val example = LibraryState(preferences = choice, example = true)
         assertEquals(EXAMPLE_VIEWS, example.drawerViews)
-        assertEquals(setOf(Destination.SHELF, Destination.YEAR_IN_REVIEW, Destination.SHARED), example.activeViews)
+        assertEquals(setOf(Destination.SHELF, Destination.YEAR_IN_REVIEW, Destination.SHARED), example.preparedViews)
         assertEquals(listOf(Destination.FOLLOWING), example.copy(example = false).drawerViews)
     }
 

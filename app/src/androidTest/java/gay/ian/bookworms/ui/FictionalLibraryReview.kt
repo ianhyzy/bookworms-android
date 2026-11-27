@@ -12,7 +12,6 @@ import androidx.compose.ui.unit.Density
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.UiDevice
 import gay.ian.bookworms.domain.*
-import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.MutableStateFlow
 import java.io.File
 
@@ -33,11 +32,6 @@ internal class FictionalLibraryReview(
         override suspend fun invalidate(source: Source) = Unit
     }
     private val fontScale = mutableFloatStateOf(1f)
-    /** A fictional device-link service that never approves its code, so the sign-in card stays on it. */
-    private val link = object : HardcoverLinkGateway {
-        override suspend fun requestCode() = LinkCode("fictional-device-code", "BOOK-WORM", 5)
-        override suspend fun poll(deviceCode: String): LinkPoll = awaitCancellation()
-    }
 
     fun capture() {
         startCaptures(InstrumentationRegistry.getArguments().getString("uiReviewRunId"), "Bookworms fictional fixture review")
@@ -50,7 +44,7 @@ internal class FictionalLibraryReview(
                 LocalAccessibilityPreferences provides AccessibilityPreferences(talkBack = false, animations = false),
                 LocalDensity provides Density(density.density, fontScale.floatValue),
             ) {
-                BookwormsApp(repository, artwork, link)
+                BookwormsApp(repository, artwork, FictionalHardcoverLink)
             }
         }
         compose.waitUntil { compose.onAllNodesWithContentDescription(FIRST_BOOK).fetchSemanticsNodes().isNotEmpty() }
@@ -118,6 +112,7 @@ internal class FictionalLibraryReview(
         compose.onNodeWithText("Disconnect Hardcover").focus()
         capture("10-settings-sources", hasText("Disconnect Hardcover"))
         // Disconnect acts at once and keeps focus on the account button, which now connects.
+        val connected = repository.state.value.configurations
         compose.onNodeWithText("Disconnect Hardcover").remoteSelect()
         compose.waitUntil(5_000) { compose.onAllNodes(hasText("Connect Hardcover") and isFocused()).fetchSemanticsNodes().isNotEmpty() }
         capture("41-sources-after-disconnect", hasText("Connect Hardcover") and isFocused())
@@ -125,7 +120,7 @@ internal class FictionalLibraryReview(
         compose.waitUntil(5_000) { compose.onAllNodesWithText("BOOK-WORM").fetchSemanticsNodes().isNotEmpty() }
         capture("40-hardcover-link", hasText("BOOK-WORM"))
         closeSignIn()
-        compose.runOnIdle { repository.state.value = repository.state.value.copy(configurations = listOf(CONNECTED)) }
+        compose.runOnIdle { repository.state.value = repository.state.value.copy(configurations = connected) }
         settingsTab("Shelf")
         capture("14-settings-shelf", hasText("Books shown"))
         settingsTab("Views")
@@ -287,6 +282,7 @@ internal class FictionalLibraryReview(
 
     private fun captureLargeTextScreens() {
         val previousPreferences = repository.state.value.preferences
+        val previousConfigurations = repository.state.value.configurations
         val previousScale = fontScale.floatValue
         try {
             // No source, so Settings → Sources offers Connect Hardcover.
@@ -321,7 +317,7 @@ internal class FictionalLibraryReview(
             // Scaling is local to this composition; no persistent device setting is changed.
             compose.runOnIdle {
                 fontScale.floatValue = previousScale
-                repository.state.value = repository.state.value.copy(preferences = previousPreferences, configurations = listOf(CONNECTED))
+                repository.state.value = repository.state.value.copy(preferences = previousPreferences, configurations = previousConfigurations)
             }
             compose.waitForIdle()
         }

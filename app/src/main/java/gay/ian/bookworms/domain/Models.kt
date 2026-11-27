@@ -213,7 +213,10 @@ data class Preferences(
     /** The drawer's views in drawer order; the first is where the app opens and Back returns. */
     val drawerViews: List<Destination> get() = Destination.entries.filter { it in enabledViews }
 
-    /** Views whose data and artwork are prepared: those in the drawer or in ambient mode. */
+    /**
+     * The views the reader saved for the drawer and ambient mode. Social syncs fetch data for these;
+     * the example profile, which never syncs, doesn't change them.
+     */
     val activeViews: Set<Destination> get() = enabledViews + ambientDestinations
 }
 
@@ -456,8 +459,11 @@ data class LibraryState(
      */
     val drawerViews: List<Destination> get() = if (example) EXAMPLE_VIEWS else preferences.drawerViews
 
-    /** Views whose data and artwork are prepared: those in the drawer or in ambient mode. */
-    val activeViews: Set<Destination> get() = drawerViews.toSet() + preferences.ambientDestinations
+    /**
+     * Views whose collections and artwork are prepared: the drawer shown now, which is the example's
+     * while it shows, and ambient mode.
+     */
+    val preparedViews: Set<Destination> get() = drawerViews.toSet() + preferences.ambientDestinations
 
     private val hardcover: SourceConfiguration? get() = configurations.firstOrNull { it.source == Source.HARDCOVER && it.enabled }
 

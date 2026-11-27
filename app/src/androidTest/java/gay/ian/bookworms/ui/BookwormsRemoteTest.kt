@@ -20,7 +20,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.By
 import androidx.test.uiautomator.UiDevice
 import gay.ian.bookworms.domain.*
-import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -42,18 +42,13 @@ class BookwormsRemoteTest {
         override suspend fun invalidate(source: Source) = Unit
     }
 
-    /** A fictional device-link service that never approves its code, so the sign-in card stays on it. */
-    private val link = object : HardcoverLinkGateway {
-        override suspend fun requestCode() = LinkCode("fictional-device-code", "BOOK-WORM", 5)
-        override suspend fun poll(deviceCode: String): LinkPoll = awaitCancellation()
-    }
 
     /** Shows the app and waits until `ready` appears, by default the first book's cover. */
     private fun launch(fontScale: Float? = null, ready: SemanticsMatcher = hasContentDescription(firstBook)) {
         compose.setContent {
             val density = LocalDensity.current
             CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale ?: density.fontScale)) {
-                BookwormsApp(repository, artwork, link)
+                BookwormsApp(repository, artwork, FictionalHardcoverLink)
             }
         }
         compose.waitUntil { compose.onAllNodes(ready).fetchSemanticsNodes().isNotEmpty() }
@@ -272,6 +267,22 @@ class BookwormsRemoteTest {
         assertEquals(refreshes, repository.refreshes)
     }
 
+    @Test fun ambientFeedFollowsTheSpoilerSetting() {
+        val read = SampleLibrary.books.first { it.isRead }
+        repository.state.value = repository.state.value.let { state ->
+            state.copy(preferences = state.preferences.copy(ambientViews = setOf(Destination.FOLLOWING), spoilersForRead = true),
+                social = state.social?.let { social -> social.copy(activities = social.activities.map { it.copy(book = read) }) })
+        }
+        launch()
+        startAmbient()
+        compose.onNodeWithText("The ending is a surprise.").assertIsDisplayed()
+        press { pressBack() }
+        compose.runOnIdle { repository.state.value = repository.state.value.let { it.copy(preferences = it.preferences.copy(spoilersForRead = false)) } }
+        compose.onNodeWithText("Start ambient mode").remoteSelect()
+        compose.onNodeWithText("The ending is a surprise.").assertDoesNotExist()
+        compose.onNodeWithText("Review contains spoilers").assertIsDisplayed()
+    }
+
     @Test fun spoilerReviewsRequireExplicitReveal() {
         launch()
         compose.onNodeWithContentDescription("Feed").remoteSelect()
@@ -293,7 +304,6 @@ class BookwormsRemoteTest {
         compose.waitUntil(5_000) { compose.onAllNodesWithText("BOOK-WORM").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithContentDescription("QR code that opens hardcover.app/link").assertIsDisplayed()
         reachFocusWithDpad(hasText("New code")).assertIsDisplayed()
-        // The link code is the only way to sign in.
         compose.onNodeWithText("Use an access token instead").assertDoesNotExist()
         press { pressBack() }
         compose.onNodeWithText("Sign in to Hardcover").assertDoesNotExist()
@@ -311,7 +321,7 @@ class BookwormsRemoteTest {
 
     @Test fun detailsAndDestinationSurviveSavedStateRestoration() {
         val restoration = StateRestorationTester(compose)
-        restoration.setContent { BookwormsApp(repository, artwork) }
+        restoration.setContent { BookwormsApp(repository, artwork, FictionalHardcoverLink) }
         compose.waitUntil { compose.onAllNodesWithContentDescription(firstBook).fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithContentDescription(firstBook).remoteSelect()
         restoration.emulateSavedInstanceStateRestore()
@@ -539,7 +549,7 @@ class BookwormsRemoteTest {
 
     @Test fun ambientKeepsTheScreenOnWithAnimationsOff() {
         compose.setContent {
-            CompositionLocalProvider(LocalAccessibilityPreferences provides AccessibilityPreferences(talkBack = false, animations = false)) { BookwormsApp(repository, artwork) }
+            CompositionLocalProvider(LocalAccessibilityPreferences provides AccessibilityPreferences(talkBack = false, animations = false)) { BookwormsApp(repository, artwork, FictionalHardcoverLink) }
         }
         compose.waitUntil { compose.onAllNodesWithContentDescription(firstBook).fetchSemanticsNodes().isNotEmpty() }
         startAmbient()
@@ -551,7 +561,7 @@ class BookwormsRemoteTest {
     @Test fun enablingAScreenReaderEndsDisplayAndRefusesToStartWhileTalkBackIsOn() {
         val accessibility = mutableStateOf(AccessibilityPreferences(talkBack = false, animations = true))
         compose.setContent {
-            CompositionLocalProvider(LocalAccessibilityPreferences provides accessibility.value) { BookwormsApp(repository, artwork) }
+            CompositionLocalProvider(LocalAccessibilityPreferences provides accessibility.value) { BookwormsApp(repository, artwork, FictionalHardcoverLink) }
         }
         compose.waitUntil { compose.onAllNodesWithContentDescription(firstBook).fetchSemanticsNodes().isNotEmpty() }
         startAmbient()
@@ -909,8 +919,8 @@ class BookwormsRemoteTest {
     }
 
     @Test fun firstLaunchWithoutSourcesOffersWelcomePopupAndSupportsChoiceNavigation() {
-        repository.state.value = repository.state.value.let { it.copy(offersExample = true, preferences = it.preferences.copy(welcomeCompleted = false)) }
-        compose.setContent { BookwormsApp(repository, artwork, link) }
+        repository.state.value = repository.state.value.let { it.copy(books = emptyList(), offersExample = true, preferences = it.preferences.copy(welcomeCompleted = false)) }
+        compose.setContent { BookwormsApp(repository, artwork, FictionalHardcoverLink) }
         compose.waitUntil(5_000) { compose.onAllNodesWithTag("library-welcome").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithTag("welcome-connect-hardcover").assertIsFocused()
         press { pressDPadLeft() }
@@ -937,13 +947,13 @@ class BookwormsRemoteTest {
         press { pressBack() }
         compose.onNodeWithTag("library-welcome").assertDoesNotExist()
         assertFalse(repository.state.value.preferences.welcomeCompleted)
-        // Back from the choices lands on the shelf's first cover, never in the drawer.
-        compose.waitUntil(5_000) { compose.onAllNodes(hasContentDescription(currentRead) and isFocused()).fetchSemanticsNodes().isNotEmpty() }
+        // Back from the choices enters the empty shelf, never the drawer, and Down reaches View example profile.
+        awaitEmptyShelf()
     }
 
     @Test fun welcomeViewExampleProfilePreparesTheExampleShelfAndCompletesWelcome() {
         repository.state.value = repository.state.value.let { it.copy(books = emptyList(), offersExample = true, preferences = it.preferences.copy(welcomeCompleted = false)) }
-        compose.setContent { BookwormsApp(repository, artwork) }
+        compose.setContent { BookwormsApp(repository, artwork, FictionalHardcoverLink) }
         compose.waitUntil(5_000) { compose.onAllNodesWithTag("library-welcome").fetchSemanticsNodes().isNotEmpty() }
         press { pressDPadDown() }
         compose.onNodeWithTag("welcome-example-profile").assertIsFocused()
@@ -957,17 +967,54 @@ class BookwormsRemoteTest {
     @Test fun anExampleProfileThatCantBeOpenedReturnsToTheWelcomeChoices() {
         repository.exampleOpens = false
         repository.state.value = repository.state.value.let { it.copy(books = emptyList(), offersExample = true, preferences = it.preferences.copy(welcomeCompleted = false)) }
-        compose.setContent { BookwormsApp(repository, artwork) }
+        compose.setContent { BookwormsApp(repository, artwork, FictionalHardcoverLink) }
         compose.waitUntil(5_000) { compose.onAllNodesWithTag("library-welcome").fetchSemanticsNodes().isNotEmpty() }
         press { pressDPadDown() }
         press { pressDPadCenter() }
         compose.waitUntil(5_000) { compose.onAllNodesWithText("The example profile couldn't be opened.").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithTag("welcome-connect-hardcover").assertIsFocused()
         assertFalse(repository.state.value.preferences.welcomeCompleted)
-        // Back leaves the welcome for the empty shelf, which offers the example again.
+        // Back leaves the welcome for the empty shelf, which offers the example again without the
+        // welcome's failure; its own press says so.
         press { pressBack() }
-        compose.waitUntil(5_000) { compose.onAllNodesWithTag("view-example-profile").fetchSemanticsNodes().isNotEmpty() }
+        awaitEmptyShelf()
         compose.onNodeWithTag("welcome-example-profile").assertDoesNotExist()
+        compose.onNodeWithText("The example profile couldn't be opened.").assertDoesNotExist()
+        press { pressDPadCenter() }
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("The example profile couldn't be opened.").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithTag("view-example-profile").assertIsFocused()
+    }
+
+    @Test fun viewExampleProfileOnTheEmptyShelfWaitsForTheExampleThenEntersItsShelf() {
+        val read = CompletableDeferred<Unit>()
+        repository.exampleRead = read
+        repository.state.value = repository.state.value.copy(books = emptyList(), offersExample = true)
+        compose.setContent { BookwormsApp(repository, artwork, FictionalHardcoverLink) }
+        awaitEmptyShelf()
+        press { pressDPadCenter() }
+        // While the example loads, the button keeps focus and takes no second press.
+        compose.onNodeWithTag("view-example-profile").assertIsFocused().assertIsNotEnabled()
+        read.complete(Unit)
+        // The example's shelf replaces the button, and the press enters it at the first cover.
+        awaitInitialFocus()
+        compose.onNodeWithTag("example-label").assertIsDisplayed()
+    }
+
+    @Test fun connectingFromTheExampleEntersTheAccountsShelf() {
+        val approving = object : HardcoverLinkGateway {
+            override suspend fun requestCode() = LinkCode("fictional-device-code", "BOOK-WORM", 0)
+            override suspend fun poll(deviceCode: String) = LinkPoll.Approved(HardcoverLogin("fictional-access", "fictional-refresh"))
+        }
+        repository.state.value = repository.state.value.copy(example = true, social = null)
+        compose.setContent { BookwormsApp(repository, artwork, approving) }
+        awaitInitialFocus()
+        press { pressDPadDown() }
+        compose.onNodeWithTag("example-connect-hardcover").assertIsFocused()
+        press { pressDPadCenter() }
+        // The connection ends the example and its Connect Hardcover; closing the sign-in enters the account's shelf.
+        compose.waitUntil(5_000) { compose.onAllNodesWithTag("example-label").fetchSemanticsNodes().isEmpty() }
+        compose.onNodeWithTag("example-connect-hardcover").assertDoesNotExist()
+        awaitInitialFocus()
     }
 
     @Test fun theExampleProfileShowsItsViewsAndLabelLocksViewChoicesAndConnectsFromMyShelf() {
@@ -1002,7 +1049,7 @@ class BookwormsRemoteTest {
     @Test fun rejectedHardcoverLoginOffersReconnectAndDisconnectAndDisablesSync() {
         repository.state.value = repository.state.value.copy(
             configurations = listOf(SourceConfiguration(Source.HARDCOVER, "7", username = "fictional-reader", requiresVerification = true)))
-        compose.setContent { BookwormsApp(repository, artwork, link) }
+        compose.setContent { BookwormsApp(repository, artwork, FictionalHardcoverLink) }
         // A rejected login still opens on the first book, with the drawer closed.
         awaitInitialFocus()
         compose.onNodeWithTag("drawer-header").assertDoesNotExist()
@@ -1123,6 +1170,13 @@ class BookwormsRemoteTest {
     }
 
     /** Android grants window focus separately from the first Compose content frame. */
+    /** Waits for focus to enter the empty shelf at its hint, then moves Down to View example profile. */
+    private fun awaitEmptyShelf() {
+        compose.waitUntil(5_000) { compose.onAllNodes(hasText("Connect a source in Settings to explore your books.") and isFocused()).fetchSemanticsNodes().isNotEmpty() }
+        press { pressDPadDown() }
+        compose.onNodeWithTag("view-example-profile").assertIsFocused()
+    }
+
     private fun awaitInitialFocus() = compose.waitUntil(timeoutMillis = 5_000) {
         runCatching { compose.onNodeWithContentDescription(currentRead).assertIsFocused() }.isSuccess
     }
@@ -1208,7 +1262,10 @@ private class FixtureRepository : LibraryRepository {
     override suspend fun initialize() = Unit
     override suspend fun refresh(manual: Boolean, socialOnly: Boolean) { refreshes++ }
     override suspend fun updatePreferences(preferences: Preferences) { state.value = state.value.copy(preferences = preferences.validated()) }
-    override suspend fun connectHardcover(login: HardcoverLogin) = Unit
+    /** Connects a fictional account, which ends the example as the app's repository does. */
+    override suspend fun connectHardcover(login: HardcoverLogin) {
+        state.value = state.value.copy(example = false, configurations = listOf(SourceConfiguration(Source.HARDCOVER, "7", username = "fictional-reader")))
+    }
     override suspend fun connectCwa(server: String, username: String, password: String) = Unit
     override suspend fun setSourceEnabled(source: Source, enabled: Boolean) = Unit
     override suspend fun disconnect(source: Source) {
@@ -1218,7 +1275,10 @@ private class FixtureRepository : LibraryRepository {
     override suspend fun communityReviews(book: Book) = SampleLibrary.reviews
     /** Whether [showExample] opens a fictional example: the fixture's own books, labeled as the example. */
     var exampleOpens = true
+    /** Holds [showExample]'s read until it completes, when set. */
+    var exampleRead: CompletableDeferred<Unit>? = null
     override suspend fun showExample(): Boolean {
+        exampleRead?.await()
         if (exampleOpens) state.value = state.value.copy(books = SampleLibrary.books, example = true, offersExample = false)
         return exampleOpens
     }

@@ -27,12 +27,14 @@ class BookwormsViewModelTest {
         val onCwa: suspend () -> Unit = {},
         val onLink: suspend () -> Unit = {},
         val onRefresh: suspend () -> Unit = {},
+        val onShowExample: suspend Repository.() -> Boolean = { false },
     ) : LibraryRepository {
         override val state = MutableStateFlow(LibraryState(isLoading = false))
         override suspend fun initialize() = Unit
         override suspend fun refresh(manual: Boolean, socialOnly: Boolean) = onRefresh()
         override suspend fun updatePreferences(preferences: Preferences) = Unit
         override suspend fun connectHardcover(login: HardcoverLogin) = onLink()
+        override suspend fun showExample() = onShowExample()
         override suspend fun connectCwa(server: String, username: String, password: String) = onCwa()
         override suspend fun setSourceEnabled(source: Source, enabled: Boolean) = Unit
         override suspend fun disconnect(source: Source) = Unit
@@ -61,7 +63,7 @@ class BookwormsViewModelTest {
     }
 
     @Test fun anAutomaticSyncNeverOpensADialogButSyncNowReportsItsOwnFailure() = runTest(dispatcher) {
-        val model = BookwormsViewModel(Repository(onRefresh = { throw SourceFailure(SourceFailure.Kind.NETWORK, "Fixture source is offline.") }))
+        val model = BookwormsViewModel(Repository(onRefresh = { throw SourceFailure(SourceFailure.Kind.NETWORK, "Fixture source is offline.") }), FictionalHardcoverLink)
         model.foreground()
         advanceUntilIdle()
         assertNull(model.notice.value)
@@ -97,5 +99,42 @@ class BookwormsViewModelTest {
         assertNull(model.link.value)
         assertFalse(model.busy.value)
         assertTrue(completed)
+    }
+
+    @Test fun endingTheExampleForgetsTheYearAndShelfFilterChosenOnIt() = runTest(dispatcher) {
+        val repository = Repository()
+        repository.state.value = LibraryState(isLoading = false, example = true, books = SampleLibrary.books)
+        val model = BookwormsViewModel(repository, FictionalHardcoverLink)
+        model.selectReviewYear(2024)
+        model.filterShelf(ShelfFilter.Author(SampleLibrary.books.first().author), SampleLibrary.books.first() to Destination.YEAR_IN_REVIEW)
+        advanceUntilIdle()
+        repository.state.value = LibraryState(isLoading = false, books = SampleLibrary.books)
+        advanceUntilIdle()
+        assertNull(model.reviewYear.value)
+        assertNull(model.shelfFilter.value)
+        assertNull(model.filterOrigin.value)
+    }
+
+    @Test fun onlyTheScreenWhoseExampleCouldntOpenSaysSo() = runTest(dispatcher) {
+        val model = BookwormsViewModel(Repository(), FictionalHardcoverLink)
+        model.showExample(ExampleEntry.SHELF)
+        assertEquals(ExampleEntry.SHELF, model.openingExample.value)
+        advanceUntilIdle()
+        assertNull(model.openingExample.value)
+        assertEquals(ExampleEntry.SHELF, model.exampleFailed.value)
+        model.showExample(ExampleEntry.WELCOME)
+        assertNull(model.exampleFailed.value)
+        advanceUntilIdle()
+        assertEquals(ExampleEntry.WELCOME, model.exampleFailed.value)
+    }
+
+    @Test fun aConnectionThatWinsDuringTheExampleReadIsNotAFailure() = runTest(dispatcher) {
+        val model = BookwormsViewModel(Repository(onShowExample = {
+            state.value = LibraryState(isLoading = false, books = SampleLibrary.books)
+            false
+        }), FictionalHardcoverLink)
+        model.showExample(ExampleEntry.WELCOME)
+        advanceUntilIdle()
+        assertNull(model.exampleFailed.value)
     }
 }

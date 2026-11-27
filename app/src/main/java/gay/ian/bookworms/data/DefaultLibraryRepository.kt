@@ -643,7 +643,12 @@ class DefaultLibraryRepository(
         val snapshots = rows.mapNotNull { it.snapshot?.let { encoded -> json.decodeFromString<SourceSnapshot>(encoded) } }
         val active = snapshots.filter { snapshot -> configs.any { it.source == snapshot.source && it.enabled && it.accountId == snapshot.accountId } }
         // A saved source ends the example profile, whose books must never mix with a real library.
-        if (configs.isNotEmpty()) shownExample = null
+        // The year and shelf filter chosen meanwhile can name its books, so they go with it, as on tvOS.
+        if (configs.isNotEmpty() && shownExample != null) {
+            shownExample = null
+            reviewYear = null
+            shelfFilter = null
+        }
         val example = shownExample
         val merged = example?.books ?: LibraryRules.merge(active)
         val owner = configs.firstOrNull { it.source == Source.HARDCOVER && it.enabled }?.accountId
@@ -704,7 +709,7 @@ class DefaultLibraryRepository(
                 addAll((years.firstOrNull { it.year == reviewYear } ?: years.firstOrNull())?.shelf.orEmpty())
                 if (Destination.YEAR_IN_REVIEW in preferences.ambientDestinations) addAll(years.firstOrNull()?.shelf.orEmpty())
                 // Feed reads the social snapshot directly: its 20 newest events, each with a book.
-                if (Destination.FOLLOWING in snapshot.activeViews) addAll(social?.activities.orEmpty().mapNotNull { it.book })
+                if (Destination.FOLLOWING in snapshot.preparedViews) addAll(social?.activities.orEmpty().mapNotNull { it.book })
             }
             // Photos for the readers the views name: the selected reader first, then each pick's first fans, feed authors, and other follows.
             val reader = preferences.readerId
