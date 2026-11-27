@@ -55,7 +55,7 @@ Check the existing Play Console application before making changes. Local prepara
 - Validate the final signed App Bundle and inspect actual Play errors. Keep R8 mapping information; supply matching native symbols when available. A missing third-party native symbol file is separate from a bundle rejection.
 - Review the [listing draft](store/LISTING.md) and [store assets](store/ASSETS.md). Capture unaltered screenshots from the candidate with fictional or authorized content, and confirm artwork and source-service distribution rights.
 - Add this Android app to the [published privacy policy](https://ian.gay/bookworms-privacy-policy/), which covers only the Apple TV, iPhone, and Mac apps, before the next Play release or listing update. Describe Android Keystore credential storage and the absence of iCloud. Verify the policy and support URLs, and complete Data safety declarations from the real data flows in [privacy](PRIVACY.md), including source credentials.
-- Provide authorized read-only reviewer access and instructions for features requiring an account. Sample mode alone does not verify social-source integration.
+- Provide authorized read-only reviewer access and instructions for features requiring an account. The example profile alone does not verify social-source integration.
 - Verify install and update through the TV's Google Play account using the tester opt-in flow. A local ADB install does not establish Play availability, distribution signing compatibility, or store acceptance.
 
 ## Record and retain evidence

@@ -50,6 +50,10 @@ The release build enables code and resource shrinking. This project does not con
 
 Follow [testing](TESTING.md) for the emulator matrix, real D-pad events, screen captures, Baseline Profile generation, and performance measurement. Profiles under `app/src/release/generated/baselineProfiles` are checked-in build inputs; regenerate them after material navigation or rendering changes. A successful build does not establish functional or physical-TV verification.
 
+## Example profile
+
+The owner's example profile is his real reading history, so it stays out of Git: `.gitignore` lists the repository-root `ExampleProfile/` folder. The app build copies `ExampleProfile/*.json` into the APK's assets under `ExampleProfile/` whenever the folder exists, and a build without `ExampleProfile/library-v1.json` doesn't offer **View example profile**. For a local build, export it with the Apple TV repository's script, `python3 -I scripts/export-example-profile.py --out ExampleProfile` in `tvos`, and copy that folder's `library-v1.json` and `cover-choices-v1.json` into this repository's `ExampleProfile/`. Android reads only those two files. Tests never read it; they use fictional profiles. Keep screenshots of it under the ignored `.local/`.
+
 ## Stable identifiers
 
 | Purpose | Identifier |
