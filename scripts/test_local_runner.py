@@ -107,6 +107,18 @@ class ToolchainTests(unittest.TestCase):
                 self.assertEqual(str(Path(temporary) / "jdk-17.0.12+7"), android_env._installed_jdk())
 
 
+class CleanupTests(unittest.TestCase):
+    def test_a_removal_failure_retries_only_on_windows(self) -> None:
+        for platform, attempts in [("darwin", 1), ("win32", 10)]:
+            with self.subTest(platform=platform), tempfile.TemporaryDirectory() as temporary, \
+                    patch.object(runner.sys, "platform", platform), patch.object(runner, "win_extended_path", lambda path: path), \
+                    patch.object(runner.shutil, "rmtree", side_effect=OSError("locked")) as rmtree, patch.object(runner.time, "sleep") as sleep:
+                with self.assertRaises(OSError):
+                    runner.remove_generated(Path(temporary))
+                self.assertEqual(attempts, rmtree.call_count)
+                self.assertEqual(attempts - 1, sleep.call_count)
+
+
 class MatrixTests(unittest.TestCase):
     def test_full_matrix_and_ui_subset_preserve_config(self) -> None:
         config = matrix()

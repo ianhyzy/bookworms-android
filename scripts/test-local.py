@@ -151,12 +151,15 @@ def remove_generated(path):
     if not path.exists():
         return
     target = win_extended_path(path)
-    for attempt in range(10):
+    # Windows can hold a file briefly after the emulator or Gradle exits, so it retries; elsewhere a
+    # failure is real and reported at once.
+    attempts = 10 if sys.platform == "win32" else 1
+    for attempt in range(attempts):
         try:
             shutil.rmtree(target)
             return
         except OSError:
-            if attempt == 9:
+            if attempt == attempts - 1:
                 raise
             time.sleep(0.5)
 
