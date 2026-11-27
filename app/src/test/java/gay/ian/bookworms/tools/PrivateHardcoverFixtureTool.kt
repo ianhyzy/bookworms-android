@@ -118,7 +118,7 @@ object PrivateHardcoverFixtureTool {
         val warnings = mutableListOf<String>()
         val client = HardcoverClient()
         val owner = client.verify(token)
-        val books = client.library(token)
+        val books = client.library(token, emptyList())
         val preparedAt = System.currentTimeMillis()
         println("Private Hardcover fixture: verified account and loaded ${books.size} library books.")
         // The drawer's photo and name, which the app saves with the account; only the verified account's profile is kept.

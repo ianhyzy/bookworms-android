@@ -119,7 +119,8 @@ class DefaultLibraryRepository(
                         Source.HARDCOVER -> {
                             val reader = hardcover.verify(secret)
                             if (reader.id.toString() != config.accountId) throw AccountMismatch()
-                            hardcover.library(secret).let { it to series(secret, it, old?.takeIf { it.accountId == config.accountId }) }
+                            val kept = old?.takeIf { it.accountId == config.accountId }
+                            hardcover.library(secret, kept?.books.orEmpty()).let { it to series(secret, it, kept) }
                         }
                         Source.CWA -> cwa.library(config.server, config.username, secret) to null
                     }
@@ -377,8 +378,8 @@ class DefaultLibraryRepository(
             try {
                 val reader = hardcover.verify(token)
                 ensureSameAccount(Source.HARDCOVER, reader.id.toString())
-                val books = hardcover.library(token)
                 val previous = mutable.value.snapshots.firstOrNull { it.source == Source.HARDCOVER && it.accountId == reader.id.toString() }
+                val books = hardcover.library(token, previous?.books.orEmpty())
                 install(expected, SourceConfiguration(Source.HARDCOVER, reader.id.toString(), username = reader.username), books, login.encoded(), series(token, books, previous))
                 installed = true
             } finally {

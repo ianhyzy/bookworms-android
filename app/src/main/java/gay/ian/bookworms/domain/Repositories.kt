@@ -69,7 +69,11 @@ interface ArtworkRepository {
 }
 interface HardcoverGateway {
     suspend fun verify(token: String): Reader
-    suspend fun library(token: String): List<Book>
+    /**
+     * The signed-in reader's library. `previous` holds the account's books from its last sync,
+     * whose covers stay unless a sharper copy of a low-quality cover arrives.
+     */
+    suspend fun library(token: String, previous: List<Book>): List<Book>
     /**
      * Readers `ownerId` follows, leaving out readers they blocked and readers whose profile
      * Hardcover withholds; a block-list failure fails the request.

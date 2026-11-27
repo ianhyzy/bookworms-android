@@ -212,6 +212,14 @@ class RepositoryStorageTest {
         assertTrue(repository.state.value.sample)
         assertNull(preferences.preferences.value.readerId)
     }
+    @Test fun syncsPassTheAccountsLastBooksSoTheirCoversStay() = runBlocking {
+        repository.connectHardcover(HardcoverLogin("fixture"))
+        assertEquals(listOf(emptyList<Book>()), source.previousLibraries)
+        time += DefaultLibraryRepository.FRESHNESS
+        repository.refresh()
+        assertEquals(source.books.map { it.id }, source.previousLibraries.last().map { it.id })
+        assertEquals(source.books.map { it.coverUrl }, source.previousLibraries.last().map { it.coverUrl })
+    }
     @Test fun linksTheTvNoLongerKeepsAreRevoked() = runBlocking {
         repository.connectHardcover(HardcoverLogin("fixture-access-1", "fixture-refresh-1", time + 7 * DAY))
         assertTrue(revoked.isEmpty())
@@ -725,9 +733,12 @@ class RepositoryStorageTest {
         override suspend fun verify(token: String) = reader
         /** The token each library request used. */
         val libraryTokens = mutableListOf<String>()
-        override suspend fun library(token: String): List<Book> {
+        /** The previous books each library request passed, whose covers stay. */
+        val previousLibraries = mutableListOf<List<Book>>()
+        override suspend fun library(token: String, previous: List<Book>): List<Book> {
             libraryCalls++
             libraryTokens += token
+            previousLibraries += previous
             beforeLibrary()
             failure?.let { throw it }
             return books

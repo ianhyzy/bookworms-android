@@ -68,13 +68,14 @@ class HardcoverClient(
         return reader(profiles.single().requiredObject())
     }
 
-    override suspend fun library(token: String): List<Book> {
+    override suspend fun library(token: String, previous: List<Book>): List<Book> {
         val owner = verify(token)
+        val saved = previous.associateBy { it.id }
         val books = linkedMapOf<Long, Book>()
         pages(LIBRARY, owner.id, token, maximumPages = 100, language = language) { row ->
             // Status 6 is Hardcover's Ignored shelf: books the reader chose never to see.
             if (row.int("status_id") == 6) return@pages
-            val book = libraryBook(row, language, own = true)
+            val book = libraryBook(row, language, own = true, saved)
             val previous = books[book.id]
             if (previous == null || (book.finishedDate ?: "") > (previous.finishedDate ?: "")) books[book.id] = book
         }
@@ -340,8 +341,12 @@ class HardcoverClient(
                 ratingDistribution = if (row.array("ratings_distribution") == null) emptyList() else distribution.toList(),
                 pageCount = row.int("pages")?.takeIf { it > 0 }, publicationYear = row.int("release_year"), genres = genres)
         }
-        /** `own` marks the signed-in reader's library; only its rows carry Currently Reading status and progress. */
-        private fun libraryBook(row: JsonObject, language: String, own: Boolean = false): Book {
+        /**
+         * `own` marks the signed-in reader's library; only its rows carry Currently Reading status
+         * and progress. `previous` holds the account's books from its last sync, by ID, whose covers
+         * stay unless [coverUrls] finds an upgrade.
+         */
+        private fun libraryBook(row: JsonObject, language: String, own: Boolean = false, previous: Map<Long, Book> = emptyMap()): Book {
             val source = row.requiredObject("book")
             val read = row.array("user_book_reads")?.firstOrNull()?.requiredObject()
             val edition = read?.obj("edition") ?: row.obj("edition")
@@ -352,6 +357,7 @@ class HardcoverClient(
                 edition?.obj("image"), source.obj("image"),
                 others = source.array("editions").orEmpty().mapNotNull { (it as? JsonObject)?.obj("image") },
                 editionInLanguage = edition?.obj("language")?.string("code2")?.equals(language, ignoreCase = true) ?: true,
+                previous = previous[source.requiredLong("id")]?.let { it.coverUrl to it.alternateCoverUrl },
             )
             // Status 2 is Hardcover's Currently Reading shelf.
             val reading = own && row.int("status_id") == 2
@@ -417,18 +423,44 @@ class HardcoverClient(
             }
             return SeriesInfo(id, name, books)
         }
+        /** The reported height, in pixels, below which a saved cover counts as low quality and may be replaced by a sharper one. */
+        internal const val LOW_QUALITY_COVER_HEIGHT = 1000
+
         /**
-         * The preferred cover and a fallback. Candidates are the reader's edition, the book's default
-         * image, and `others`, the book's most-read editions in the TV's language. Portrait shapes beat
-         * other shapes, then height wins; the reader's edition scores as if 20% taller, so it wins
-         * unless another image is clearly sharper, and ties keep it. A reader's edition in another
-         * language is used only when no other image can serve. With no full-size portrait cover, the
-         * largest square image of at least 300 pixels is used, then a small portrait image, rather
-         * than no cover.
+         * The preferred cover and a fallback, as tvOS's `HardcoverClient.coverURLs` chooses them, so
+         * both apps show the same cover.
+         *
+         * `previous` holds the covers the book had in the account's last sync. They stay, so cached
+         * images keep matching even when the reader's edition changes, unless an upgrade applies:
+         * this sync's candidates include the previous preferred cover with a reported height below
+         * [LOW_QUALITY_COVER_HEIGHT], and the new choice reports a height of at least that. A cover
+         * without a reported height is never replaced and never replaces another. Without
+         * `previous`, or without a previous preferred cover, the new choice is used.
          */
-        internal fun coverUrls(edition: JsonObject?, book: JsonObject?, others: List<JsonObject> = emptyList(), editionInLanguage: Boolean = true): Pair<String?, String?> {
+        internal fun coverUrls(
+            edition: JsonObject?, book: JsonObject?, others: List<JsonObject> = emptyList(),
+            editionInLanguage: Boolean = true, previous: Pair<String?, String?>? = null,
+        ): Pair<String?, String?> {
+            val choice = bestCoverUrls(edition, book, others, editionInLanguage)
+            val kept = previous?.first ?: return choice
+            val candidates = listOfNotNull(edition, book) + others
+            fun height(url: String?) = url?.let { wanted -> candidates.filter { safeImage(it) == wanted }.mapNotNull { it.int("height") }.maxOrNull() }
+            val old = height(kept)
+            val new = height(choice.first)
+            return if (old != null && old < LOW_QUALITY_COVER_HEIGHT && new != null && new >= LOW_QUALITY_COVER_HEIGHT) choice else previous
+        }
+
+        /**
+         * The best covers among this sync's candidates: the reader's edition, the book's default
+         * image, and `others`, the book's most-read editions in the TV's language. Portrait shapes
+         * beat other shapes, then height wins; the reader's edition scores as if 20% taller, so it
+         * wins unless another image is clearly sharper, and ties keep it. A reader's edition in
+         * another language is used only when no other image can serve. With no portrait-shaped
+         * cover, the largest square image of at least 300 pixels is used rather than no cover.
+         */
+        private fun bestCoverUrls(edition: JsonObject?, book: JsonObject?, others: List<JsonObject>, editionInLanguage: Boolean): Pair<String?, String?> {
             if (!editionInLanguage && edition != null) {
-                coverUrls(null, book, others).takeIf { it.first != null }?.let { return it }
+                bestCoverUrls(null, book, others, editionInLanguage = true).takeIf { it.first != null }?.let { return it }
             }
             val candidates = (listOfNotNull(edition, book) + others).filter { safeImage(it) != null }.distinctBy { safeImage(it) }
             fun score(image: JsonObject): Double {
@@ -440,12 +472,11 @@ class HardcoverClient(
                 return (if (ratio in 0.5..0.82) 1_000_000.0 else 0.0) + minOf(height * boost, 2400.0) * 100 - abs(ratio - 0.67) * 1000
             }
             val covers = candidates.filter(::isCover)
-            val best = covers.maxByOrNull(::score) ?: candidates.filter { image ->
+            val best = covers.maxByOrNull(::score) ?: return candidates.filter { image ->
                 val width = image.int("width"); val height = image.int("height")
                 width != null && height != null && minOf(width, height) >= 300
-            }.maxByOrNull { it.int("height") ?: 0 } ?: candidates.filter(::isSmallCover).maxByOrNull(::score)
-            val alternate = covers.firstOrNull { safeImage(it) != safeImage(best) }
-            return safeImage(best) to safeImage(alternate)
+            }.maxByOrNull { it.int("height") ?: 0 }.let { safeImage(it) to null }
+            return safeImage(best) to safeImage(covers.firstOrNull { safeImage(it) != safeImage(best) })
         }
 
         /**
@@ -458,14 +489,6 @@ class HardcoverClient(
             val width = image.int("width") ?: return true
             val height = image.int("height") ?: return true
             return minOf(width, height) >= 300 && abs(width.toDouble() / maxOf(1, height) - 1) > 0.03
-        }
-
-        /** A portrait image below [isCover]'s minimum size, used only when no full-size cover exists. */
-        private fun isSmallCover(image: JsonObject): Boolean {
-            if (safeImage(image) == null) return false
-            val width = image.int("width") ?: return true
-            val height = image.int("height") ?: return true
-            return height > 0 && width.toDouble() / height in 0.5..0.82
         }
 
         private fun safeImage(image: JsonObject?) = image?.string("url")?.toHttpUrlOrNull()?.takeIf { it.isSafeHttps() }?.toString()

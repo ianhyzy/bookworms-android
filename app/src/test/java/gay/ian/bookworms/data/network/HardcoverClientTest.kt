@@ -177,7 +177,7 @@ class HardcoverClientTest {
         owner()
         enqueue("{\"user_books\":[${(1..100).joinToString(",") { row(it) }}]}")
         enqueue("{\"user_books\":[${row(101, 9007199254740991L)}]}")
-        val books = client.library(token)
+        val books = client.library(token, emptyList())
         assertEquals(101, books.size)
         assertTrue(books.any { it.id == 9007199254740991L })
         server.takeRequest()
@@ -196,7 +196,7 @@ class HardcoverClientTest {
            "user_book_reads":[{"finished_at":"2026-08-01","edition":{"pages":300,"reading_format":{"format":"Ebook"},"image":{"url":"https://images.test/read.jpg"}}}]},
           {"id":2,"rating":2,"last_read_date":"2024-01-01","book":{"id":42,"title":"A Book"}}
         ]}""")
-        val book = client.library(token).single()
+        val book = client.library(token, emptyList()).single()
         // Hardcover can store a name with repeated spaces, and list a contributor twice.
         assertEquals("Ada Quill, Bo Fenwick", book.author)
         assertEquals(300, book.pageCount)
@@ -212,7 +212,7 @@ class HardcoverClientTest {
           {"id":1,"status_id":1,"book":{"id":42,"title":"Want to Read"}},
           {"id":2,"status_id":6,"last_read_date":"2025-01-01","book":{"id":44,"title":"Ignored"}}
         ]}""")
-        assertEquals(listOf(42L), client.library(token).map { it.id })
+        assertEquals(listOf(42L), client.library(token, emptyList()).map { it.id })
     }
     @Test fun `library keeps every finished read newest first`() = runBlocking {
         owner()
@@ -222,7 +222,7 @@ class HardcoverClientTest {
            "finished_reads":[{"finished_at":"2019-03-04"},{"finished_at":"2026-08-01"},{"finished_at":"2024-12-31T23:00:00Z"}]},
           {"id":2,"status_id":3,"last_read_date":"2025-01-01","book":{"id":43,"title":"Undated reads"},"finished_reads":[]}
         ]}""")
-        val books = client.library(token).associateBy { it.id }
+        val books = client.library(token, emptyList()).associateBy { it.id }
         assertEquals(setOf(42L, 43L), books.keys)
         val reread = books.getValue(42)
         assertEquals(listOf("2026-08-01", "2024-12-31T23:00:00Z", "2019-03-04"), reread.finishedDates)
@@ -253,7 +253,7 @@ class HardcoverClientTest {
         owner()
         enqueue("""{"user_books":[{"id":1,"status_id":3,"book":{"id":42,"title":"Unrated","rating":0,"ratings_count":0}},
           {"id":2,"status_id":3,"book":{"id":43,"title":"Rated","rating":3.6,"ratings_count":12}}]}""")
-        val books = client.library(token).associateBy { it.id }
+        val books = client.library(token, emptyList()).associateBy { it.id }
         assertNull(books.getValue(42).communityRating)
         assertEquals(3.6, books.getValue(43).communityRating!!, 0.0)
     }
@@ -267,7 +267,7 @@ class HardcoverClientTest {
           {"id":2,"status_id":3,"last_read_date":"2026-01-01","book":{"id":43,"title":"Finished"},
            "current_read":[{"started_at":"2026-09-01","progress":10}]}
         ]}""")
-        val books = client.library(token).associateBy { it.id }
+        val books = client.library(token, emptyList()).associateBy { it.id }
         val reading = books.getValue(42)
         assertTrue(reading.isReading)
         assertEquals(0.845, reading.progress!!, 0.0001)
@@ -295,7 +295,7 @@ class HardcoverClientTest {
             {"featured":false,"position":1,"compilation":true,"series":{"id":4,"name":"An Omnibus Trio","primary_books_count":3}},
             {"featured":true,"position":2,"series":{"id":5,"name":"Featured Trio","primary_books_count":3}}]}}
         ]}""")
-        val books = client.library(token).associateBy { it.id }
+        val books = client.library(token, emptyList()).associateBy { it.id }
         assertEquals(listOf(1L to 40, 2L to 3, 3L to null), books.getValue(42).seriesMemberships.map { it.seriesId to it.size })
         // As on tvOS, a primary count of 0 leaves the pair's size unknown rather than falling back to its total.
         assertEquals(2L, SeriesMembership.shortest(books.getValue(42).seriesMemberships)?.seriesId)
@@ -371,22 +371,79 @@ class HardcoverClientTest {
         // Small images lose to full-size covers; images without dimensions stay eligible.
         assertEquals(url("book") to null, HardcoverClient.coverUrls(image("edition", 200, 300), image("book", null, null)))
         assertEquals(url("book") to null, HardcoverClient.coverUrls(image("edition", 1000, 1010), image("book", 600, 900)))
-        // With no full-size cover, a small portrait image is used; square and landscape art is not.
-        assertEquals(url("edition") to null, HardcoverClient.coverUrls(image("edition", 98, 130), null))
-        assertEquals(url("book") to null, HardcoverClient.coverUrls(image("edition", 200, 200), image("book", 291, 475)))
+        // Thumbnails, photos, and small square art are never covers, as on tvOS.
+        assertEquals(null to null, HardcoverClient.coverUrls(image("edition", 98, 130), null))
+        assertEquals(null to null, HardcoverClient.coverUrls(image("edition", 200, 200), image("book", 291, 475)))
         assertEquals(null to null, HardcoverClient.coverUrls(image("edition", 250, 250), image("book", 280, 180)))
+    }
+
+    /** tvOS's `testDetailCoverPrefersLargePortraitToSquareAndThumbnails`, so both apps choose the same cover. */
+    @Test fun `covers match the Apple TV's choice of large portraits over square art and thumbnails`() {
+        val small = image("small", 128, 197)
+        val square = image("audio", 3000, 3000)
+        val portrait = image("print", 978, 1500)
+        assertEquals(url("print"), HardcoverClient.coverUrls(small, square, listOf(portrait)).first)
+        assertEquals("Square art and thumbnails are not covers", null to null, HardcoverClient.coverUrls(null, small))
+        assertNull(HardcoverClient.coverUrls(null, image("author", 200, 202)).first)
+
+        val edition = image("edition", 850, 1300)
+        val sharper = image("default", 1600, 2400)
+        assertEquals("A similar-size edition wins", url("edition") to url("print"), HardcoverClient.coverUrls(edition, portrait))
+        assertEquals("A clearly larger default wins", url("default"), HardcoverClient.coverUrls(edition, sharper).first)
+        assertEquals(url("print") to null, HardcoverClient.coverUrls(null, portrait))
+
+        val otherPrint = image("other-print", 800, 1200)
+        assertEquals("Another edition's portrait cover replaces a square audiobook image", url("other-print"), HardcoverClient.coverUrls(square, null, listOf(otherPrint)).first)
+        assertEquals("The reader's edition wins against a similar cover from another edition", url("edition"), HardcoverClient.coverUrls(edition, null, listOf(otherPrint)).first)
+        assertEquals("A large square image beats no cover", url("audio") to null, HardcoverClient.coverUrls(square, small))
+        assertEquals("An edition in another language loses to a cover in the reader's language", url("other-print"),
+            HardcoverClient.coverUrls(edition, null, listOf(otherPrint), editionInLanguage = false).first)
+        assertEquals("It still beats no cover", url("edition"), HardcoverClient.coverUrls(edition, null, editionInLanguage = false).first)
+    }
+
+    /** tvOS's `testSavedCoversStayUnlessALowQualityCoverHasASharpReplacement`. */
+    @Test fun `saved covers stay unless a low-quality cover has a sharp replacement`() {
+        fun cover(name: String, height: Int? = null) = image(name, height?.let { it * 2 / 3 }, height)
+        val low = cover("low", 600)
+        val sharp = cover("sharp", 1500)
+        val fair = cover("fair", 900)
+        val unsized = cover("unsized")
+        val thumbnail = cover("thumbnail", 197)
+        val saved = url("low") to url("saved")
+        fun choice(images: List<JsonObject>, previous: Pair<String?, String?>?) =
+            HardcoverClient.coverUrls(null, images.first(), images.drop(1), previous = previous)
+
+        assertEquals("A new book takes the new cover", url("sharp"), choice(listOf(sharp), null).first)
+        assertEquals("A book without a saved cover takes the new cover", url("sharp"), choice(listOf(sharp), null to url("saved")).first)
+        assertEquals("A saved cover missing from the sync stays", saved, choice(listOf(sharp), saved))
+        assertEquals("A low-quality cover upgrades to one at least 1000 pixels tall", url("sharp"), choice(listOf(low, sharp), saved).first)
+        assertEquals("A cover under 1000 pixels is no upgrade", url("low"), choice(listOf(low, fair), saved).first)
+        assertEquals("A cover without a reported height is never an upgrade", url("thumbnail"), choice(listOf(thumbnail, unsized), url("thumbnail") to null).first)
+        assertEquals("A saved cover without a reported height is never replaced", url("unsized"), choice(listOf(unsized, sharp), url("unsized") to null).first)
+    }
+
+    @Test fun `a library sync keeps the covers of the account's previous books`() = runBlocking {
+        owner()
+        enqueue("""{"user_books":[
+          {"id":1,"book":{"id":42,"title":"A Book","image":{"url":"https://images.test/sharp.jpg","width":1000,"height":1500}}},
+          {"id":2,"book":{"id":43,"title":"New Book","image":{"url":"https://images.test/new.jpg","width":1000,"height":1500}}}
+        ]}""")
+        val previous = listOf(gay.ian.bookworms.domain.Book(42, "A Book", coverUrl = url("kept"), alternateCoverUrl = url("kept-alternate")))
+        val books = client.library(token, previous).associateBy { it.id }
+        assertEquals(url("kept") to url("kept-alternate"), books.getValue(42).let { it.coverUrl to it.alternateCoverUrl })
+        assertEquals(url("new"), books.getValue(43).coverUrl)
     }
     @Test fun `malformed second page does not return a partial snapshot`() = runBlocking {
         owner()
         enqueue("{\"user_books\":[${(1..100).joinToString(",") { row(it) }}]}")
         enqueue("""{"user_books":[{"id":101,"book":null}]}""")
-        expectFailure(SourceFailure.Kind.INVALID_DATA) { client.library(token) }
+        expectFailure(SourceFailure.Kind.INVALID_DATA) { client.library(token, emptyList()) }
     }
     @Test fun `repeated rows across pages reject inconsistent snapshots`() = runBlocking {
         owner()
         enqueue("{\"user_books\":[${(1..100).joinToString(",") { row(it) }}]}")
         enqueue("{\"user_books\":[${row(1)}]}")
-        expectFailure(SourceFailure.Kind.INVALID_DATA) { client.library(token) }
+        expectFailure(SourceFailure.Kind.INVALID_DATA) { client.library(token, emptyList()) }
     }
     @Test fun `HTTP and GraphQL permission failures remain distinct`() = runBlocking {
         server.enqueue(MockResponse().setResponseCode(401))
