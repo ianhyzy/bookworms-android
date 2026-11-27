@@ -261,32 +261,70 @@ data class SeriesMembership(
     val position: Double? = null,
     /** Whether Hardcover features this series for the book. */
     val featured: Boolean = false,
+    /** Whether the book collects other books of the series, such as an omnibus. */
+    val compilation: Boolean = false,
     /** The series' main books (Hardcover's primary book count, else its total), when known. */
     val size: Int? = null,
 ) {
     companion object {
         /**
-         * The series a book's label names: the one with the fewest main books, an unknown size
-         * last, then a featured one, then by name.
+         * The series a book's label names, by tvOS's `SeriesDesigns.shownSeries` rule, which the
+         * Apple apps share: a compilation, such as an omnibus, last; then the fewest books, with an
+         * unknown or one-book size last; then a featured series; then the lower series ID.
          */
         fun shortest(memberships: List<SeriesMembership>): SeriesMembership? = memberships.minWithOrNull(
-            compareBy<SeriesMembership> { it.size ?: Int.MAX_VALUE }.thenByDescending { it.featured }.thenBy { it.name })
+            compareBy<SeriesMembership> { it.compilation }.thenBy { it.size?.takeIf { size -> size >= 2 } ?: Int.MAX_VALUE }
+                .thenByDescending { it.featured }.thenBy { it.seriesId })
+    }
+}
+
+/**
+ * One book of a series as the series pop-up lists it, with [book], the library's copy, when the
+ * reader has it. The Apple apps list a series the same way (`SeriesEntry`).
+ */
+data class SeriesEntry(val id: Long, val title: String, val position: Double, val releaseYear: Int?, val coverUrl: String?, val book: Book?) {
+    companion object {
+        /**
+         * The books of each series in `ids` in reading order, as tvOS's `SeriesEntry.listings`: a
+         * series with nothing to list has no entry. `infos`, Hardcover's lists from the last sync,
+         * give one main book per whole-number position; the library book with the entry's ID, else
+         * a library book at that position, stands in for it, and library books at other positions,
+         * such as a novella at 2.5, join in order. Without a list, the library's own books in the
+         * series show. `library` holds Hardcover books, whose IDs the lists use.
+         */
+        fun listings(ids: Set<Long>, infos: Map<Long, SeriesInfo>, library: List<Book>): Map<Long, List<SeriesEntry>> {
+            val owned = mutableMapOf<Long, MutableMap<Double, Book>>()
+            for (book in library) for (membership in book.seriesMemberships.distinctBy { it.seriesId }) {
+                val position = membership.position ?: continue
+                if (membership.seriesId in ids) owned.getOrPut(membership.seriesId) { mutableMapOf() }.putIfAbsent(position, book)
+            }
+            val byId = library.associateBy { it.id }
+            return ids.mapNotNull { id ->
+                val mine = owned[id].orEmpty()
+                val listed = infos[id]?.books.orEmpty().map { SeriesEntry(it.id, it.title, it.position, it.releaseYear, it.coverUrl, byId[it.id] ?: mine[it.position]) }
+                val positions = listed.map { it.position }.toSet()
+                val books = listed.mapNotNull { it.book?.id }.toSet()
+                val extra = mine.filter { (position, book) -> position !in positions && book.id !in books }
+                    .map { (position, book) -> SeriesEntry(book.id, book.title, position, book.publicationYear, book.coverUrl, book) }
+                (listed + extra).sortedWith(compareBy<SeriesEntry> { it.position }.thenBy { it.id }).takeIf { it.isNotEmpty() }?.let { id to it }
+            }.toMap()
+        }
     }
 }
 
 /**
  * A book's series as details show them, as on the Apple apps: [membership], the series the label
- * names, among [all] the book's series, with the main books of each that the last sync fetched.
+ * names, among [all] the book's series, with the books each lists ([SeriesEntry.listings]).
  */
-data class ShownSeries(val membership: SeriesMembership, val all: List<SeriesMembership>, val infos: Map<Long, SeriesInfo>) {
+data class ShownSeries(val membership: SeriesMembership, val all: List<SeriesMembership>, val listings: Map<Long, List<SeriesEntry>>) {
     /** Whether `seriesId` lists books to open. */
-    fun opens(seriesId: Long): Boolean = infos[seriesId]?.books.orEmpty().isNotEmpty()
+    fun opens(seriesId: Long): Boolean = listings[seriesId].orEmpty().isNotEmpty()
 
     /**
      * Whether the label opens: the list of the book's series when it has two or more, or its one
      * series' books when that lists two or more. Otherwise the label is text.
      */
-    val opens: Boolean get() = all.size > 1 || infos[membership.seriesId]?.books.orEmpty().size > 1
+    val opens: Boolean get() = all.size > 1 || listings[membership.seriesId].orEmpty().size > 1
 }
 
 /** A Hardcover series and its main books, fetched during sync so details can show it offline. */
@@ -420,7 +458,7 @@ data class LibraryState(
             books.firstOrNull { Source.HARDCOVER in book.sources && Source.HARDCOVER in it.sources && it.id == book.id }?.seriesMemberships.orEmpty()
         }
         val shown = SeriesMembership.shortest(all) ?: return null
-        return ShownSeries(shown, all, all.mapNotNull { series[it.seriesId] }.associateBy { it.id })
+        return ShownSeries(shown, all, SeriesEntry.listings(all.map { it.seriesId }.toSet(), series, books.filter { Source.HARDCOVER in it.sources }))
     }
 }
 

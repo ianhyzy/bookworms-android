@@ -289,7 +289,7 @@ class HardcoverClientTest {
         assertNull(finished.progress); assertNull(finished.startedDate); assertTrue(finished.seriesMemberships.isEmpty())
         server.takeRequest()
         val query = Json.parseToJsonElement(server.takeRequest().body.readUtf8()).jsonObject["query"]!!.jsonPrimitive.content
-        assertTrue(query.contains("current_read: user_book_reads") && query.contains("audio_seconds") && query.contains("book_series { featured position series { id name books_count primary_books_count } }"))
+        assertTrue(query.contains("current_read: user_book_reads") && query.contains("audio_seconds") && query.contains("book_series { featured position compilation series { id name books_count primary_books_count } }"))
         assertFalse(query.contains("mutation"))
     }
     @Test fun `library keeps every series a book belongs to, and details name the shortest`() = runBlocking {
@@ -300,14 +300,15 @@ class HardcoverClientTest {
             {"featured":false,"position":2,"series":{"id":2,"name":"A Fictional Trio","books_count":5,"primary_books_count":3}},
             {"featured":false,"position":1,"series":{"id":3,"name":"A Fictional Pair","books_count":3,"primary_books_count":0}}]}},
           {"id":2,"status_id":3,"book":{"id":43,"title":"Tied","book_series":[
-            {"featured":false,"position":1,"series":{"id":4,"name":"Another Trio","primary_books_count":3}},
+            {"featured":false,"position":1,"compilation":true,"series":{"id":4,"name":"An Omnibus Trio","primary_books_count":3}},
             {"featured":true,"position":2,"series":{"id":5,"name":"Featured Trio","primary_books_count":3}}]}}
         ]}""")
         val books = client.library(token).associateBy { it.id }
-        assertEquals(listOf(1L to 40, 2L to 3, 3L to 3), books.getValue(42).seriesMemberships.map { it.seriesId to it.size })
-        // The pair has no primary count, so its total of 3 ties the trio's 3; neither is featured, so the name decides.
-        assertEquals(3L, SeriesMembership.shortest(books.getValue(42).seriesMemberships)?.seriesId)
+        assertEquals(listOf(1L to 40, 2L to 3, 3L to null), books.getValue(42).seriesMemberships.map { it.seriesId to it.size })
+        // As on tvOS, a primary count of 0 leaves the pair's size unknown rather than falling back to its total.
+        assertEquals(2L, SeriesMembership.shortest(books.getValue(42).seriesMemberships)?.seriesId)
         assertEquals(5L to 2.0, SeriesMembership.shortest(books.getValue(43).seriesMemberships)?.let { it.seriesId to it.position })
+        assertEquals(listOf(true, false), books.getValue(43).seriesMemberships.map { it.compilation })
     }
     @Test fun `another reader's current read is never kept`() = runBlocking {
         enqueue("""{"user_books":[{"id":1,"rating":4,"status_id":2,"book":{"id":42,"title":"A Book"},"current_read":[{"progress":50}]}]}""")

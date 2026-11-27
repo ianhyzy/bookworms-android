@@ -559,8 +559,8 @@ private fun SeriesBrowser(series: ShownSeries, current: Book, state: LibraryStat
     var opened by remember { mutableStateOf<Long?>(null) }
     var lastOpened by remember { mutableStateOf<Long?>(null) }
     val single = series.membership.seriesId.takeIf { series.all.size == 1 }
-    val info = (opened ?: single)?.let(series.infos::get)
-    if (info != null) SeriesPopup(info, current, state, artwork, dismiss = { if (opened != null) opened = null else dismiss() }, open)
+    val shown = (opened ?: single)?.let { id -> series.all.firstOrNull { it.seriesId == id }?.let { it to series.listings[id].orEmpty() } }
+    if (shown != null && shown.second.isNotEmpty()) SeriesPopup(shown.first.name, shown.second, current, state, artwork, dismiss = { if (opened != null) opened = null else dismiss() }, open)
     else SeriesList(series, current, lastOpened ?: series.membership.seriesId, dismiss) { id ->
         lastOpened = id
         opened = id
@@ -587,13 +587,15 @@ private fun SeriesList(series: ShownSeries, current: Book, entry: Long, dismiss:
                 series.all.forEach { membership ->
                     val id = membership.seriesId
                     val text: @Composable () -> Unit = { Text(membership.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis) }
-                    val place: (@Composable () -> Unit)? = seriesPlace(membership)?.let { { Text(it, style = MaterialTheme.typography.bodyMedium, color = caption) } }
-                    if (series.opens(id)) ListItem(selected = false, onClick = { openSeries(id) }, headlineContent = text, supportingContent = place,
+                    val place = seriesPlace(membership)
+                    // The list item colors its own supporting text, which stays legible on the focused row's inverse fill.
+                    if (series.opens(id)) ListItem(selected = false, onClick = { openSeries(id) }, headlineContent = text,
+                        supportingContent = place?.let { { Text(it, style = MaterialTheme.typography.bodyMedium) } },
                         modifier = Modifier.testTag("series-row-$id").focusRequester(focus.getValue(id))
                             .semantics { onClick(label = "Show the books in this series") { openSeries(id); true } })
                     else Column(Modifier.testTag("series-row-$id").talkBackStop().padding(horizontal = 16.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         text()
-                        place?.invoke()
+                        place?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = caption) }
                     }
                 }
             }
@@ -605,21 +607,22 @@ private fun SeriesList(series: ShownSeries, current: Book, entry: Long, dismiss:
 }
 
 /**
- * Every main book in the series on pages of two rows, opened from details. Covers come only from
- * prepared artwork, so opening it makes no request. Books you haven't read are faded; selecting a
- * book you own calls `open`, and other books show their position, year, and title only. Focus
- * starts on the current book, and the pager turns the page as focus crosses its edge.
+ * The series' books ([SeriesEntry.listings]) on pages of two rows, opened from details. Covers come
+ * only from prepared artwork, so opening it makes no request. Books you haven't read are faded;
+ * selecting a book you own calls `open`, and other books show their position, year, and title only.
+ * Focus starts on the current book, and the pager turns the page as focus crosses its edge.
  */
 @Composable
-private fun SeriesPopup(series: SeriesInfo, current: Book, state: LibraryState, artwork: ArtworkRepository, dismiss: () -> Unit, open: (Book) -> Unit) {
+private fun SeriesPopup(name: String, entries: List<SeriesEntry>, current: Book, state: LibraryState, artwork: ArtworkRepository, dismiss: () -> Unit, open: (Book) -> Unit) {
     val density = LocalDensity.current
-    val owned = remember(state.books) { state.books.filter { Source.HARDCOVER in it.sources }.associateBy { it.id } }
     val year = remember { LocalDate.now().year }
-    // Larger text gets fewer, wider columns.
-    val columns = if (density.fontScale > 1.2f) 5 else 7
-    val columnWidth = 84.dp * density.fontScale.coerceIn(1f, 1.4f)
-    val pages = remember(series, columns) { series.books.chunked(columns * 2) }
-    val pager = rememberPagerState(series.books.indexOfFirst { it.id == current.id }.coerceAtLeast(0) / (columns * 2)) { pages.size }
+    // tvOS's six columns, each 1.4 times a cover's width, so "#3 · Out in 2027" fits under its
+    // cover; larger text gets fewer, wider columns.
+    val columns = if (density.fontScale > 1.2f) 5 else 6
+    val columnWidth = 104.dp * density.fontScale.coerceIn(1f, 1.4f)
+    fun isCurrent(entry: SeriesEntry) = entry.id == current.id || entry.book?.id == current.id
+    val pages = remember(entries, columns) { entries.chunked(columns * 2) }
+    val pager = rememberPagerState(entries.indexOfFirst(::isCurrent).coerceAtLeast(0) / (columns * 2)) { pages.size }
     val initialFocus = remember { FocusRequester() }
     var focusPlaced by remember { mutableStateOf(false) }
     Dialog(onDismissRequest = dismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
@@ -628,8 +631,8 @@ private fun SeriesPopup(series: SeriesInfo, current: Book, state: LibraryState, 
             Column(Modifier.background(MaterialTheme.colorScheme.surface, RoundedCornerShape(22.dp)).verticalScroll(rememberScrollState())
                 .padding(horizontal = 30.dp, vertical = 20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Column(Modifier.padding(horizontal = 36.dp)) {
-                    Text(series.name, style = MaterialTheme.typography.headlineSmall, modifier = Modifier.semantics { heading() })
-                    Text("${series.books.count { owned[it.id]?.isFinished == true }} of ${series.books.size} read", style = MaterialTheme.typography.titleMedium, color = caption)
+                    Text(name, style = MaterialTheme.typography.headlineSmall, modifier = Modifier.semantics { heading() })
+                    Text("${entries.count { it.book?.isFinished == true }} of ${entries.size} read", style = MaterialTheme.typography.titleMedium, color = caption)
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, contentDescription = null, tint = if (pager.currentPage > 0) caption else Color.Transparent)
@@ -639,8 +642,8 @@ private fun SeriesPopup(series: SeriesInfo, current: Book, state: LibraryState, 
                             pages[page].chunked(columns).forEach { row ->
                                 Row(horizontalArrangement = Arrangement.spacedBy(18.dp), verticalAlignment = Alignment.Top) {
                                     row.forEach { entry ->
-                                        val mine = owned[entry.id]
-                                        val isCurrent = entry.id == current.id
+                                        val mine = entry.book
+                                        val isCurrent = isCurrent(entry)
                                         val position = positionLabel(entry.position)
                                         val unreleased = (entry.releaseYear ?: 0) > year
                                         Column(Modifier.width(columnWidth), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {

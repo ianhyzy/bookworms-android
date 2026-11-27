@@ -375,16 +375,20 @@ class HardcoverClient(
             )
         }
 
-        /** A series' main books: Hardcover's primary book count, else its total; `null` when neither is positive. */
+        /**
+         * A series' main books: Hardcover's primary book count, else its total when it has none, as
+         * on tvOS; `null` when that count isn't positive.
+         */
         private fun seriesSize(series: JsonObject) =
-            (series.int("primary_books_count")?.takeIf { it > 0 } ?: series.int("books_count"))?.takeIf { it > 0 }
+            (series.int("primary_books_count") ?: series.int("books_count"))?.takeIf { it > 0 }
 
         /** Every named series of a book, once each in Hardcover's order. */
         private fun memberships(rows: List<JsonObject>): List<SeriesMembership> = rows.mapNotNull { row ->
             val series = row.obj("series") ?: return@mapNotNull null
             val id = series.long("id") ?: return@mapNotNull null
             val name = series.string("name")?.collapseWhitespace()?.takeIf { it.isNotEmpty() } ?: return@mapNotNull null
-            SeriesMembership(id, name, row.double("position")?.takeIf { it.isFinite() && it >= 0 }, row.boolean("featured") == true, seriesSize(series))
+            SeriesMembership(id, name, row.double("position")?.takeIf { it.isFinite() && it >= 0 }, row.boolean("featured") == true,
+                row.boolean("compilation") == true, seriesSize(series))
         }.distinctBy { it.seriesId }
 
         /**
@@ -478,7 +482,7 @@ class HardcoverClient(
               user_books(where: {user_id: {_eq: ${ '$' }user}}, order_by: {id: asc}, limit: 100, offset: ${ '$' }offset) {
                 id last_read_date rating status_id
                 book { id title description pages release_year cached_contributors cached_tags rating ratings_count ratings_distribution image { url width height }
-                  book_series { featured position series { id name books_count primary_books_count } }
+                  book_series { featured position compilation series { id name books_count primary_books_count } }
                   editions(where: {image_id: {_is_null: false}, _or: [{language_id: {_is_null: true}}, {language: {code2: {_eq: ${ '$' }language}}}]},
                     order_by: {users_count: desc}, limit: 5) { image { url width height } } }
                 edition { id pages audio_seconds image { url width height } reading_format { format } language { code2 } }

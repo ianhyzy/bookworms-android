@@ -44,32 +44,44 @@ class LibraryRulesTest {
         val state = LibraryState(books = SampleLibrary.books, series = mapOf(SampleLibrary.series.id to SampleLibrary.series))
         val shown = state.shownSeries(Book(1, "The Orchard at Night"))!!
         assertEquals(1L, shown.membership.seriesId)
-        assertEquals(mapOf(1L to SampleLibrary.series), shown.infos)
+        assertEquals(SampleLibrary.series.books.map { it.id }, shown.listings.getValue(1).map { it.id })
         assertNull(state.shownSeries(Book(1, "The Orchard at Night", sources = setOf(Source.CWA))))
         assertNull(state.shownSeries(Book(2, "A Field Guide to Elsewhere")))
     }
-    @Test fun `the label names the shortest series, an unknown size last, then a featured one, then by name`() {
+    @Test fun `the label names tvOS's series - compilations last, then the fewest books, then featured, then the lower ID`() {
         val saga = SeriesMembership(1, "The Long Fictional Saga", 7.0, featured = true, size = 40)
-        val trio = SeriesMembership(2, "A Fictional Trio", 2.0, size = 3)
+        val trio = SeriesMembership(4, "A Fictional Trio", 2.0, size = 3)
         val pair = SeriesMembership(3, "A Fictional Pair", 1.0, size = 3)
-        val unknown = SeriesMembership(4, "An Unsized Cycle", 1.0, featured = true)
-        assertEquals(pair, SeriesMembership.shortest(listOf(saga, trio, pair, unknown)))
+        val unknown = SeriesMembership(2, "An Unsized Cycle", 1.0, featured = true)
+        assertEquals("The lower ID breaks a tie, not the name", pair, SeriesMembership.shortest(listOf(saga, trio, pair, unknown)))
         assertEquals(trio.copy(featured = true), SeriesMembership.shortest(listOf(pair, trio.copy(featured = true))))
         assertEquals(saga, SeriesMembership.shortest(listOf(unknown, saga)))
+        assertEquals("A one-book size counts as unknown", saga, SeriesMembership.shortest(listOf(unknown.copy(size = 1), saga)))
+        assertEquals("A compilation comes last", saga, SeriesMembership.shortest(listOf(pair.copy(compilation = true), saga)))
         assertNull(SeriesMembership.shortest(emptyList()))
     }
     @Test fun `the series label opens a list for two series, or one series' books when it lists two`() {
         val island = SeriesMembership(1, "The Island Cycle", 1.0, size = 3)
         val other = SeriesMembership(2, "Tales of Elsewhere", 4.0, size = 5)
-        val infos = mapOf(1L to SampleLibrary.series)
-        assertTrue(ShownSeries(island, listOf(island), infos).opens)
+        val listings = SeriesEntry.listings(setOf(1, 2), mapOf(1L to SampleLibrary.series), emptyList())
+        assertTrue(ShownSeries(island, listOf(island), listings).opens)
         assertTrue(ShownSeries(island, listOf(island, other), emptyMap()).opens)
-        val single = SampleLibrary.series.copy(books = SampleLibrary.series.books.take(1))
-        assertFalse(ShownSeries(island, listOf(island), mapOf(1L to single)).opens)
+        val single = SeriesEntry.listings(setOf(1), mapOf(1L to SampleLibrary.series.copy(books = SampleLibrary.series.books.take(1))), emptyList())
+        assertFalse(ShownSeries(island, listOf(island), single).opens)
         assertFalse(ShownSeries(island, listOf(island), emptyMap()).opens)
-        // In the list, a series opens only when its books were fetched.
-        assertTrue(ShownSeries(island, listOf(island, other), infos).opens(1))
-        assertFalse(ShownSeries(island, listOf(island, other), infos).opens(2))
+        // In the list, a series opens only when it has books to list.
+        assertTrue(ShownSeries(island, listOf(island, other), listings).opens(1))
+        assertFalse(ShownSeries(island, listOf(island, other), listings).opens(2))
+    }
+    @Test fun `a series lists Hardcover's books with the reader's copies, and the reader's own books without a list`() {
+        fun owned(id: Long, series: Long, position: Double) = Book(id, "Fictional book $id", seriesMemberships = listOf(SeriesMembership(series, "Series $series", position)))
+        val list = SeriesInfo(1, "Series 1", listOf(SeriesInfo.SeriesBook(10, "Listed first", 1.0), SeriesInfo.SeriesBook(11, "Listed second", 2.0)))
+        // Book 20 is another edition at position 2; book 21 is a novella at 1.5.
+        val library = listOf(owned(10, 1, 1.0), owned(20, 1, 2.0), owned(21, 1, 1.5), owned(30, 2, 3.0), owned(31, 2, 1.0))
+        val listings = SeriesEntry.listings(setOf(1, 2, 3), mapOf(1L to list), library)
+        assertEquals(listOf(10L to 10L, 21L to 21L, 11L to 20L), listings.getValue(1).map { it.id to it.book?.id })
+        assertEquals("Without Hardcover's list, the reader's own books show in order", listOf(31L, 30L), listings.getValue(2).map { it.id })
+        assertFalse(3L in listings)
     }
     @Test fun `shelf filters match the exact author or any genre in display form`() {
         val book = Book(1, "A", "Alex Rowan", genres = listOf("Fantasy", "Mystery", "Romance", "litrpg"))

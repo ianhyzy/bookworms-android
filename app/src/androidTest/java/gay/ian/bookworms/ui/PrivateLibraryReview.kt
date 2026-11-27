@@ -196,12 +196,12 @@ internal class PrivateLibraryReview(
             compose.onNodeWithTag("detail-series").remoteSelect()
             hasTestTag("series-row-${state.shownSeries(book)!!.membership.seriesId}")
         }
-        // The pop-up starts on the current book's page of 14, so the unreleased book must share it.
+        // The pop-up starts on the current book's page of 12, so the unreleased book must share it.
         fun unreleased(book: Book) = state.shownSeries(book)?.let { shown ->
             shown.all.filter { shown.opens(it.seriesId) }.firstNotNullOfOrNull { membership ->
-                val books = shown.infos[membership.seriesId]?.books.orEmpty()
-                val page = books.indexOfFirst { it.id == book.id }.coerceAtLeast(0) / 14
-                books.withIndex().firstOrNull { (index, entry) -> (entry.releaseYear ?: 0) > year && index / 14 == page }?.let { membership.seriesId to it.value.id }
+                val books = shown.listings[membership.seriesId].orEmpty()
+                val page = books.indexOfFirst { it.id == book.id }.coerceAtLeast(0) / 12
+                books.withIndex().firstOrNull { (index, entry) -> (entry.releaseYear ?: 0) > year && index / 12 == page }?.let { membership.seriesId to it.value.id }
             }?.takeIf { shown.opens }
         }
         captureShelfBook("private-16-series-unreleased", "Private series pop-up · unreleased book", first, { unreleased(it) != null }) { book ->

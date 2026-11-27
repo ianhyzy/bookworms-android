@@ -799,8 +799,12 @@ class BookwormsRemoteTest {
         compose.onNodeWithTag("series-book-8").assertIsFocused()
         press { pressDPadRight() }
         compose.onNodeWithTag("series-book-9").assertIsFocused().assert(hasContentDescription("#3, The Last Harvest, not yet released, not in your library"))
+        val release = mutableListOf<TextLayoutResult>()
         compose.onNodeWithText("#3 · Out in ${java.time.Year.now().value + 1}").assertIsDisplayed()
-        compose.onNodeWithText("The Last Harvest").assertIsDisplayed()
+            .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(release) }
+        assertTrue("The release line fits its column", release.isNotEmpty() && release.none { it.hasVisualOverflow })
+        // The stand-in cover letters the title too; the line under it is the one outside the cover.
+        compose.onNode(hasText("The Last Harvest") and !hasTestTag("series-book-9") and !hasAnyAncestor(hasTestTag("series-book-9"))).assertIsDisplayed()
         // A book outside the library has no details to open.
         press { pressDPadCenter() }
         compose.onNodeWithTag("series-book-9").assertIsFocused()
