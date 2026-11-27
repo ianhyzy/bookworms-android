@@ -24,7 +24,7 @@ data class YearInReview(
     val ratedBooks: Int,
     /** Books finished in each month, January first; a book reread this year counts in the month of its latest finish. */
     val monthlyCounts: List<Int>,
-    /** The month (1–12) with the most finished books; the earliest wins a tie. */
+    /** The month (1–12) with the most finished books, when it has at least two; the earliest wins a tie. */
     val busiestMonth: Int?,
     /** Recorded reading formats, most common first. A book read in two formats counts toward both. */
     val formats: List<Tally>,
@@ -34,7 +34,7 @@ data class YearInReview(
     val topAuthor: Tally?,
     /** The book with the most pages; the latest finish wins a tie. */
     val longest: Book?,
-    /** The book with the fewest pages, when the year has at least two books with page counts. */
+    /** The book with the fewest pages, unless every book with a page count has the same count; the latest finish wins a tie. */
     val shortest: Book?,
     /** The highest-rated book; the latest finish wins a tie. */
     val favorite: Book?,
@@ -76,12 +76,12 @@ data class YearInReview(
                 year = year, books = books, reads = finishes.size, shelf = shelf,
                 pages = paged.sum(), booksWithPages = paged.size,
                 averageRating = ratings.takeIf { it.isNotEmpty() }?.average(), ratedBooks = ratings.size,
-                monthlyCounts = months, busiestMonth = if (most > 0) months.indexOf(most) + 1 else null,
+                monthlyCounts = months, busiestMonth = if (most >= 2) months.indexOf(most) + 1 else null,
                 formats = tally(books.flatMap { it.formatParts }),
-                genres = tally(books.flatMap { it.englishGenres().take(GENRES_PER_BOOK) }).take(5),
+                genres = tally(books.flatMap { it.displayGenres().take(GENRES_PER_BOOK) }).take(5),
                 topAuthor = tally(books.mapNotNull { it.knownAuthor }).firstOrNull { it.count >= 2 },
                 longest = withPages.lastOrNull { it.pageCount == maximumPages },
-                shortest = if (withPages.size < 2) null else withPages.lastOrNull { it.pageCount == minimumPages },
+                shortest = if (minimumPages == maximumPages) null else withPages.lastOrNull { it.pageCount == minimumPages },
                 favorite = favorites.firstOrNull { it.validRating != null },
             )
         }
@@ -109,11 +109,17 @@ fun finishedOnThisDay(books: List<Book>, today: LocalDate): List<Book> {
     }.sortedWith(compareByDescending<Book> { it.finishedDate.orEmpty() }.thenByDescending { it.id })
 }
 
-/** The book's genres that read as English, most tagged first, with lowercase tags capitalized. */
-fun Book.englishGenres(): List<String> = genres.filter(::isEnglishTag).map(::displayGenre)
+/**
+ * The book's English genres, most tagged first, each once by its [displayGenre] name ignoring case,
+ * as the Apple apps list them. Details, Year in Review, and the shelf caption read them.
+ */
+fun Book.displayGenres(): List<String> {
+    val shown = hashSetOf<String>()
+    return genres.filter(::isEnglishTag).map(::displayGenre).filter { shown.add(it.lowercase(Locale.ROOT)) }
+}
 
 /** The book's most-tagged English genre. */
-val Book.primaryGenre: String? get() = englishGenres().firstOrNull()
+val Book.primaryGenre: String? get() = displayGenres().firstOrNull()
 
 /**
  * Whether a community genre tag reads as English. Readers tag in their own languages, so Hardcover
@@ -123,6 +129,11 @@ val Book.primaryGenre: String? get() = englishGenres().firstOrNull()
  */
 fun isEnglishTag(tag: String): Boolean = tag.isNotBlank() && tag.none { it.isLetter() && it.code > 0x7F }
 
-/** Capitalizes tags readers entered in lowercase, such as "litrpg", and keeps other capitalization, such as "LGBTQ". */
+/**
+ * Capitalizes tags readers entered in lowercase, such as "litrpg", and keeps other capitalization,
+ * such as "LGBTQ". Readers tag in British and American spelling, so "Humour" reads "Humor", and the
+ * two count as one genre wherever genres are tallied, listed, or filtered, as on the Apple apps.
+ */
 fun displayGenre(tag: String): String =
-    if (tag == tag.lowercase(Locale.ROOT)) tag.split(" ").joinToString(" ") { it.replaceFirstChar { c -> c.titlecase(Locale.ROOT) } } else tag
+    (if (tag == tag.lowercase(Locale.ROOT)) tag.split(" ").joinToString(" ") { it.replaceFirstChar { c -> c.titlecase(Locale.ROOT) } } else tag)
+        .replace("Humour", "Humor").replace("humour", "humor")

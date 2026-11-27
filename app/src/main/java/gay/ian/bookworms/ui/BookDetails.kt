@@ -366,7 +366,7 @@ private fun FactsLine(book: Book, dates: DateStyle) {
 @Composable
 private fun DetailOverview(book: Book, onShowShelf: ((ShelfFilter) -> Unit)?, entryFilter: MutableState<ShelfFilter?>, openReviews: (() -> Unit)?) {
     val fontScale = LocalDensity.current.fontScale
-    val genres = remember(book.genres) { book.englishGenres().take(3) }
+    val genres = remember(book.genres) { book.displayGenres().take(3) }
     val firstGenre = remember { FocusRequester() }
     val entry = if (onShowShelf != null && genres.isNotEmpty()) Modifier.focusProperties {
         // Only vertical moves redirect; a direct request, such as TalkBack's, keeps its target.
