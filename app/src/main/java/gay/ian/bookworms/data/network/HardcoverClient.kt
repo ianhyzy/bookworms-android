@@ -6,7 +6,6 @@ import gay.ian.bookworms.domain.CommunityReview
 import gay.ian.bookworms.domain.HardcoverGateway
 import gay.ian.bookworms.domain.RatedBook
 import gay.ian.bookworms.domain.Reader
-import gay.ian.bookworms.domain.RequestRecord
 import gay.ian.bookworms.domain.Review
 import gay.ian.bookworms.domain.SeriesInfo
 import gay.ian.bookworms.domain.SourceFailure
@@ -33,7 +32,6 @@ import kotlin.math.roundToInt
 /** Owns read-only documents, a shared pacing budget, and strict complete-snapshot decoding. */
 class HardcoverClient(
     client: OkHttpClient = OkHttpClient(),
-    private val onRequest: (RequestRecord) -> Unit = {},
     endpoint: String = "https://api.hardcover.app/v1/graphql",
     private val pacingMillis: Long = 1100,
     /** Waits before the second and third attempts after a failure that may pass. */
@@ -251,7 +249,6 @@ class HardcoverClient(
                 .header("User-Agent", HARDCOVER_USER_AGENT).build()
             try {
                 http.newCall(request).awaitResponse().use { response ->
-                    onRequest(RequestRecord("Hardcover", response.code.toString(), System.currentTimeMillis() - now, now))
                     when (response.code) {
                         401 -> throw SourceFailure(SourceFailure.Kind.AUTHENTICATION, "Hardcover rejected this login. Reconnect Hardcover in Settings → Sources.")
                         403 -> throw SourceFailure(SourceFailure.Kind.PERMISSION, "Hardcover denied access. Check the token permissions.")
@@ -279,7 +276,6 @@ class HardcoverClient(
                 }
             } catch (_: IOException) {
                 coroutineContext.ensureActive()
-                onRequest(RequestRecord("Hardcover", "NETWORK", System.currentTimeMillis() - now, now))
                 throw Transient(SourceFailure(SourceFailure.Kind.NETWORK, "Hardcover could not be reached. Check your connection."))
             }
         }

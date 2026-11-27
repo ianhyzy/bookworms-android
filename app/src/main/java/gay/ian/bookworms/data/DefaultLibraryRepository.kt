@@ -17,7 +17,7 @@ import java.security.MessageDigest
 import java.time.Instant
 import java.time.ZoneId
 
-/** Coordinates complete snapshots, account generations and a bounded, non-sensitive request ledger. */
+/** Coordinates complete snapshots, account generations, social datasets, and artwork preparation. */
 class DefaultLibraryRepository(
     private val database: BookwormsDatabase,
     private val preferences: DataStorePreferencesRepository,
@@ -687,14 +687,6 @@ class DefaultLibraryRepository(
             .distinct()
     }
 
-    fun recordRequest(record: RequestRecord) {
-        val safe = record.copy(
-            service = record.service.filter { it.isLetterOrDigit() || it in " -_" }.take(32),
-            status = record.status.takeIf { it.matches(Regex("[A-Za-z0-9 _-]{1,48}")) } ?: "Request finished",
-            durationMs = record.durationMs.coerceIn(0, 300_000),
-        )
-        mutable.update { it.copy(requests = (listOf(safe) + it.requests).take(40)) }
-    }
     override fun clearMessage() { mutable.update { it.copy(message = null) } }
 
     private fun safeMessage(failure: Exception, source: Source): String {

@@ -12,7 +12,7 @@ QR codes on screen hold only public Hardcover URLs: a book's page, the sign-in p
 
 Each recipient has its own privacy practices. Network recipients can observe connection metadata such as IP addresses. HTTPS is required; CWA credentials never follow a redirect to another origin.
 
-Credentials, including a linked login's refresh token, are encrypted on-device using Android Keystore. They are excluded from OS cloud backup and device transfer. Source snapshots contain personal reading metadata. Social snapshots contain followed-reader information, reviews, and the rated library of the selected comparison reader and, while Friends' Picks is on, the books up to 10 more followed readers rated 4 or higher, each refreshed at most daily unless the user selects **Sync now**; they remain in the local app database. The local request history contains service, status, duration, and timestamp, without tokens, URLs, bodies, or library content.
+Credentials, including a linked login's refresh token, are encrypted on-device using Android Keystore. They are excluded from OS cloud backup and device transfer. Source snapshots contain personal reading metadata. Social snapshots contain followed-reader information, reviews, and the rated library of the selected comparison reader and, while Friends' Picks is on, the books up to 10 more followed readers rated 4 or higher, each refreshed at most daily unless the user selects **Sync now**; they remain in the local app database.
 
 Disconnecting a source clears its local credentials, source snapshot, and protected artwork. Disconnecting a Hardcover device link also asks Hardcover to revoke that login. Uninstalling removes local application data. Bookworms never changes or deletes the upstream library.
 

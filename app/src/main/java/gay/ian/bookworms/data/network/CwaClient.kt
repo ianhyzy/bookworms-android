@@ -2,7 +2,6 @@ package gay.ian.bookworms.data.network
 
 import gay.ian.bookworms.domain.Book
 import gay.ian.bookworms.domain.CwaGateway
-import gay.ian.bookworms.domain.RequestRecord
 import gay.ian.bookworms.domain.Source
 import gay.ian.bookworms.domain.SourceFailure
 import kotlinx.coroutines.Dispatchers
@@ -27,10 +26,7 @@ import javax.xml.parsers.SAXParserFactory
 import kotlin.coroutines.coroutineContext
 
 /** Fetches complete OPDS snapshots with Basic credentials confined to the configured HTTPS origin. */
-class CwaClient(
-    client: OkHttpClient = OkHttpClient(),
-    private val onRequest: (RequestRecord) -> Unit = {},
-) : CwaGateway {
+class CwaClient(client: OkHttpClient = OkHttpClient()) : CwaGateway {
     private val http = client.noRedirects()
     private val retryAt = ConcurrentHashMap<String, Long>()
 
@@ -69,10 +65,8 @@ class CwaClient(
             val request = Request.Builder().url(url).header("Authorization", authorization)
                 .header("Accept", "application/atom+xml, application/xml")
                 .header("User-Agent", "Bookworms/1.0 (read-only OPDS client)").build()
-            val started = System.currentTimeMillis()
             try {
                 http.newCall(request).awaitResponse().use { response ->
-                    onRequest(RequestRecord("CWA", response.code.toString(), System.currentTimeMillis() - started, started))
                     when (response.code) {
                         401 -> throw SourceFailure(SourceFailure.Kind.AUTHENTICATION, "CWA rejected the login. Use a local CWA account with OPDS access.")
                         403 -> throw SourceFailure(SourceFailure.Kind.PERMISSION, "CWA denied catalog access. Check OPDS permissions.")
@@ -89,7 +83,6 @@ class CwaClient(
                 }
             } catch (_: IOException) {
                 coroutineContext.ensureActive()
-                onRequest(RequestRecord("CWA", "NETWORK", System.currentTimeMillis() - started, started))
                 throw SourceFailure(SourceFailure.Kind.NETWORK, "CWA could not be reached. Check your connection.")
             }
         }

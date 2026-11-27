@@ -261,8 +261,6 @@ private class PrivateFixtureRepository(fixture: PrivateReviewFixture) : LibraryR
         ),
         sample = false,
         isLoading = false,
-        requests = listOf(RequestRecord("Hardcover", "Private offline snapshot; no device credentials", 0, fixture.preparedAt)) +
-            fixture.warnings.mapNotNull(::privateWarning).distinct().map { RequestRecord("Hardcover", it, 0, fixture.preparedAt) },
     ))
     override suspend fun initialize() = Unit
     override suspend fun refresh(manual: Boolean, socialOnly: Boolean) {

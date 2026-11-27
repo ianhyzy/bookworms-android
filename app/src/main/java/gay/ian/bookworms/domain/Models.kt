@@ -284,9 +284,6 @@ sealed interface ShelfFilter {
     /** Matches any of the book's genres in [displayGenre] form, not only the three details show. */
     data class Genre(override val name: String) : ShelfFilter { override fun matches(book: Book) = book.genres.any { displayGenre(it) == name } }
 }
-@Serializable
-data class RequestRecord(val service: String, val status: String, val durationMs: Long, val at: Long)
-
 data class LibraryState(
     val preferences: Preferences = Preferences(),
     val configurations: List<SourceConfiguration> = emptyList(),
@@ -299,7 +296,6 @@ data class LibraryState(
     val isPreparingArtwork: Boolean = false,
     val sample: Boolean = false,
     val message: String? = null,
-    val requests: List<RequestRecord> = emptyList(),
     /** Series of the active Hardcover snapshot by ID, or the sample series. */
     val series: Map<Long, SeriesInfo> = emptyMap(),
 ) {

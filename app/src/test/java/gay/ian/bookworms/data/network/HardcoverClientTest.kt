@@ -1,6 +1,5 @@
 package gay.ian.bookworms.data.network
 
-import gay.ian.bookworms.domain.RequestRecord
 import gay.ian.bookworms.domain.SourceFailure
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.*
@@ -23,13 +22,12 @@ class HardcoverClientTest {
     /** Trusts the mock server's certificate. */
     private lateinit var transport: OkHttpClient
     private lateinit var client: HardcoverClient
-    private val records = mutableListOf<RequestRecord>()
     private val token = "hc_pat_fixture_only"
     @Before fun setup() {
         val (https, trusting) = httpsMockServer()
         server = https
         transport = trusting
-        client = HardcoverClient(transport, onRequest = { records.add(it) }, endpoint = endpoint(), pacingMillis = 0)
+        client = HardcoverClient(transport, endpoint = endpoint(), pacingMillis = 0)
     }
     private fun endpoint() = server.httpsUrl("/graphql")
     @After fun cleanup() { server.shutdown() }
@@ -381,11 +379,13 @@ class HardcoverClientTest {
     @Test fun `HTTP and GraphQL permission failures remain distinct`() = runBlocking {
         server.enqueue(MockResponse().setResponseCode(401))
         expectFailure(SourceFailure.Kind.AUTHENTICATION) { client.verify(token) }
+        // A denial's message never repeats the response body.
         server.enqueue(MockResponse().setResponseCode(403).setBody(token))
-        expectFailure(SourceFailure.Kind.PERMISSION) { client.verify(token) }
+        val denied = try { client.verify(token); null } catch (failure: SourceFailure) { failure }
+        assertEquals(SourceFailure.Kind.PERMISSION, denied?.kind)
+        assertFalse(denied?.message.orEmpty().contains(token))
         server.enqueue(MockResponse().setBody("""{"errors":[{"message":"insufficient scope"}],"data":{"me":[]}}"""))
         expectFailure(SourceFailure.Kind.PERMISSION) { client.verify(token) }
-        assertFalse(records.toString().contains(token))
     }
     @Test fun `a rejected token is renewed once and later requests use the renewal`() = runBlocking {
         val vault = object : CredentialRepository {
