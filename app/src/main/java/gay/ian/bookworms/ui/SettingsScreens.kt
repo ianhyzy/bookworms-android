@@ -50,6 +50,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.ImeAction
@@ -118,7 +119,8 @@ internal fun SettingsScreen(state: LibraryState, model: BookwormsViewModel, busy
                     SettingLabel("Order", "Missing values stay last in either order.")
                     ChoiceRow(null, Sort.entries, prefs.sort, { it.label() }) { choice -> model.preferences { it.copy(sort = choice) } }
                     ToggleRow("Reverse order", prefs.reversed) { model.preferences { it.copy(reversed = !it.reversed) } }
-                    SettingLabel("Progress bars", "How current reads show progress on My Shelf and in ambient mode.")
+                    // The screensaver stands where tvOS names its Top Shelf, the one place outside the app.
+                    SettingLabel("Progress bars", "How current reads show progress, including the screensaver.")
                     ChoiceRow(null, ProgressStyle.entries, prefs.progressStyle, { it.label() }) { choice -> model.preferences { it.copy(progressStyle = choice) } }
                 }) {
                     CountCard("Books shown", "Books from enabled sources on My Shelf.", prefs.count) { value -> model.preferences { it.copy(count = value) } }
@@ -167,34 +169,52 @@ internal fun SettingsScreen(state: LibraryState, model: BookwormsViewModel, busy
     }
 }
 
-/** One source's account and controls. Disconnect acts at once, with no confirmation, as on tvOS. */
+/**
+ * One source's switch, account buttons, and status, in tvOS's order. The switch is unavailable
+ * until an account connects, as on tvOS. Disconnect acts at once, with no confirmation, as on tvOS.
+ */
 @Composable
 private fun SourcePanel(source: Source, state: LibraryState, busy: Boolean, model: BookwormsViewModel, onConnect: (Source) -> Unit) {
     val config = state.configurations.firstOrNull { it.source == source }
+    // Sync marks a login Hardcover rejected as needing verification; the saved login stays until a new link replaces it.
+    val rejected = source == Source.HARDCOVER && config?.requiresVerification == true
     SettingsPanel {
-        Text(source.label(), style = MaterialTheme.typography.titleMedium)
-        config?.let { Note(it.username.ifBlank { it.accountId }) }
-        // Sync marks a login Hardcover rejected as needing verification; the saved login stays until a new link replaces it.
-        if (source == Source.HARDCOVER && config?.requiresVerification == true) {
-            Text(SourceFailure.REJECTED_HARDCOVER_LOGIN, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary)
-        // A rejected login fails social syncs too; the status above covers both.
-        } else if (source == Source.HARDCOVER && state.socialFailures.isNotEmpty()) Note(state.socialFailures.joinToString(" "))
-        if (config != null) ToggleRow("Enabled", config.enabled, enabled = !busy) { model.enable(source, !config.enabled) }
+        // The account's name sits inside the switch, so TalkBack reads it with the switch.
+        ToggleRow(source.label(), config?.enabled == true, enabled = config != null && !busy, note = config?.let { it.username.ifBlank { it.accountId } }) {
+            config?.let { model.enable(source, !it.enabled) }
+        }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            // Unlike tvOS, a login that needs verification also offers Disconnect: only the same account can
+            // verify it, so connecting another account needs Disconnect first, as the account-mismatch message says.
             if (source == Source.HARDCOVER) {
                 // One account button that keeps its slot, so focus stays on it as its label changes. A working
-                // login offers only Disconnect. A login needing verification also offers Disconnect, because only
-                // the same account can reconnect it.
+                // login offers only Disconnect.
                 val reconnect = config?.requiresVerification == true
                 Button(onClick = { if (config == null || reconnect) onConnect(source) else model.disconnect(source) }, enabled = !busy) {
                     Text(if (config == null) "Connect Hardcover" else if (reconnect) "Reconnect Hardcover" else "Disconnect Hardcover")
                 }
                 if (reconnect) Button(onClick = { model.disconnect(source) }, enabled = !busy) { Text("Disconnect Hardcover") }
             } else {
-                Button(onClick = { onConnect(source) }, enabled = !busy) { Text(if (config == null) "Connect" else if (config.requiresVerification) "Verify account" else "Replace credentials") }
-                if (config != null) Button(onClick = { model.disconnect(source) }, enabled = !busy) { Text("Disconnect") }
+                Button(onClick = { onConnect(source) }, enabled = !busy) { Text(if (config == null) "Connect CWA" else "Update CWA login") }
+                if (config != null) Button(onClick = { model.disconnect(source) }, enabled = !busy) { Text("Disconnect CWA") }
             }
         }
+        // The status, first of a rejected login, then of the next automatic sync, as tvOS's `sourceStatus`.
+        val next = state.nextSyncs[source]
+        if (rejected) Text(SourceFailure.REJECTED_HARDCOVER_LOGIN, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary)
+        else if (next != null) Note(nextCheck(next, state.preferences.dateStyle))
+        // A rejected login fails social syncs too; its status covers both.
+        if (source == Source.HARDCOVER && !rejected && state.socialFailures.isNotEmpty()) Note(state.socialFailures.joinToString(" "))
+    }
+}
+
+/** "Next check:" with `at` in the chosen date format and the TV's own time format, as tvOS's `sourceStatus` words it. */
+@Composable
+private fun nextCheck(at: Long, dateStyle: DateStyle): String {
+    val context = LocalContext.current
+    return remember(at, dateStyle) {
+        val date = java.time.Instant.ofEpochMilli(at).atZone(java.time.ZoneId.systemDefault()).toLocalDate()
+        "Next check: ${dateStyle.format(date.toString())} · ${android.text.format.DateFormat.getTimeFormat(context).format(java.util.Date(at))}"
     }
 }
 
@@ -362,17 +382,17 @@ internal fun NativeTextField(label: String, value: String, change: (String) -> U
 }
 
 /**
- * Picks the reader Compare Shelves and Book Club show: Random reader, as on the Apple TV, then each
- * followed reader. The views offer it only while the reader follows someone, but a sync can empty
- * the list while it is open; Random reader then does nothing.
+ * Picks the reader Compare Shelves and Book Club show, as the Apple TV's reader menu: Random reader,
+ * then each followed reader, under no title, and Back closes it. The views offer it only while the
+ * reader follows someone, but a sync can empty the list while it is open; Random reader then does
+ * nothing.
  */
 @Composable
 internal fun ReaderDialog(state: LibraryState, model: BookwormsViewModel, artwork: ArtworkRepository, dismiss: () -> Unit) {
     val initialFocus = remember { FocusRequester() }
     val readers = state.social?.following.orEmpty()
     fun choose(reader: Reader) { model.preferences { it.copy(readerId = reader.id) }; dismiss() }
-    TvDialog(dismiss) {
-        Text("Choose a followed reader", style = MaterialTheme.typography.headlineSmall)
+    TvDialog(dismiss, paneTitle = "Choose a followed reader") {
         Button(onClick = { state.randomReader()?.let(::choose) },
             scale = ButtonDefaults.scale(focusedScale = 1f), modifier = Modifier.fillMaxWidth().focusRequester(initialFocus)) {
             Icon(Icons.Default.Shuffle, contentDescription = null, modifier = Modifier.size(20.dp))
@@ -384,17 +404,18 @@ internal fun ReaderDialog(state: LibraryState, model: BookwormsViewModel, artwor
                 ReaderLabel("${reader.name} · @${reader.username}${if (reader.id == state.preferences.readerId) " ✓" else ""}", reader, state, artwork, MaterialTheme.typography.labelLarge)
             }
         }
-        Button(onClick = dismiss) { Text("Cancel") }
     }
     LaunchedEffect(Unit) { initialFocus.requestFocus() }
 }
 
-/** Lists `options` with a check on `selected`, which takes focus; choosing one closes the dialog. */
+/**
+ * Lists `options` as the Apple TV's menus do, under no title, with a check on `selected`, which
+ * takes focus; choosing one closes the dialog. TalkBack announces `name` as the list opens.
+ */
 @Composable
-internal fun <T> OptionDialog(title: String, options: List<T>, selected: T, label: (T) -> String, dismiss: () -> Unit, choose: (T) -> Unit) {
+internal fun <T> OptionDialog(name: String, options: List<T>, selected: T, label: (T) -> String, dismiss: () -> Unit, choose: (T) -> Unit) {
     val initialFocus = remember { FocusRequester() }
-    TvDialog(dismiss) {
-        Text(title, style = MaterialTheme.typography.headlineSmall)
+    TvDialog(dismiss, paneTitle = name) {
         options.forEach { option ->
             Button(onClick = { choose(option) }, scale = ButtonDefaults.scale(focusedScale = 1f),
                 modifier = Modifier.fillMaxWidth().then(if (option == selected) Modifier.focusRequester(initialFocus) else Modifier)) {
@@ -416,13 +437,15 @@ internal fun MessageDialog(message: String, dismiss: () -> Unit) {
     LaunchedEffect(Unit) { focus.requestFocus() }
 }
 
+/** A dialog sized for the TV; `paneTitle` names a dialog without a visible title for TalkBack. */
 @Composable
-internal fun TvDialog(dismiss: () -> Unit, scrollResetKey: Any? = Unit, scroll: androidx.compose.foundation.ScrollState? = null, content: @Composable ColumnScope.() -> Unit) {
+internal fun TvDialog(dismiss: () -> Unit, scrollResetKey: Any? = Unit, scroll: androidx.compose.foundation.ScrollState? = null, paneTitle: String? = null, content: @Composable ColumnScope.() -> Unit) {
     val density = LocalDensity.current
     val maximumHeight = with(density) { LocalWindowInfo.current.containerSize.height.toDp() } - 64.dp
     Dialog(onDismissRequest = dismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurface, LocalDensity provides density, LocalBookTextGround provides MaterialTheme.colorScheme.surface) {
-            Column(Modifier.fillMaxWidth(.86f).widthIn(max = 820.dp).heightIn(max = maximumHeight).background(MaterialTheme.colorScheme.surface, RoundedCornerShape(20.dp)).padding(24.dp)) {
+            Column(Modifier.fillMaxWidth(.86f).widthIn(max = 820.dp).heightIn(max = maximumHeight).background(MaterialTheme.colorScheme.surface, RoundedCornerShape(20.dp)).padding(24.dp)
+                .then(if (paneTitle != null) Modifier.semantics { this.paneTitle = paneTitle } else Modifier)) {
                 (scroll ?: remember(scrollResetKey) { androidx.compose.foundation.ScrollState(0) }).let { scroll ->
                     Column(Modifier.fillMaxWidth().weight(1f, fill = false).verticalScroll(scroll), verticalArrangement = Arrangement.spacedBy(18.dp), content = content)
                 }

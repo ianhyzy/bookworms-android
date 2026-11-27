@@ -88,8 +88,10 @@ internal class FictionalLibraryReview(
         compose.onAllNodesWithContentDescription(FIRST_BOOK).onFirst().focus()
         capture("06-side-by-side", hasText("Select a book") or hasContentDescription("out of 5 stars", substring = true))
         compose.onNode(hasText("Morgan") and hasClickAction()).remoteSelect()
-        capture("07-reader-picker", hasText("Choose a followed reader"))
-        compose.onNodeWithText("Cancel").remoteSelect()
+        capture("07-reader-picker", hasText("Random reader"))
+        // The menu has no Cancel button, as on the Apple TV; Back closes it.
+        device.pressBack()
+        compose.waitForIdle()
         captureWithoutReader()
 
         destination("Book Club")
@@ -110,9 +112,9 @@ internal class FictionalLibraryReview(
         destination("Settings")
         settingsTab("Sources")
         compose.onNodeWithText("Disconnect Hardcover").focus()
-        capture("10-settings-sources", hasText("Disconnect Hardcover"))
+        capture("10-settings-sources", hasText("Next check:", substring = true))
         // Disconnect acts at once and keeps focus on the account button, which now connects.
-        val connected = repository.state.value.configurations
+        val connected = repository.state.value
         compose.onNodeWithText("Disconnect Hardcover").remoteSelect()
         compose.waitUntil(5_000) { compose.onAllNodes(hasText("Connect Hardcover") and isFocused()).fetchSemanticsNodes().isNotEmpty() }
         capture("41-sources-after-disconnect", hasText("Connect Hardcover") and isFocused())
@@ -120,7 +122,7 @@ internal class FictionalLibraryReview(
         compose.waitUntil(5_000) { compose.onAllNodesWithText("BOOK-WORM").fetchSemanticsNodes().isNotEmpty() }
         capture("40-hardcover-link", hasText("BOOK-WORM"))
         closeSignIn()
-        compose.runOnIdle { repository.state.value = repository.state.value.copy(configurations = connected) }
+        compose.runOnIdle { repository.state.value = repository.state.value.copy(configurations = connected.configurations, nextSyncs = connected.nextSyncs) }
         settingsTab("Shelf")
         capture("14-settings-shelf", hasText("Books shown"))
         settingsTab("Views")
@@ -283,11 +285,12 @@ internal class FictionalLibraryReview(
     private fun captureLargeTextScreens() {
         val previousPreferences = repository.state.value.preferences
         val previousConfigurations = repository.state.value.configurations
+        val previousNextSyncs = repository.state.value.nextSyncs
         val previousScale = fontScale.floatValue
         try {
             // No source, so Settings → Sources offers Connect Hardcover.
             compose.runOnIdle {
-                repository.state.value = repository.state.value.copy(preferences = previousPreferences.copy(appearance = Appearance.DARK), configurations = emptyList())
+                repository.state.value = repository.state.value.copy(preferences = previousPreferences.copy(appearance = Appearance.DARK), configurations = emptyList(), nextSyncs = emptyMap())
                 fontScale.floatValue = 1.5f
             }
             compose.onNodeWithContentDescription(FIRST_BOOK).focus()
@@ -317,7 +320,7 @@ internal class FictionalLibraryReview(
             // Scaling is local to this composition; no persistent device setting is changed.
             compose.runOnIdle {
                 fontScale.floatValue = previousScale
-                repository.state.value = repository.state.value.copy(preferences = previousPreferences, configurations = previousConfigurations)
+                repository.state.value = repository.state.value.copy(preferences = previousPreferences, configurations = previousConfigurations, nextSyncs = previousNextSyncs)
             }
             compose.waitForIdle()
         }
@@ -358,6 +361,8 @@ internal class FictionalLibraryReview(
         private val OWNER = Reader(7L, "robinash", "Robin Ash", "https://images.test/fictional-owner.jpg")
         /** The owner's working Hardcover login, without the saved profile that only the reconnect captures show. */
         private val CONNECTED = SourceConfiguration(Source.HARDCOVER, OWNER.id.toString(), username = OWNER.username)
+        /** When the connected source next syncs on its own: 18 September 2026, 3:30 p.m. UTC. */
+        private const val NEXT_SYNC = 1_789_745_400_000L
         private const val GUIDES = 2L
         private const val ATLASES = 3L
         private const val SPOILER_REVIEW = "The final chapter reveals why the orchard only blooms at night. A fictional spoiler used for this review."
@@ -389,6 +394,7 @@ internal class FictionalLibraryReview(
             books = books,
             series = listOf(SampleLibrary.series, guides, atlases).associateBy { it.id },
             configurations = listOf(CONNECTED),
+            nextSyncs = mapOf(Source.HARDCOVER to NEXT_SYNC),
             isLoading = false,
             preferences = Preferences(readerId = reader.id, appearance = Appearance.DARK, welcomeCompleted = true),
             social = SocialSnapshot(
@@ -413,7 +419,9 @@ internal class FictionalLibraryReview(
         override suspend fun connectHardcover(login: HardcoverLogin) = error("Capture fixtures never connect accounts")
         override suspend fun connectCwa(server: String, username: String, password: String) = error("Capture fixtures never connect accounts")
         override suspend fun setSourceEnabled(source: Source, enabled: Boolean) = Unit
-        override suspend fun disconnect(source: Source) { state.value = state.value.copy(configurations = state.value.configurations.filter { it.source != source }) }
+        override suspend fun disconnect(source: Source) {
+            state.value = state.value.copy(configurations = state.value.configurations.filter { it.source != source }, nextSyncs = state.value.nextSyncs - source)
+        }
         /** Shows the fixture's own fictional books as the example profile. */
         override suspend fun showExample(): Boolean {
             state.value = state.value.copy(books = books, series = listOf(SampleLibrary.series, guides, atlases).associateBy { it.id }, example = true, offersExample = false)

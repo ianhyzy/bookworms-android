@@ -132,8 +132,7 @@ class DefaultLibraryRepository(
                 val config = json.decodeFromString<SourceConfiguration>(row.configuration)
                 val old = row.snapshot?.let { json.decodeFromString<SourceSnapshot>(it) }
                 if (!config.enabled || config.requiresVerification) continue
-                if (!manual && old != null && now() - old.syncedAt in 0 until FRESHNESS) continue
-                if (!manual && row.failedAt != 0L && now() - row.failedAt in 0 until FAILURE_BACKOFF) continue
+                if (!manual && nextSync(row, old) != null) continue
                 try {
                     val secret = secret(config.source)
                     val (books, series) = when (config.source) {
@@ -160,6 +159,19 @@ class DefaultLibraryRepository(
             if (!hardcoverUnreadable) refreshSocial(expected, manual)
             prepareArtwork()
         } finally { mutable.update { it.copy(isRefreshing = false) } }
+    }
+
+    /**
+     * When the source of `row`, whose last snapshot is `snapshot`, next syncs on its own: a day
+     * after that snapshot, and five minutes after a failed sync, whichever is later. `null` once a
+     * sync is due, also when the clock reads earlier than either time.
+     */
+    private fun nextSync(row: SourceRow, snapshot: SourceSnapshot?): Long? {
+        val now = now()
+        return listOfNotNull(
+            snapshot?.syncedAt?.takeIf { now - it in 0 until FRESHNESS }?.plus(FRESHNESS),
+            row.failedAt.takeIf { it != 0L && now - it in 0 until FAILURE_BACKOFF }?.plus(FAILURE_BACKOFF),
+        ).maxOrNull()
     }
 
     /**
@@ -686,11 +698,13 @@ class DefaultLibraryRepository(
         // Equal values keep the published instances, so Compose keys compare by identity instead of
         // walking whole libraries on the main thread.
         val failed = rows.filter { it.failedAt != 0L }.mapNotNull { row -> Source.entries.firstOrNull { it.name == row.source } }.toSet()
+        val nextSyncs = rows.zip(configs).filter { (_, config) -> config.enabled && !config.requiresVerification }
+            .mapNotNull { (row, config) -> nextSync(row, snapshots.firstOrNull { it.source == config.source })?.let { config.source to it } }.toMap()
         mutable.update { it.copy(preferences = preferences.preferences.value, configurations = configs, snapshots = snapshots,
             books = if (merged == it.books) it.books else merged, social = if (social == it.social) it.social else social,
             example = example != null, offersExample = exampleProfile != null && configs.isEmpty() && example == null,
             isLoading = false, series = if (bySeries == it.series) it.series else bySeries,
-            failedSources = failed).withSocialFailures() }
+            failedSources = failed, nextSyncs = nextSyncs).withSocialFailures() }
     }
 
     /**

@@ -425,6 +425,12 @@ data class LibraryState(
     val socialLoadFailed: Boolean = false,
     /** Sources whose latest library sync failed; a successful sync clears its entry. */
     val failedSources: Set<Source> = emptySet(),
+    /**
+     * When each enabled source with a working login next syncs on its own, which Settings →
+     * Sources shows as its next check, as tvOS's `sourceStatus` does. A source is missing while a
+     * sync is due.
+     */
+    val nextSyncs: Map<Source, Long> = emptyMap(),
     val isLoading: Boolean = true,
     val isRefreshing: Boolean = false,
     val isPreparingArtwork: Boolean = false,

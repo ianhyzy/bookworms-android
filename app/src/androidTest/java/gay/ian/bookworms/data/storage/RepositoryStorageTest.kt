@@ -150,6 +150,18 @@ class RepositoryStorageTest {
         assertTrue(repository.state.value.message!!.contains("five minutes"))
         assertFalse(repository.state.value.message!!.contains("request detail"))
     }
+    @Test fun theNextCheckFollowsTheRefreshGates() = runBlocking {
+        repository.connectHardcover(HardcoverLogin("fixture"))
+        assertEquals(time + DefaultLibraryRepository.FRESHNESS, repository.state.value.nextSyncs[Source.HARDCOVER])
+        // A failed sync a day later waits five minutes for the next one.
+        time += DefaultLibraryRepository.FRESHNESS
+        source.failure = SourceFailure(SourceFailure.Kind.NETWORK, "Fixture offline")
+        repository.refresh()
+        assertEquals(time + DefaultLibraryRepository.FAILURE_BACKOFF, repository.state.value.nextSyncs[Source.HARDCOVER])
+        // A source that is off never syncs on its own.
+        repository.setSourceEnabled(Source.HARDCOVER, false)
+        assertNull(repository.state.value.nextSyncs[Source.HARDCOVER])
+    }
     @Test fun foregroundFreshnessAndManualCooldownAreDifferent() = runBlocking {
         repository.connectHardcover(HardcoverLogin("fixture"))
         repository.refresh()

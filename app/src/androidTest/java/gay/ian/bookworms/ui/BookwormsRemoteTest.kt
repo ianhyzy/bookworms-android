@@ -314,8 +314,8 @@ class BookwormsRemoteTest {
         launch()
         openSettingsSection("Sources")
         compose.onNodeWithText("Calibre-Web Automated").assertDoesNotExist()
-        // A CWA panel would add a plain Connect button.
-        compose.onAllNodesWithText("Connect").assertCountEquals(0)
+        // A CWA panel would add its own Connect CWA button.
+        compose.onAllNodesWithText("Connect CWA").assertCountEquals(0)
         compose.onAllNodesWithText("Connect Hardcover").assertCountEquals(1)
     }
 
