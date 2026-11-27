@@ -1,0 +1,6 @@
+<!-- Deliberately without the app's name and with a cropped book, against Google's TV banner
+     guidance, to match the Apple TV icon (design/icon/bookworms.py explains). -->
+<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+    <background android:drawable="@drawable/launcher_background" />
+    <foreground android:drawable="@drawable/banner_foreground" />
+</adaptive-icon>

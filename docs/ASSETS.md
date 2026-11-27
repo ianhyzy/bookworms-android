@@ -1,13 +1,33 @@
 # Artwork and licenses
 
-Bookworms branding is adapted from Ian Hyzy's original Bookworms vector artwork and is covered by this repository's [MIT License](../LICENSE). Android launcher resources are independent exports; they use no Apple icon stack or platform assets.
+Bookworms branding is adapted from Ian Hyzy's original Bookworms artwork and is covered by this repository's [MIT License](../LICENSE).
 
-`scripts/generate-assets.cjs` exports the adaptive-icon foreground and the 1280×720 TV banner (`app/src/main/res/drawable-nodpi`) from [bookworms.svg](../design/icon/bookworms.svg). With Node.js installed, install the pinned image renderer once, then run the generator and build a new app version to ship the result:
+## Launcher icon and TV banner
+
+The launcher icon and the TV banner are adaptive icons in the 3D style of the Apple TV, iPhone, and Mac apps: two pink worms reading over an open purple book, on the cream paper gradient of those icons (`#FCF3E0` at the top to `#EFE0C2` at the bottom).
+
+- **Launcher icon** (`android:icon`, [`ic_launcher.xml`](../app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml)): the whole book and both worms, inside the 66 dp circle at the center of the 108 dp layer, so circle, squircle, and rounded-square masks never cut them.
+- **TV banner** (`android:banner`, [`ic_banner.xml`](../app/src/main/res/mipmap-anydpi-v26/ic_banner.xml)): the Apple TV icon's composition at 16:9. The worms sit inside the banner's safe area, and the book runs past the bottom and both sides of the layer, so the banner's mask crops it as the Apple TV's frame does. The banner has no text. Both choices break Google's banner guidance on purpose, to match the Apple TV icon.
+
+Both icons share one background, [`launcher_background.xml`](../app/src/main/res/drawable/launcher_background.xml), a gradient that matches the paper over the visible icon. Their foregrounds are the PNGs `launcher_foreground.png` (432 × 432) and `banner_foreground.png` (960 × 540) in `res/drawable-nodpi`: whole adaptive layers at xxxhdpi, 1.5 times the visible icon in each direction.
+
+### Regenerating
+
+[`design/icon/bookworms.py`](../design/icon/bookworms.py) is the editable source: a Blender script that models the worms and the book and renders `launcher.png` (1296 × 1296) and `banner.png` (1920 × 1080) into `design/icon/layers/`. It is this repository's copy of the Apple TV app's model, with only the Android framings; keep the model the same when either copy changes. Render the layers with Blender 5 from the repository root:
 
 ```sh
-npm install --prefix .local/artwork sharp@0.35.4
-node scripts/generate-assets.cjs
+blender -b -P design/icon/bookworms.py
 ```
+
+Then build the foregrounds from the layers with [uv](https://docs.astral.sh/uv/), which supplies Pillow:
+
+```sh
+uv run scripts/generate-icon.py
+```
+
+The script stops if any part of the launcher layer falls outside the 66 dp safe zone. Google shows the banner's safe area only as a picture, so check by eye that a new banner render keeps the worms inside it.
+
+## Other artwork
 
 The oak and walnut textures are by Jenelle van Heerden, distributed by Poly Haven under CC0. The app blends them at low opacity behind browsing views when **Wood background** is on:
 

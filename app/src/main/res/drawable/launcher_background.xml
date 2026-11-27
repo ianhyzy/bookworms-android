@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The cream paper of the Apple TV, iPhone, and Mac icons, #FCF3E0 at the top to #EFE0C2 at the
+     bottom of the visible icon. An adaptive layer is 1.5 times the visible icon, so these end
+     colors continue that ramp for a quarter of its length past each edge. -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android">
+    <gradient android:angle="270" android:startColor="#FFF8E8" android:endColor="#ECDBBB" />
+</shape>
