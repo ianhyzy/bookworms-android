@@ -52,6 +52,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -338,10 +339,11 @@ internal fun BookArtwork(
                 // This is lettering on substitute cover artwork; accessible book text lives outside it.
                 val density = LocalDensity.current
                 CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale = 1f), LocalBookTextGround provides Color.hsv(hue, .36f, .46f)) {
-                    Column(Modifier.fillMaxSize().padding(12.dp * scale), verticalArrangement = Arrangement.SpaceBetween) {
-                        Text(book.author.uppercase(), color = Color.White.copy(alpha = .85f), fontSize = (12 * scale).sp, lineHeight = (16 * scale).sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                        BookText(book.title, book, color = Color.White, fontWeight = FontWeight.Bold, fontSize = (18 * scale).sp, lineHeight = (24 * scale).sp, maxLines = 4, overflow = TextOverflow.Ellipsis)
-                        Text("COVER UNAVAILABLE", color = Color.White.copy(alpha = .75f), fontSize = (10 * scale).sp, lineHeight = (14 * scale).sp, maxLines = 2)
+                    // The Apple TV's placeholder lines: the title, the author, then the cover's status.
+                    Column(Modifier.fillMaxSize().padding(12.dp * scale), Arrangement.spacedBy(8.dp * scale, Alignment.CenterVertically), Alignment.CenterHorizontally) {
+                        BookText(book.title, book, color = Color.White, fontWeight = FontWeight.Bold, fontSize = (18 * scale).sp, lineHeight = (24 * scale).sp, maxLines = 4, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
+                        Text(book.author, color = Color.White.copy(alpha = .85f), fontSize = (13 * scale).sp, lineHeight = (17 * scale).sp, maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
+                        Text("Cover unavailable", color = Color.White.copy(alpha = .75f), fontSize = (11 * scale).sp, lineHeight = (15 * scale).sp, maxLines = 2, textAlign = TextAlign.Center)
                     }
                 }
             }
