@@ -1,7 +1,9 @@
 """Models the Bookworms icon in Blender and renders its Android layers: two worms reading over an open book.
 
 The Apple TV repository's copy of this script renders the same model for the Apple TV, iPhone, and
-Mac icons; this copy keeps only the Android framings. Run from the repository root:
+Mac icons. This copy adds the Android framings and the banner's lettering (cover_title), which the
+Apple TV icon doesn't use; keep the shared model of the worms and the book the same in both
+copies. Run from the repository root:
 
     blender -b -P design/icon/bookworms.py
 
@@ -28,11 +30,15 @@ FRAMINGS = {
     "launcher": dict(book=(1.6, 1.45), fold=20, drop=0, spread=0, width=6.25, lower=0.28, size=(1296, 1296),
                      layers={"launcher": {"worms", "eyes", "face", "book"}}),
     # The banner frames the worms as the Apple TV icon does, with its height, and widens it to 16:9.
-    # The book runs past the bottom and both sides of the whole layer, so its edges never show.
-    # Google's TV banner guidance asks for the app's name and an uncropped logo; this banner breaks
-    # both on purpose to match the Apple TV icon, as Ian approved on 27 November 2026.
+    # The book runs past the bottom and both sides of the whole layer, so its edges never show. That
+    # crop goes against Google's advice not to crop a banner's logo, on purpose, to match the Apple TV
+    # icon's frame.
+    # The app's name is printed across the covers, split at the spine, where Google TV's home row
+    # can read it: its cap height is about an eighth of the banner's.
     "banner": dict(book=(4.0, 3.0), fold=9, drop=0.16, spread=0.09, width=4.6 * 768 / 720 * 1.5, lower=0,
-                   size=(1920, 1080), layers={"banner": {"worms", "eyes", "face", "book"}}),
+                   size=(1920, 1080), layers={"banner": {"worms", "eyes", "face", "book"}},
+                   title=dict(font="Inter-Bold.ttf", size=0.8, x=0.15, y=0.56,
+                              text={-1: "Book", 1: "worms"}, align={-1: "RIGHT", 1: "LEFT"})),
 }
 
 # The direction from the scene toward the orthographic camera, which looks slightly down.
@@ -231,8 +237,11 @@ def worm(name, pts, R, mats, look_at):
     ink_line(f"{name}.smile", smile, 0.045 * R, mats["line"])
 
 
-def book(w, h, fold, mats):
-    """An open book. Local X runs across the pages, Y along the spine, and +Z out of the pages."""
+def book(w, h, fold, mats, title=None):
+    """An open book. Local X runs across the pages, Y along the spine, and +Z out of the pages.
+
+    title, if given, prints lettering on the outer covers (cover_title explains its keys).
+    """
     tc, tp, margin = 0.08, 0.22, 0.08  # cover and page thickness, and the cover's rim around the pages
     root = link(bpy.data.objects.new("book", None))
     for sgn in (1, -1):
@@ -241,10 +250,32 @@ def book(w, h, fold, mats):
         box("book.cover", (sgn * w / 2, 0, -tc / 2), (w, h, tc), mats["cover"], half)
         pw = w - margin
         box("book.pages", (sgn * pw / 2, 0, tp / 2), (pw, h - margin * 1.75, tp), mats["page"], half)
+        if title and sgn in title["text"]:
+            cover_title(title, sgn, h, tc, mats["page"], half)
     box("book.spine", (0, 0, -tc / 2), (tc * 2.2, h, tc), mats["cover"], root)
     z = -tc - 0.004  # the flat logo's center line, as wide as the smiles
     ink_line("book.crease", [(0, -h / 2 + 0.02, z), (0, 0, z), (0, h / 2 - 0.02, z)], 0.024, mats["line"], root, 0.75)
     return root
+
+
+def cover_title(t, sgn, h, tc, mat, half):
+    """Prints t["text"][sgn] on the outside of one cover, as flat ink just above its surface.
+
+    t["text"] and t["align"] map a cover's side (-1 left, 1 right) to its text and to the side of
+    the text that sits at the anchor. t["font"] is a font file beside this script, t["size"] the em
+    size in scene units, t["x"] the anchor's distance from the spine, and t["y"] how far the text's
+    middle sits below the cover's top edge. The text is parented to its half of the book, so it
+    folds and leans with that cover.
+    """
+    cu = bpy.data.curves.new("book.title", "FONT")
+    cu.body = t["text"][sgn]
+    cu.font = bpy.data.fonts.load(os.path.join(HERE, t["font"]), check_existing=True)
+    cu.size = t["size"]
+    cu.align_x, cu.align_y = t["align"][sgn], "CENTER"
+    ob = link(bpy.data.objects.new("book.title", cu), mat, half)
+    # Text faces +Z with +Y up; the cover's outside faces -Z, and the book's top edge is at -Y.
+    ob.rotation_euler = (math.pi, 0, 0)
+    ob.location = (sgn * t["x"], -h / 2 + t["y"], -tc - 0.004)
 
 
 def light(loc, power, size, color=(1, 1, 1)):
@@ -275,7 +306,7 @@ def render(framing, folder):
     # The book stands like one on a lectern that faces the worms behind it: its cover faces the
     # viewer, and its top edge leans toward the viewer. Extra height hangs below that top edge.
     w, h = f["book"]
-    b = book(w, h, f["fold"], mats)
+    b = book(w, h, f["fold"], mats, f.get("title"))
     grow = (h - 1.45) / 2
     b.location = (0, -0.62 + grow * 0.375, -1.0 - grow * 0.927 - f["drop"])
     b.rotation_euler = (math.radians(-68), 0, 0)

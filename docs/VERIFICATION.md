@@ -12,7 +12,7 @@ Regenerate evidence after a material change. Do not infer current performance fr
 
 For authorized local tests of a release-equivalent build, run `./gradlew :app:assembleRelease`. Without the release key's environment variables, it writes the unsigned `app/build/outputs/apk/release/app-release-unsigned.apk`, and with them, the signed `app-release.apk`; sign a local copy with the key of the installed app. Use `adb install -r` only when its signing certificate matches the installed app; do not uninstall to work around a mismatch, because uninstalling removes local data.
 
-Published releases come only from the [release workflow](RELEASING.md). A local install doesn't publish anything.
+GitHub releases come only from the [release workflow](RELEASING.md), and Play releases only from the owner's upload in [Google Play closed test](GOOGLE_PLAY.md). A local install doesn't publish anything.
 
 ## Physical-TV and release gates
 
