@@ -1,7 +1,9 @@
 """Models the Bookworms icon in Blender and renders its Android layers: two worms reading over an open book.
 
 The Apple TV repository's copy of this script renders the same model for the Apple TV, iPhone, and
-Mac icons; this copy keeps only the Android framings. Run from the repository root:
+Mac icons. This copy adds the Android framings and the banner's lettering (cover_title), which the
+Apple TV icon doesn't use; keep the shared model of the worms and the book the same in both
+copies. Run from the repository root:
 
     blender -b -P design/icon/bookworms.py
 
@@ -28,7 +30,9 @@ FRAMINGS = {
     "launcher": dict(book=(1.6, 1.45), fold=20, drop=0, spread=0, width=6.25, lower=0.28, size=(1296, 1296),
                      layers={"launcher": {"worms", "eyes", "face", "book"}}),
     # The banner frames the worms as the Apple TV icon does, with its height, and widens it to 16:9.
-    # The book runs past the bottom and both sides of the whole layer, so its edges never show.
+    # The book runs past the bottom and both sides of the whole layer, so its edges never show. That
+    # crop goes against Google's advice not to crop a banner's logo, on purpose, to match the Apple TV
+    # icon's frame.
     # The app's name is printed across the covers, split at the spine, where Google TV's home row
     # can read it: its cap height is about an eighth of the banner's.
     "banner": dict(book=(4.0, 3.0), fold=9, drop=0.16, spread=0.09, width=4.6 * 768 / 720 * 1.5, lower=0,
@@ -247,7 +251,7 @@ def book(w, h, fold, mats, title=None):
         pw = w - margin
         box("book.pages", (sgn * pw / 2, 0, tp / 2), (pw, h - margin * 1.75, tp), mats["page"], half)
         if title and sgn in title["text"]:
-            cover_title(title, sgn, h, tc, mats["title"], half)
+            cover_title(title, sgn, h, tc, mats["page"], half)
     box("book.spine", (0, 0, -tc / 2), (tc * 2.2, h, tc), mats["cover"], root)
     z = -tc - 0.004  # the flat logo's center line, as wide as the smiles
     ink_line("book.crease", [(0, -h / 2 + 0.02, z), (0, 0, z), (0, h / 2 - 0.02, z)], 0.024, mats["line"], root, 0.75)
@@ -297,8 +301,7 @@ def render(framing, folder):
     _seed[0] = 0.0
     scene = bpy.context.scene
     mats = {"worm": material("worm", PINK), "cover": material("cover", PURPLE), "page": material("page", CREAM),
-            "eye": material("eye", "#FFFAEF"), "pupil": material("pupil", "#0A0608"), "line": material("line", PLUM),
-            "title": material("title", CREAM)}
+            "eye": material("eye", "#FFFAEF"), "pupil": material("pupil", "#0A0608"), "line": material("line", PLUM)}
 
     # The book stands like one on a lectern that faces the worms behind it: its cover faces the
     # viewer, and its top edge leans toward the viewer. Extra height hangs below that top edge.

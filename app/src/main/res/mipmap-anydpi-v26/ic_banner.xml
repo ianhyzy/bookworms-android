@@ -1,3 +1,5 @@
+<!-- The book is cropped at the banner's edges on purpose, against Google's advice not to crop a
+     banner's logo, to match the Apple TV icon (design/icon/bookworms.py explains). -->
 <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
     <background android:drawable="@drawable/launcher_background" />
     <foreground android:drawable="@drawable/banner_foreground" />
