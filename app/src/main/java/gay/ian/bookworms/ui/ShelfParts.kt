@@ -44,7 +44,6 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -57,8 +56,6 @@ import androidx.tv.material3.Icon
 import androidx.tv.material3.LocalContentColor
 import androidx.tv.material3.MaterialTheme
 import coil3.compose.AsyncImage
-import coil3.request.ImageRequest
-import gay.ian.bookworms.R
 import gay.ian.bookworms.domain.*
 import java.io.File
 
@@ -91,31 +88,6 @@ internal fun ShelfBoard(modifier: Modifier = Modifier, compact: Boolean = false,
         Box(Modifier.fillMaxWidth().height(surface).background(Brush.verticalGradient(listOf(lerp(color, Color.Black, .35f), lerp(color, Color.Black, .1f)))))
         Box(Modifier.fillMaxWidth().height(edge).background(Brush.verticalGradient(listOf(lerp(color, Color.White, .08f), lerp(color, Color.Black, .12f)))))
         Box(Modifier.fillMaxWidth().height(8.dp).background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = .18f), Color.Transparent))))
-    }
-}
-
-/**
- * Whether mostly empty shelves show a framed photo. Off for now; [ShelfPhoto], its assets, and the
- * layout that places it remain.
- */
-internal const val SHOWS_SHELF_PHOTOS = false
-
-/** The framed shelf photos, in a fixed order; a seed picks the first. */
-private val shelfPhotos = listOf(R.drawable.shelf_photo_1, R.drawable.shelf_photo_2, R.drawable.shelf_photo_3)
-
-/**
- * Every photo, starting at a position chosen by `seed`. Views pick a random seed when they appear;
- * a two-shelf view gives its shelves the first two photos, which always differ.
- */
-internal fun shelfPhotos(seed: Int): List<Int> = shelfPhotos.indices.map { shelfPhotos[(seed + it).mod(shelfPhotos.size)] }
-
-/** A decorative framed photo standing on the shelf, bottom aligned and centered in its width. */
-@Composable
-internal fun ShelfPhoto(photo: Int, height: Dp, modifier: Modifier = Modifier) {
-    val context = LocalContext.current
-    val request = remember(photo) { ImageRequest.Builder(context).data(photo).size(600).build() }
-    Box(modifier.testTag("shelf-photo").clearAndSetSemantics {}, contentAlignment = Alignment.BottomCenter) {
-        AsyncImage(request, contentDescription = null, contentScale = ContentScale.Fit, modifier = Modifier.height(height))
     }
 }
 

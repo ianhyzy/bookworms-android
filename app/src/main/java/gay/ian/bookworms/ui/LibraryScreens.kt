@@ -63,7 +63,6 @@ import coil3.compose.AsyncImage
 import gay.ian.bookworms.domain.*
 import java.io.File
 import kotlin.math.roundToInt
-import kotlin.random.Random
 
 /**
  * My Shelf. With `filter`, a button under the caption clears it, passing the focused book, and
@@ -94,9 +93,7 @@ internal fun ShelfScreen(
             if (state.isPreparingArtwork) Text("Preparing covers…", style = MaterialTheme.typography.labelMedium)
         }
         Spacer(Modifier.height(12.dp))
-        // A new photo each time the view appears.
-        val photo = remember { shelfPhotos(Random.nextInt(3)).first() }
-        BookShelf(books, state, artwork, onFocus = { selectedId = it.id }, open = open, modifier = Modifier.weight(1f), photo = photo,
+        BookShelf(books, state, artwork, onFocus = { selectedId = it.id }, open = open, modifier = Modifier.weight(1f),
             downTo = clearFocus.takeIf { filter != null }, entryKey = start?.key())
         Spacer(Modifier.height(12.dp))
         BookCaption(selected, state, comparesCommunity = state.preferences.sort == Sort.HOT_TAKES)
@@ -150,8 +147,7 @@ internal fun BookCaption(book: Book, state: LibraryState, comparesCommunity: Boo
 }
 
 /**
- * A row of covers standing on a shelf board. When every book fits and at least 40% of the row
- * stays empty, `photo` stands in the empty space. A newly composed row starts at the book with
+ * A row of covers standing on a shelf board. A newly composed row starts at the book with
  * `entryKey`, and focus first enters there; afterward the row restores the cover last focused.
  * `describe` gives each cover's spoken label.
  */
@@ -160,21 +156,12 @@ internal fun BookShelf(
     books: List<Book>, state: LibraryState, artwork: ArtworkRepository,
     open: (Book) -> Unit, modifier: Modifier = Modifier,
     onFocus: (Book) -> Unit = {}, compact: Boolean = false,
-    photo: Int? = null, downTo: FocusRequester? = null, entryKey: String? = null,
+    downTo: FocusRequester? = null, entryKey: String? = null,
     describe: (Book) -> String = ::coverDescription,
 ) {
     val list = rememberLazyListState(initialFirstVisibleItemIndex = remember { entryKey?.let { key -> books.indexOfFirst { it.key() == key }.coerceAtLeast(0) } ?: 0 })
     val entry = remember { FocusRequester() }
     val base = shelfBaseInset(compact) + BOARD_SHADOW
-    // Measured from the laid-out row, so the photo never overlaps a cover.
-    val emptyPixels by remember(list) {
-        derivedStateOf {
-            val info = list.layoutInfo
-            val last = info.visibleItemsInfo.lastOrNull()
-            if (last == null || info.visibleItemsInfo.size < info.totalItemsCount) 0
-            else (info.viewportEndOffset - info.afterContentPadding - (last.offset + last.size)).takeIf { it >= info.viewportSize.width * .4f } ?: 0
-        }
-    }
     BoxWithConstraints(modifier.fillMaxWidth()) {
         val coverHeight = (maxHeight - FOCUS_ROOM - base).coerceIn(64.dp, if (compact) 180.dp else 320.dp)
         ShelfBoard(Modifier.align(Alignment.BottomCenter).testTag("shelf-board"), compact)
@@ -189,9 +176,6 @@ internal fun BookShelf(
                 CoverCard(book, state, artwork, coverHeight, onClick = { open(book) }, onFocus = { onFocus(book) }, description = describe(book), downTo = downTo,
                     modifier = if (entryKey != null && book.key() == entryKey) Modifier.focusRequester(entry) else Modifier)
             }
-        }
-        if (SHOWS_SHELF_PHOTOS && photo != null && emptyPixels > 0) {
-            ShelfPhoto(photo, coverHeight, Modifier.align(Alignment.BottomEnd).padding(bottom = base).width(with(LocalDensity.current) { emptyPixels.toDp() }))
         }
     }
 }
@@ -414,8 +398,6 @@ internal fun ComparisonScreen(state: LibraryState, data: DisplayCollections, art
     val mine = data.mine.firstOrNull { it.book.id == mineId } ?: data.mine.firstOrNull()
     val theirs = data.theirs.firstOrNull { it.book.id == theirsId } ?: data.theirs.firstOrNull()
     val reader = state.selectedReader()
-    // Different photos on the two shelves, chosen again each time the view appears.
-    val photos = remember { shelfPhotos(Random.nextInt(3)) }
     val empty = data.mine.isEmpty() && data.theirs.isEmpty()
     Column(Modifier.fillMaxSize().entryFocus(entryCover.takeIf { start != null }), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         // The controls share the first row label's line so the two shelves keep their height.
@@ -428,7 +410,7 @@ internal fun ComparisonScreen(state: LibraryState, data: DisplayCollections, art
         if (empty) SocialEmpty(state, "Compare your shelves", "Choose a reader you follow to compare rated books. A Hardcover connection is required.")
         else {
             CompareGrid(
-                data.mine.map { it.book.copy(personalRating = it.rating) }, data.theirs.map { it.book }, reader, state, artwork, photos,
+                data.mine.map { it.book.copy(personalRating = it.rating) }, data.theirs.map { it.book }, reader, state, artwork,
                 onFocus = { row, book -> if (row == 0) mineId = book.id else theirsId = book.id; theirRowActive = row == 1 },
                 open = { row, book -> open(if (row == 0) book else state.bookWithOwnReadingMetadata(book)) },
                 modifier = Modifier.weight(1f), start = start, entryCover = entryCover, entry = entry,
@@ -443,27 +425,17 @@ internal fun ComparisonScreen(state: LibraryState, data: DisplayCollections, art
 /**
  * Two shelves in one horizontally scrolling grid: each column holds your book and the reader's book
  * at the same position, so Up and Down move within a column and both rows scroll together. Covers
- * share one column width, so the rows line up. A row with a mostly empty tail shows a shelf photo.
- * The grid starts at the column of `start`, a row and column, whose cover `entryCover` requests.
+ * share one column width, so the rows line up. The grid starts at the column of `start`, a row and column, whose cover `entryCover` requests.
  */
 @Composable
 private fun CompareGrid(
-    mine: List<Book>, theirs: List<Book>, reader: Reader?, state: LibraryState, artwork: ArtworkRepository, photos: List<Int>,
+    mine: List<Book>, theirs: List<Book>, reader: Reader?, state: LibraryState, artwork: ArtworkRepository,
     onFocus: (row: Int, book: Book) -> Unit, open: (row: Int, book: Book) -> Unit, modifier: Modifier = Modifier,
     start: Pair<Int, Int>? = null, entryCover: FocusRequester? = null, entry: Book? = null,
 ) {
     val list = rememberLazyListState(initialFirstVisibleItemIndex = start?.second ?: 0)
     val base = shelfBaseInset(compact = true) + BOARD_SHADOW
     val labelHeight = 30.dp
-    // Empty space after each row's last book, measured from the laid-out grid.
-    fun emptyAfter(count: Int) = derivedStateOf {
-        val info = list.layoutInfo
-        val last = info.visibleItemsInfo.firstOrNull { it.index == count - 1 }
-        if (count == 0 || last == null) 0
-        else (info.viewportEndOffset - info.afterContentPadding - (last.offset + last.size)).takeIf { it >= info.viewportSize.width * .4f } ?: 0
-    }
-    val emptyMine by remember(list, mine.size) { emptyAfter(mine.size) }
-    val emptyTheirs by remember(list, theirs.size) { emptyAfter(theirs.size) }
     BoxWithConstraints(modifier.fillMaxWidth()) {
         val rowHeight = (maxHeight - labelHeight) / 2
         val coverHeight = (rowHeight - FOCUS_ROOM - base).coerceIn(48.dp, 240.dp)
@@ -498,11 +470,6 @@ private fun CompareGrid(
                     }
                 }
             }
-        }
-        // Reading the empty space in composition recomposes the grid after layout, so only when photos show.
-        if (SHOWS_SHELF_PHOTOS) listOf(emptyMine to 0.dp, emptyTheirs to rowHeight + labelHeight).forEachIndexed { row, (pixels, top) ->
-            val density = LocalDensity.current
-            if (pixels > 0) ShelfPhoto(photos[row], coverHeight, Modifier.align(Alignment.TopEnd).offset(y = top).padding(top = FOCUS_ROOM).width(with(density) { pixels.toDp() }).height(rowHeight - FOCUS_ROOM - base))
         }
     }
 }
@@ -628,8 +595,7 @@ internal fun FriendsPicksScreen(state: LibraryState, picks: List<FriendPick>, ar
         } else {
             val books = remember(picks) { picks.map { it.book } }
             val byId = remember(picks) { picks.associateBy { it.book.id } }
-            val photo = remember { shelfPhotos(Random.nextInt(3)).first() }
-            BookShelf(books, state, artwork, onFocus = { selectedId = it.id }, open = { open(state.bookWithOwnReadingMetadata(it)) }, modifier = Modifier.weight(1f), photo = photo, entryKey = start?.key(),
+            BookShelf(books, state, artwork, onFocus = { selectedId = it.id }, open = { open(state.bookWithOwnReadingMetadata(it)) }, modifier = Modifier.weight(1f), entryKey = start?.key(),
                 describe = { book -> byId[book.id]?.let { "${book.title}, ${book.author}. Loved by ${it.lovedBy()}. Friends' average ${it.average()} out of 5. Open details" } ?: coverDescription(book) })
             PickCaption(selected, state, artwork)
         }

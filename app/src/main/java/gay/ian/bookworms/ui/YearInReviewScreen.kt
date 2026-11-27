@@ -24,7 +24,6 @@ import java.text.NumberFormat
 import java.time.Month
 import java.time.format.TextStyle
 import java.util.Locale
-import kotlin.random.Random
 
 /**
  * One calendar year of reading: totals, books per month, top genres, the most-read author,
@@ -43,7 +42,6 @@ internal fun YearInReviewScreen(state: LibraryState, years: List<YearInReview>, 
     }
     // Statistics are text, not controls, so they take focus only for TalkBack.
     val talkBack = LocalAccessibilityPreferences.current?.talkBack == true
-    val photo = remember { shelfPhotos(Random.nextInt(3)).first() }
     val start = remember { review.shelf.firstOrNull { it.isEntry(entry) } }
     val shelfFocus = remember { FocusRequester() }
     var selectedId by rememberSaveable(review.year) { mutableStateOf((start ?: review.shelf.firstOrNull())?.id) }
@@ -61,7 +59,7 @@ internal fun YearInReviewScreen(state: LibraryState, years: List<YearInReview>, 
             if (review.longest != null) Records(review, Modifier.width(270.dp).focusable(talkBack))
         }
         // Another year's shelf doesn't hold `start`.
-        BookShelf(review.shelf, state, artwork, onFocus = { selectedId = it.id }, open = open, modifier = Modifier.weight(1f).focusRequester(shelfFocus), photo = photo,
+        BookShelf(review.shelf, state, artwork, onFocus = { selectedId = it.id }, open = open, modifier = Modifier.weight(1f).focusRequester(shelfFocus),
             entryKey = start?.key()?.takeIf { key -> review.shelf.any { it.key() == key } })
         selected?.let { BookCaption(it, state) }
     }
