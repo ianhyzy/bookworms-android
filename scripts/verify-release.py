@@ -42,7 +42,7 @@ def verify(path):
         print(f'{path.name}: Baseline Profile present; {len(libraries)} native libraries checked.')
         if not libraries:
             print('No app-bundled native code: the managed app has no ABI split or ELF page-size dependency.')
-        print('This structural check does not verify signing, Play acceptance, manifest policy, or physical TV behavior.')
+        print('This structural check does not verify signing, manifest policy, or physical TV behavior.')
 
 
 if __name__ == '__main__':

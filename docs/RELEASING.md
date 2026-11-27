@@ -1,38 +1,67 @@
-# Release preparation
+# Releasing
 
-Keep the application ID stable so updates preserve data. [Release readiness](RELEASE_READINESS.md#candidate-build-and-automated-checks) explains how to choose the version name and code.
+Bookworms for Android TV ships as a signed APK on the repository's [GitHub Releases](https://github.com/ianhyzy/bookworms-android/releases) page. Pushing a version tag runs the [release workflow](../.github/workflows/release.yml), which builds the release APK with the example profile, signs it, checks it, and publishes a release with the APK and notes that link to the README's install prompt. Keep the application ID `gay.ian.bookworms` and the signing key stable, so that `adb install -r` updates an installed copy and keeps its data.
 
-For hardware testing through Google Play, follow [Internal testing](INTERNAL_TESTING.md). Reuse the existing Play application and upload key for subsequent candidates; a local preview update is separate from a Play release.
+## One-time signing setup
 
-## Prepare a candidate
-
-1. Run the local checks and TV instrumentation described in [testing](TESTING.md).
-2. Generate the Baseline Profile, build the optimized release bundle, and run `scripts/verify-release.py` on that exact artifact.
-3. Test a release-equivalent build on a physical Android/Google TV against the [physical-TV gates](RELEASE_READINESS.md#physical-tv-gates).
-4. Sign with the existing upload key using the [local signing helper](INTERNAL_TESTING.md#signing) or Android Studio. Never regenerate the key for routine updates or commit a keystore, password, or token. Keep a secure backup of the signing key and record its certificate fingerprint.
-5. Validate the signed Android App Bundle and its manifest with Play Console when upload is authorized. App bundles are required for TV distribution. Verify target SDK eligibility, both ARM architectures for any bundled native libraries, and 16 KB page compatibility.
-
-## Store materials
-
-`docs/store` contains the store artwork and the [listing draft](store/LISTING.md); no app screenshots are checked in. The [store artwork guide](store/ASSETS.md) identifies the 512×512 icon, 1024×500 feature graphic, and 1280×720 TV banner, and describes how to capture screenshots. The [store gates](RELEASE_READINESS.md#store-and-distribution-gates) list the policy, declarations, reviewer access, and rights to confirm.
-
-No Play Console application, external repository, store upload, review credentials, production service, or public policy site is created by the local build workflow.
-
-## Remaining release gates
-
-Use the [release-readiness checklist](RELEASE_READINESS.md) for candidate-specific evidence. A debug APK or unsigned AAB does not establish store readiness.
-
-## Current TV requirements
-
-Check Google's [TV app quality requirements](https://developer.android.com/docs/quality-guidelines/tv-app-quality) for each candidate, including SDK eligibility, App Bundle distribution, launcher icon/banner, ARM architectures, and native-library page compatibility. The checked-in app sets minSdk 31 and compile/target SDK 37. AndroidX supplies small native graphics/DataStore libraries, so compatibility must be verified on every dependency update.
-
-Use Google's [bundletool](https://github.com/google/bundletool/releases) to validate the final bundle locally, then check generated APK alignment with the SDK build tools:
+The owner runs this once on his Mac, signed in to 1Password (`op`) and GitHub (`gh`):
 
 ```sh
-java -jar /path/to/bundletool-all.jar validate --bundle=app/build/outputs/bundle/release/app-release.aab
-python3 scripts/verify-release.py app/build/outputs/bundle/release/app-release.aab
-# For an APK generated from the bundle, or the optimized benchmark APK:
-$ANDROID_HOME/build-tools/37.0.0/zipalign -c -P 16 4 /path/to/bookworms.apk
+python3 scripts/setup-release-signing.py
 ```
 
-Local structural validation and the 16 KB emulator are separate from Play Console acceptance and a physical-TV release review.
+It creates a 4096-bit RSA key in a PKCS12 keystore with a random password, saves the keystore file and password to the 1Password item **Bookworms Android release key** in the Private vault (`--vault` picks another), and sets the repository secrets `BOOKWORMS_RELEASE_KEYSTORE_BASE64` and `BOOKWORMS_RELEASE_KEYSTORE_PASSWORD`. It prints only the certificate's SHA-256 fingerprint. It refuses to run when the item or either secret exists. `--replace` makes a new key and archives the old item, but copies signed with the old key then can't update in place: readers must uninstall, which deletes their saved data. If the script stops after saving the item, for example because `gh secret set` failed, run it again with `--replace`; before the first release, that loses nothing.
+
+The key belongs to GitHub releases only. It is separate from the retired Google Play upload key in `.local/signing`, so copies installed from Google Play can't update to a GitHub APK in place.
+
+Gradle signs release builds when `BOOKWORMS_RELEASE_KEYSTORE` (the keystore path) and `BOOKWORMS_RELEASE_KEYSTORE_PASSWORD` are set; otherwise, `./gradlew :app:assembleRelease` makes an unsigned `app-release-unsigned.apk`.
+
+## Refresh the example profile
+
+The example profile is the owner's recent reading, shown before sign-in. It is private and never enters Git: the workflow downloads it from the draft release `example-profile`, which only accounts with write access can see, and fails when `library-v1.json` is missing. Anyone can still read the profile inside a published APK.
+
+1. In the Apple TV repository (`tvos`), export the profile from the signed-in Mac app's cache:
+
+   ```sh
+   python3 -I scripts/export-example-profile.py --out /path/to/profile
+   ```
+
+2. In this repository, create the draft release if it doesn't exist, then upload the two files the Android app reads:
+
+   ```sh
+   gh release view example-profile || gh release create example-profile --draft \
+     --title 'Example profile' --notes 'Private build input. Keep this release a draft.'
+   gh release upload example-profile /path/to/profile/library-v1.json \
+     /path/to/profile/cover-choices-v1.json --clobber
+   ```
+
+Never publish the draft. Delete the exported folder when the upload finishes. A new profile reaches readers with the next release.
+
+## Publish a release
+
+Readers can download a release only from a public repository. While the repository is private, the workflow still publishes the release, with a warning, and only collaborators can download it.
+
+1. Choose the version in [the application build](../app/build.gradle.kts): a new `versionName` and a `versionCode` above every earlier release's, because Android refuses to install a lower code over a higher one.
+2. Merge the version change into `main` through a reviewed pull request, after the checks in [Testing](TESTING.md) and the [physical-TV gates](RELEASE_READINESS.md#physical-tv-gates) that the release affects.
+3. Tag the merged commit with the version name and push the tag:
+
+   ```sh
+   git tag v0.3.0
+   git push origin v0.3.0
+   ```
+
+   The workflow fails when the tag isn't `v` followed by `versionName`.
+
+## Check the release
+
+1. Watch the run with `gh run watch` and read any failed step's log.
+2. Open the [latest release](https://github.com/ianhyzy/bookworms-android/releases/latest). Confirm that it is marked latest, has one `bookworms-vX.Y.Z.apk`, and links to the README's install prompt.
+3. Download the APK and compare its certificate with the fingerprint that the setup script printed:
+
+   ```sh
+   "$ANDROID_HOME/build-tools/37.0.0/apksigner" verify --print-certs bookworms-vX.Y.Z.apk
+   ```
+
+4. Install it over an earlier GitHub release on a TV with `adb install -r`, and confirm that the saved sources and library remain.
+
+The install prompt lives only in `README.md`, which is the owner's text, and each release's notes link to it. Propose changes to the prompt to him rather than editing it.

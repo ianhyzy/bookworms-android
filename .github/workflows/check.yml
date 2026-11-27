@@ -32,6 +32,6 @@ jobs:
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-37.0' 'build-tools;37.0.0'
           set -o pipefail
       - name: Verify local test tooling
-        run: python3 -m unittest discover -s scripts -p 'test_local*.py'
+        run: python3 -m unittest discover -s scripts -p 'test_*.py'
       - name: Lint, JVM tests, and debug build
         run: scripts/check.sh --no-daemon --console=plain

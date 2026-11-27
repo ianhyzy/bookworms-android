@@ -56,7 +56,7 @@ Each run prints its report path under ignored `.local/test-runs/<run-id>/`. `--o
 
 JVM and instrumentation test tasks are forced to execute on each run; compilation still uses incremental caching. JUnit validation requires every discovered test exactly once with no failure or skip and the correct emulator identity. Capture validation requires this run's ID, a completion manifest, every expected PNG, intact image data and matching dimensions. A stale, partial or skipped capture cannot pass. The validator supports direct JUnit 4 Kotlin tests; unsupported test forms fail explicitly and require updating the discovery code and its tests.
 
-A green report means **automated checks passed**. Human visual review remains pending: inspect the gallery for clipped text, awkward spacing, cover proportions and focus visibility. It does not certify visual perfection, real TalkBack speech, real remote behavior, live accounts, optimized performance, physical-TV readiness, or Play acceptance. Keep Baseline Profile and performance runs separate below.
+A green report means **automated checks passed**. Human visual review remains pending: inspect the gallery for clipped text, awkward spacing, cover proportions and focus visibility. It does not certify visual perfection, real TalkBack speech, real remote behavior, live accounts, optimized performance, or physical-TV readiness. Keep Baseline Profile and performance runs separate below.
 
 Exit codes are `0` passed, `1` failed/interrupted/changed source, and `2` blocked by prerequisites or runtime identity. Interrupted reports and skipped phases must never be treated as a pass. If the process is forcibly killed or the host loses power, the report remains running/incomplete; its own AVDs may remain under that run's `avds` directory. Close that specific emulator before removing its run directory. Never remove `.local/signing` or reset another emulator to recover a test run.
 
@@ -65,7 +65,7 @@ Lower-level commands remain available:
 ```sh
 scripts/check.sh                         # Lint, JVM tests, debug APK only
 scripts/test-tv.sh emulator-5580         # Existing isolated TV emulator; no capture by default
-python3 -m unittest discover -s scripts -p 'test_local*.py'
+python3 -m unittest discover -s scripts -p 'test_*.py'
 ```
 
 ### Windows
@@ -136,8 +136,8 @@ source scripts/android-env.sh
 ./gradlew :baselineprofile:clean
 ANDROID_SERIAL=emulator-5582 ./gradlew :app:generateReleaseBaselineProfile \
   -Pandroid.testInstrumentationRunnerArguments.class=gay.ian.bookworms.baselineprofile.BookwormsBaselineProfile
-./gradlew :app:bundleRelease
-python3 scripts/verify-release.py app/build/outputs/bundle/release/app-release.aab
+./gradlew :app:assembleRelease
+python3 scripts/verify-release.py app/build/outputs/apk/release/app-release-unsigned.apk
 ```
 
 The plugin merges every capture left in `baselineprofile/build`, so the clean step keeps rules for removed code out of the generated profile. When the plugin copies the result into `app/src/release/generated/baselineProfiles`, the app build marks every method rule hot (`H`): ART compiles only hot methods ahead of time, and captures mark most methods startup (`S`) or post-startup (`P`) only. The test-only `baselineprofile` module closes the first-launch welcome popup or Hardcover sign-in card with Back; opening it requests an anonymous link code from Hardcover. It captures sample-library startup, remote browsing, details, and opening Compare Shelves and Book Club from the drawer. It also supplies optimized startup and frame-timing benchmarks:
