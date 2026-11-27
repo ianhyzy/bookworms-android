@@ -1,7 +1,7 @@
 """Models the Bookworms icon in Blender and renders its Android layers: two worms reading over an open book.
 
-The Apple TV, iPhone, and Mac apps render the same model from their own copy of this script; this
-copy keeps only the Android framings. Run from the repository root:
+The Apple TV repository's copy of this script renders the same model for the Apple TV, iPhone, and
+Mac icons; this copy keeps only the Android framings. Run from the repository root:
 
     blender -b -P design/icon/bookworms.py
 
@@ -20,7 +20,8 @@ SHADE = (0.15, 1.6, 0.8)
 
 # Each framing: book half-width and height, how far each half folds back in degrees, how far the
 # book sits below its square-icon place, how far each worm moves outward, the camera's width in
-# scene units and how far it moves down from the Apple TV framing's center, the image size, and the layers to write with the object groups each one holds.
+# scene units and how far it moves down from the Apple TV framing's center, the image size, and
+# the layers to write with the object groups each one holds.
 # Each image is a whole adaptive-icon layer, 1.5 times the visible icon in each direction.
 FRAMINGS = {
     # The launcher icon shows the whole book, so that no launcher mask cuts it or the worms.
@@ -28,6 +29,8 @@ FRAMINGS = {
                      layers={"launcher": {"worms", "eyes", "face", "book"}}),
     # The banner frames the worms as the Apple TV icon does, with its height, and widens it to 16:9.
     # The book runs past the bottom and both sides of the whole layer, so its edges never show.
+    # Google's TV banner guidance asks for the app's name and an uncropped logo; this banner breaks
+    # both on purpose to match the Apple TV icon, as Ian approved on 27 November 2026.
     "banner": dict(book=(4.0, 3.0), fold=9, drop=0.16, spread=0.09, width=4.6 * 768 / 720 * 1.5, lower=0,
                    size=(1920, 1080), layers={"banner": {"worms", "eyes", "face", "book"}}),
 }

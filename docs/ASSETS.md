@@ -7,7 +7,7 @@ Bookworms branding is adapted from Ian Hyzy's original Bookworms artwork and is 
 The launcher icon and the TV banner are adaptive icons in the 3D style of the Apple TV, iPhone, and Mac apps: two pink worms reading over an open purple book, on the cream paper gradient of those icons (`#FCF3E0` at the top to `#EFE0C2` at the bottom).
 
 - **Launcher icon** (`android:icon`, [`ic_launcher.xml`](../app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml)): the whole book and both worms, inside the 66 dp circle at the center of the 108 dp layer, so circle, squircle, and rounded-square masks never cut them.
-- **TV banner** (`android:banner`, [`ic_banner.xml`](../app/src/main/res/mipmap-anydpi-v26/ic_banner.xml)): the Apple TV icon's composition at 16:9. The worms sit inside the banner's safe area, and the book runs past the bottom and both sides of the layer, so the banner's mask crops it as the Apple TV's frame does. The banner has no text.
+- **TV banner** (`android:banner`, [`ic_banner.xml`](../app/src/main/res/mipmap-anydpi-v26/ic_banner.xml)): the Apple TV icon's composition at 16:9. The worms sit inside the banner's safe area, and the book runs past the bottom and both sides of the layer, so the banner's mask crops it as the Apple TV's frame does. The banner has no text. Both choices break Google's banner guidance on purpose, to match the Apple TV icon.
 
 Both icons share one background, [`launcher_background.xml`](../app/src/main/res/drawable/launcher_background.xml), a gradient that matches the paper over the visible icon. Their foregrounds are the PNGs `launcher_foreground.png` (432 × 432) and `banner_foreground.png` (960 × 540) in `res/drawable-nodpi`: whole adaptive layers at xxxhdpi, 1.5 times the visible icon in each direction.
 
@@ -25,7 +25,7 @@ Then build the foregrounds from the layers with [uv](https://docs.astral.sh/uv/)
 uv run scripts/generate-icon.py
 ```
 
-The script stops if any part of the launcher layer falls outside the 66 dp safe zone.
+The script stops if any part of the launcher layer falls outside the 66 dp safe zone. Google shows the banner's safe area only as a picture, so check by eye that a new banner render keeps the worms inside it.
 
 ## Other artwork
 
