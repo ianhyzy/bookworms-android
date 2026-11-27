@@ -3,6 +3,7 @@
 package gay.ian.bookworms.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
@@ -11,6 +12,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -136,7 +138,7 @@ private fun HardcoverLinkContent(
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 FocusableParagraph(
                     stringResource(R.string.hardcover_link_instructions),
-                    Modifier.weight(1f, fill = false).focusRequester(initialFocus).testTag("hardcover-instructions"),
+                    Modifier.focusRequester(initialFocus).testTag("hardcover-instructions"),
                 )
                 link?.userCode?.let { code ->
                     Box(
@@ -162,7 +164,9 @@ private fun HardcoverLinkContent(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                 )
+                // Down from the code enters the buttons at New code, the one tvOS's card offers below it.
                 FlowRow(
+                    Modifier.focusRestorer(newCodeFocus).focusGroup(),
                     horizontalArrangement = Arrangement.spacedBy(16.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
