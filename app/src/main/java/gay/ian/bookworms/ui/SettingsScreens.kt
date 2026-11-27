@@ -79,7 +79,6 @@ private enum class SettingsSection(val title: String) { VIEWS("Views"), SHELF("S
  */
 @Composable
 internal fun SettingsScreen(state: LibraryState, model: BookwormsViewModel, busy: Boolean, onConnect: (Source) -> Unit) {
-    var disconnect by remember { mutableStateOf<Source?>(null) }
     var sectionName by rememberSaveable { mutableStateOf(SettingsSection.VIEWS.name) }
     val section = SettingsSection.valueOf(sectionName)
     val prefs = state.preferences
@@ -131,8 +130,8 @@ internal fun SettingsScreen(state: LibraryState, model: BookwormsViewModel, busy
                 SettingsSection.SOURCES -> {
                     // As on tvOS, a sync starts when the app opens and the library is more than a day old.
                     Note(if (OFFERS_CWA) "Combine enabled sources. Syncs automatically once a day." else "Syncs automatically once a day.")
-                    Columns({ SourcePanel(Source.HARDCOVER, state, busy, model, onConnect) { disconnect = it } }) {
-                        if (OFFERS_CWA) SourcePanel(Source.CWA, state, busy, model, onConnect) { disconnect = it }
+                    Columns({ SourcePanel(Source.HARDCOVER, state, busy, model, onConnect) }) {
+                        if (OFFERS_CWA) SourcePanel(Source.CWA, state, busy, model, onConnect)
                     }
                     // Unavailable while no enabled source has a working login, such as after Hardcover rejects it.
                     // A sync in progress leaves it enabled and ignores presses, so focus stays on the button
@@ -166,11 +165,11 @@ internal fun SettingsScreen(state: LibraryState, model: BookwormsViewModel, busy
             Spacer(Modifier.height(12.dp))
         }
     }
-    disconnect?.let { source -> ConfirmationDialog("Disconnect ${source.label()}?", "Remove this account's credentials, local snapshot, and protected artwork from this device.", "Disconnect", busy, { model.disconnect(source); disconnect = null }, { disconnect = null }) }
 }
 
+/** One source's account and controls. Disconnect acts at once, with no confirmation, as on tvOS. */
 @Composable
-private fun SourcePanel(source: Source, state: LibraryState, busy: Boolean, model: BookwormsViewModel, onConnect: (Source) -> Unit, onDisconnect: (Source) -> Unit) {
+private fun SourcePanel(source: Source, state: LibraryState, busy: Boolean, model: BookwormsViewModel, onConnect: (Source) -> Unit) {
     val config = state.configurations.firstOrNull { it.source == source }
     SettingsPanel {
         Text(source.label(), style = MaterialTheme.typography.titleMedium)
@@ -187,13 +186,13 @@ private fun SourcePanel(source: Source, state: LibraryState, busy: Boolean, mode
                 // login offers only Disconnect. A login needing verification also offers Disconnect, because only
                 // the same account can reconnect it.
                 val reconnect = config?.requiresVerification == true
-                Button(onClick = { if (config == null || reconnect) onConnect(source) else onDisconnect(source) }, enabled = !busy) {
+                Button(onClick = { if (config == null || reconnect) onConnect(source) else model.disconnect(source) }, enabled = !busy) {
                     Text(if (config == null) "Connect Hardcover" else if (reconnect) "Reconnect Hardcover" else "Disconnect Hardcover")
                 }
-                if (reconnect) Button(onClick = { onDisconnect(source) }, enabled = !busy) { Text("Disconnect Hardcover") }
+                if (reconnect) Button(onClick = { model.disconnect(source) }, enabled = !busy) { Text("Disconnect Hardcover") }
             } else {
                 Button(onClick = { onConnect(source) }, enabled = !busy) { Text(if (config == null) "Connect" else if (config.requiresVerification) "Verify account" else "Replace credentials") }
-                if (config != null) Button(onClick = { onDisconnect(source) }, enabled = !busy) { Text("Disconnect") }
+                if (config != null) Button(onClick = { model.disconnect(source) }, enabled = !busy) { Text("Disconnect") }
             }
         }
     }
@@ -404,20 +403,6 @@ internal fun <T> OptionDialog(title: String, options: List<T>, selected: T, labe
         }
     }
     LaunchedEffect(Unit) { initialFocus.requestFocus() }
-}
-
-@Composable
-internal fun ConfirmationDialog(title: String, text: String, confirmLabel: String, busy: Boolean, confirm: () -> Unit, dismiss: () -> Unit) {
-    val cancelFocus = remember { FocusRequester() }
-    TvDialog(dismiss = { if (!busy) dismiss() }) {
-        Text(title, style = MaterialTheme.typography.headlineSmall)
-        Text(text, style = MaterialTheme.typography.bodyLarge)
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Button(onClick = dismiss, enabled = !busy, modifier = Modifier.focusRequester(cancelFocus)) { Text("Cancel") }
-            Button(onClick = confirm, enabled = !busy) { Text(if (busy) "Working…" else confirmLabel) }
-        }
-    }
-    LaunchedEffect(Unit) { cancelFocus.requestFocus() }
 }
 
 @Composable

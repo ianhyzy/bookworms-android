@@ -932,21 +932,11 @@ class BookwormsRemoteTest {
         compose.onNode(hasText("All books") and isFocused()).assertExists()
     }
 
-    @Test fun sourcesDisconnectHardcoverAfterConfirmationKeepsFocusOnTheAccountButton() {
+    @Test fun sourcesDisconnectHardcoverActsAtOnceAndKeepsFocusOnTheAccountButton() {
         repository.state.value = repository.state.value.copy(sample = false, configurations = listOf(SourceConfiguration(Source.HARDCOVER, "7", username = "fictional-reader")))
         launch()
         openSettingsSection("Sources")
         reachFocusWithDpad(hasText("Disconnect Hardcover"))
-        press { pressDPadCenter() }
-        compose.onNodeWithText("Disconnect Hardcover?").assertIsDisplayed()
-        compose.onNodeWithText("Cancel").assertIsFocused()
-        press { pressDPadCenter() }
-        compose.onNodeWithText("Disconnect Hardcover?").assertDoesNotExist()
-        compose.onNode(hasText("Disconnect Hardcover") and isFocused()).assertExists()
-        assertTrue(repository.disconnects.isEmpty())
-        press { pressDPadCenter() }
-        press { pressDPadRight() }
-        compose.onNodeWithText("Disconnect").assertIsFocused()
         press { pressDPadCenter() }
         compose.waitUntil(5_000) { compose.onAllNodesWithText("Connect Hardcover").fetchSemanticsNodes().isNotEmpty() }
         assertEquals(listOf(Source.HARDCOVER), repository.disconnects)
