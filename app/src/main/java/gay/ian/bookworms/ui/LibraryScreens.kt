@@ -154,7 +154,7 @@ internal fun BookShelf(
     downTo: FocusRequester? = null, entryKey: String? = null,
     describe: (Book) -> String = ::coverDescription,
 ) {
-    // `null` when this row doesn't hold the entry book, such as another year's shelf.
+    // `null` when this row doesn't hold the entry book.
     val entryIndex = remember(books, entryKey) { entryKey?.let { key -> books.indexOfFirst { it.key() == key }.takeIf { it >= 0 } } }
     val list = rememberLazyListState(initialFirstVisibleItemIndex = entryIndex ?: 0)
     val entry = remember { FocusRequester() }

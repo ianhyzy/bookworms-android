@@ -88,8 +88,10 @@ class DefaultLibraryRepository(
                 // A repeated press within the cooldown does nothing, as on tvOS.
                 if (manual && now() - lastManual in 0 until MANUAL_COOLDOWN && lastManual != 0L) return
                 if (manual) lastManual = now()
+                // Read before the task starts, which can begin its own social sync at once.
+                val socialBefore = socialPass
                 refreshes.async { active?.work?.join(); performRefresh(manual, socialOnly) }
-                    .also { refreshTask = RefreshTask(it, socialPass) }
+                    .also { refreshTask = RefreshTask(it, socialBefore) }
             }
         }
         try { work.await() } catch (_: CancellationException) {
