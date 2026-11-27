@@ -123,6 +123,9 @@ fun BookwormsApp(repository: LibraryRepository, artwork: ArtworkRepository, hard
     // The cover whose Select opened the details, and its pinned lazy item. They are not saved: after
     // recreation, closing enters the view.
     var detailsOrigin by remember { mutableStateOf<FocusRequester?>(null) }
+    // The details that Back from a filtered shelf reopened and the filter that shelf showed, whose
+    // button takes focus there; cleared with the origin.
+    var filterReturn by remember { mutableStateOf<Pair<Book, ShelfFilter>?>(null) }
     val originPin = remember { arrayOfNulls<PinnableContainer.PinnedHandle>(1) }
     val recordOrigin = remember {
         { cover: FocusRequester, item: PinnableContainer? ->
@@ -135,6 +138,7 @@ fun BookwormsApp(repository: LibraryRepository, artwork: ArtworkRepository, hard
         originPin[0]?.release()
         originPin[0] = null
         detailsOrigin = null
+        filterReturn = null
     }
     val contentFocus = remember { FocusRequester() }
     // True only while focus returns from details to the view, the one time it may leave the page.
@@ -212,11 +216,13 @@ fun BookwormsApp(repository: LibraryRepository, artwork: ArtworkRepository, hard
     // Back on a shelf that details filtered clears the filter and reopens those details over their view, once.
     BackHandler(enabled = !ambient && details == null && credentials == null && !showWelcome && destination == Destination.SHELF && shelfFilter != null && filterOrigin != null) {
         val (book, view) = filterOrigin ?: return@BackHandler
+        val filter = shelfFilter ?: return@BackHandler
         model.filterShelf(null)
         shelfChange = ShelfChange(null, book)
         destinationName = view.name
         // The view composes again under the details; closing them enters it at `book`.
         clearOrigin()
+        filterReturn = book to filter
         details = book
     }
     val dark = when (state.preferences.appearance) {
@@ -402,6 +408,7 @@ fun BookwormsApp(repository: LibraryRepository, artwork: ArtworkRepository, hard
                     onOpenBook = { details = it },
                     exitAllowed = { leavingDetails[0] },
                     dismiss = ::closeDetails,
+                    focusedFilter = filterReturn?.takeIf { it.first == book }?.second,
                 )
             }
             if (showWelcome) {

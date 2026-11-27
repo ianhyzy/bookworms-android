@@ -588,8 +588,10 @@ class BookwormsRemoteTest {
         press { pressDPadCenter() }
         // The pick's author has no books on My Shelf; the filtered shelf is prepared off the main thread.
         compose.waitUntil(5_000) { compose.onAllNodesWithText("No books on your shelf match").fetchSemanticsNodes().isNotEmpty() }
+        // Back reopens the details on the author button that set the filter.
         press { pressBack() }
-        compose.onNodeWithText("Back to shelf").assertIsDisplayed().assertIsFocused()
+        compose.onNodeWithText("Back to shelf").assertIsDisplayed()
+        compose.onNodeWithTag("detail-author").assertIsFocused()
         compose.onNodeWithContentDescription("Friends' Picks").assertIsSelected()
         // Friends' Picks composed again under the details; closing them focuses the same pick.
         press { pressBack() }
@@ -622,7 +624,8 @@ class BookwormsRemoteTest {
         press { pressDPadUp() }
         compose.onNodeWithContentDescription(firstBook).assertIsFocused()
         press { pressBack() }
-        compose.onNodeWithText("Back to shelf").assertIsDisplayed().assertIsFocused()
+        compose.onNodeWithText("Back to shelf").assertIsDisplayed()
+        compose.onNodeWithTag("detail-author").assertIsFocused()
         pressWithoutDrawerFocus({ pressBack() }) { compose.onAllNodesWithText("Back to shelf").fetchSemanticsNodes().isEmpty() }
         awaitFocus(firstBook)
         compose.onNodeWithContentDescription("A Field Guide to Elsewhere, Morgan Vale. Open details").assertExists()
@@ -694,6 +697,24 @@ class BookwormsRemoteTest {
         compose.onNodeWithTag("clear-shelf-filter").assertDoesNotExist()
     }
 
+    @Test fun backFromAGenreFilteredShelfFocusesTheGenreThatSetIt() {
+        launch()
+        awaitInitialFocus()
+        press { pressDPadRight() }
+        press { pressDPadCenter() }
+        press { pressDPadRight() }
+        press { pressDPadDown() }
+        compose.onNodeWithTag("detail-genre-Fantasy").assertIsFocused()
+        pressWithoutDrawerFocus({ pressDPadCenter() }) { compose.onAllNodesWithTag("clear-shelf-filter").fetchSemanticsNodes().isNotEmpty() }
+        awaitFocus(firstBook)
+        pressWithoutDrawerFocus({ pressBack() }) { compose.onAllNodesWithTag("book-details").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithTag("detail-genre-Fantasy").assertIsFocused()
+        // Closing the details enters the unfiltered shelf at the book.
+        pressWithoutDrawerFocus({ pressBack() }) { compose.onAllNodesWithTag("book-details").fetchSemanticsNodes().isEmpty() }
+        awaitFocus(firstBook)
+        compose.onNodeWithTag("clear-shelf-filter").assertDoesNotExist()
+    }
+
     @Test fun emptyFilteredShelfOffersAllBooksAndBackReopensDetailsOverTheirView() {
         repository.state.value = repository.state.value.let { it.copy(preferences = it.preferences.copy(collection = gay.ian.bookworms.domain.Collection.OWNED)) }
         launch()
@@ -708,7 +729,8 @@ class BookwormsRemoteTest {
         compose.onNodeWithText("No books on your shelf match").assertIsDisplayed()
         compose.onNodeWithText("Show all books").assertIsDisplayed()
         press { pressBack() }
-        compose.onNodeWithText("Back to shelf").assertIsDisplayed().assertIsFocused()
+        compose.onNodeWithText("Back to shelf").assertIsDisplayed()
+        compose.onNodeWithTag("detail-author").assertIsFocused()
         compose.onNodeWithContentDescription("Compare Shelves").assertIsSelected()
         press { pressBack() }
         compose.onNodeWithText("Back to shelf").assertDoesNotExist()

@@ -86,14 +86,19 @@ private sealed interface ReviewsState {
  * Details are an opaque full-screen page in the app's window, composed over the view that opened
  * them, so opening them creates no window. Remote moves stay on the page; focus leaves it only while
  * `exitAllowed` returns true, when the caller returns focus to the view before closing it. Back calls
- * `dismiss`.
+ * `dismiss`. The page opens with focus on **Back to shelf**, or on the author or genre button that
+ * set `focusedFilter`, the filter of the shelf that Back returned from to these details.
  */
 @Composable
 internal fun BookDetails(
     book: Book, state: LibraryState, artwork: ArtworkRepository, loadReviews: suspend (Book) -> List<CommunityReview>,
     onShowShelf: ((ShelfFilter) -> Unit)?, onOpenBook: (Book) -> Unit, exitAllowed: () -> Boolean, dismiss: () -> Unit,
+    focusedFilter: ShelfFilter? = null,
 ) {
     val initialFocus = remember { FocusRequester() }
+    // The filter button that takes focus as the page opens. It clears once that button has focus,
+    // so the lazy list composing the button again never moves focus.
+    val entryFilter = remember(book.key()) { mutableStateOf(focusedFilter.takeIf { onShowShelf != null }) }
     val density = LocalDensity.current
     val coverColumnWidth = 230.dp * density.fontScale.coerceIn(1f, 1.2f)
     val description = remember(book.description) { book.description?.trim()?.takeIf { it.isNotEmpty() } ?: "No description is available for this edition." }
@@ -157,9 +162,9 @@ internal fun BookDetails(
                             // The series button wraps below the author when the row is too narrow. Right moves
                             // only from the author to the series, never down to the ratings.
                             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                if (onShowShelf != null) DetailChip(book.author, "Show your books by this author",
+                                if (onShowShelf != null) ShelfFilterChip(ShelfFilter.Author(book.author), "Show your books by this author",
                                     Modifier.testTag("detail-author").focusProperties { right = if (series != null) seriesFocus else FocusRequester.Cancel },
-                                    Icons.Default.Person, MaterialTheme.typography.titleMedium) { onShowShelf(ShelfFilter.Author(book.author)) }
+                                    entryFilter, onShowShelf, Icons.Default.Person, MaterialTheme.typography.titleMedium)
                                 else Text(book.author, style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onBackground.copy(alpha = .72f))
                                 series?.let { info ->
                                     val position = book.seriesPosition ?: info.books.firstOrNull { it.id == book.id }?.position
@@ -174,7 +179,7 @@ internal fun BookDetails(
                             Modifier.testTag("detail-hardcover-qr"), captionColor = MaterialTheme.colorScheme.onBackground.copy(alpha = .72f))
                     }
                 }
-                item { DetailOverview(book, state, onShowShelf, if (offersReviews) openReviews else null) }
+                item { DetailOverview(book, state, onShowShelf, entryFilter, if (offersReviews) openReviews else null) }
                 // Reviews load right below the ratings that request them, above any friends' cards.
                 when (val current = reviews) {
                     ReviewsState.Idle -> Unit
@@ -207,7 +212,7 @@ internal fun BookDetails(
         // The pop-up closes first; details then switch to the chosen book with Back focused.
         if (chosen.id != book.id) onOpenBook(chosen)
     }
-    LaunchedEffect(book.key()) { initialFocus.requestFocus() }
+    LaunchedEffect(book.key()) { if (entryFilter.value == null) initialFocus.requestFocus() }
 }
 
 /**
@@ -277,6 +282,25 @@ private fun positionLabel(position: Double) = "#${position.score()}"
  * A compact capsule in details that filters My Shelf or opens the series. TalkBack names its
  * action; with animations off it doesn't grow on focus.
  */
+/**
+ * A button named for `filter` that filters My Shelf by it. When `entry` holds `filter`, the button
+ * takes focus as it first composes, which in the details list is as the list lays out, then clears
+ * `entry`.
+ */
+@Composable
+private fun ShelfFilterChip(
+    filter: ShelfFilter, action: String, modifier: Modifier, entry: MutableState<ShelfFilter?>, onShowShelf: (ShelfFilter) -> Unit,
+    icon: ImageVector? = null, style: TextStyle = MaterialTheme.typography.labelLarge,
+) {
+    val focus = remember { FocusRequester() }
+    val takesFocus = entry.value == filter
+    DetailChip(filter.name, action, if (takesFocus) modifier.focusRequester(focus) else modifier, icon, style) { onShowShelf(filter) }
+    if (takesFocus) LaunchedEffect(Unit) {
+        focus.requestFocus()
+        entry.value = null
+    }
+}
+
 @Composable
 private fun DetailChip(text: String, action: String, modifier: Modifier, icon: ImageVector? = null, style: TextStyle = MaterialTheme.typography.labelLarge, select: () -> Unit) {
     AssistChip(
@@ -319,7 +343,7 @@ private fun FactsLine(book: Book) {
  * description enter at the first genre button.
  */
 @Composable
-private fun DetailOverview(book: Book, state: LibraryState, onShowShelf: ((ShelfFilter) -> Unit)?, openReviews: (() -> Unit)?) {
+private fun DetailOverview(book: Book, state: LibraryState, onShowShelf: ((ShelfFilter) -> Unit)?, entryFilter: MutableState<ShelfFilter?>, openReviews: (() -> Unit)?) {
     val fontScale = LocalDensity.current.fontScale
     val genres = remember(book.genres) { book.englishGenres().take(3) }
     val firstGenre = remember { FocusRequester() }
@@ -334,14 +358,14 @@ private fun DetailOverview(book: Book, state: LibraryState, onShowShelf: ((Shelf
                 facts = if (finished != null || genres.isNotEmpty()) { {
                     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         finished?.let { MetadataItem("Finished", it, Icons.Default.CheckCircle) }
-                        Genres(genres, onShowShelf, firstGenre)
+                        Genres(genres, onShowShelf, firstGenre, entryFilter)
                     }
                 } } else null,
             ) { Ratings(book, openReviews) }
         } else {
             Column(Modifier.testTag("book-metadata").then(entry), verticalArrangement = Arrangement.spacedBy(16.dp)) {
                 finished?.let { MetadataItem("Finished", it, Icons.Default.CheckCircle) }
-                Genres(genres, onShowShelf, firstGenre)
+                Genres(genres, onShowShelf, firstGenre, entryFilter)
                 Ratings(book, openReviews, Modifier.height(IntrinsicSize.Min))
             }
         }
@@ -374,7 +398,7 @@ private fun BesideRatings(modifier: Modifier, facts: (@Composable () -> Unit)?, 
 
 /** Up to three genres: buttons that filter My Shelf, or text when `onShowShelf` is `null`. */
 @Composable
-private fun Genres(genres: List<String>, onShowShelf: ((ShelfFilter) -> Unit)?, first: FocusRequester, modifier: Modifier = Modifier) {
+private fun Genres(genres: List<String>, onShowShelf: ((ShelfFilter) -> Unit)?, first: FocusRequester, entryFilter: MutableState<ShelfFilter?>, modifier: Modifier = Modifier) {
     if (genres.isEmpty()) return
     // A non-breaking space keeps each dot with the genre before it.
     if (onShowShelf == null) MetadataItem("Genres", genres.joinToString(" · "), Icons.Default.Sell, modifier, lines = 3)
@@ -383,9 +407,8 @@ private fun Genres(genres: List<String>, onShowShelf: ((ShelfFilter) -> Unit)?, 
         MetadataLabel("Genres", Icons.Default.Sell, Modifier.clearAndSetSemantics {})
         FlowRow(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
             genres.forEachIndexed { index, genre ->
-                DetailChip(genre, "Show your books in this genre", Modifier.testTag("detail-genre-$genre").then(if (index == 0) Modifier.focusRequester(first) else Modifier)) {
-                    onShowShelf(ShelfFilter.Genre(genre))
-                }
+                ShelfFilterChip(ShelfFilter.Genre(genre), "Show your books in this genre",
+                    Modifier.testTag("detail-genre-$genre").then(if (index == 0) Modifier.focusRequester(first) else Modifier), entryFilter, onShowShelf)
             }
         }
     }
