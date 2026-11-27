@@ -88,12 +88,11 @@ internal fun LibraryWelcomeDialog(
                         )
                     }
                     WelcomeStage.CONNECTION -> {
-                        HardcoverConnectionContent(
+                        HardcoverLinkContent(
                             busy = busy,
                             reverify = false,
                             model = model,
                             onConnected = { stage = WelcomeStage.PREPARATION },
-                            onCancel = ::back,
                         )
                     }
                     WelcomeStage.PREPARATION -> {

@@ -252,7 +252,6 @@ class HardcoverClient(
     }
 
     private suspend fun requestOnce(query: String, variables: JsonObject, token: String): JsonObject = withContext(Dispatchers.IO) {
-        val validated = normalizeToken(token)
         mutex.withLock {
             var now = System.currentTimeMillis()
             if (now < retryAt) throw SourceFailure(SourceFailure.Kind.RATE_LIMIT, "Hardcover is limiting requests. Retry later.")
@@ -261,7 +260,7 @@ class HardcoverClient(
             nextRequestAt = now + pacingMillis.coerceAtLeast(0)
             coroutineContext.ensureActive()
             val body = buildJsonObject { put("query", query); put("variables", variables) }.toString().toRequestBody("application/json".toMediaType())
-            val request = Request.Builder().url(endpoint).post(body).header("Authorization", "Bearer $validated")
+            val request = Request.Builder().url(endpoint).post(body).header("Authorization", "Bearer $token")
                 .header("User-Agent", HARDCOVER_USER_AGENT).build()
             try {
                 http.newCall(request).awaitResponse().use { response ->
@@ -310,16 +309,9 @@ class HardcoverClient(
         internal fun unreachable(failure: IOException) = if (failure is java.io.InterruptedIOException)
             SourceFailure(SourceFailure.Kind.TIMEOUT, TIMEOUT_MESSAGE)
             else SourceFailure(SourceFailure.Kind.NETWORK, "Hardcover could not be reached. Check your connection.")
-        /** A token the reader entered, without an optional `Bearer` prefix; header-unsafe input fails with [SourceFailure.Kind.INVALID_INPUT]. */
-        fun normalizeToken(input: String): String =
-            headerSafeToken(input) ?: throw SourceFailure(SourceFailure.Kind.INVALID_INPUT, "Enter a valid Hardcover access token.")
-
-        /** `input` without an optional `Bearer` prefix, or `null` when it can't go in an Authorization header. */
-        fun headerSafeToken(input: String): String? {
-            val token = input.trim().let { if (it.startsWith("bearer ", true)) it.substring(7).trim() else it }
-            // Device-link OAuth tokens have no fixed prefix, so only header-unsafe input is rejected.
-            return token.takeUnless { it.isEmpty() || it.any { c -> c.isWhitespace() || c.isISOControl() } || it.length > 8192 }
-        }
+        /** `token`, or `null` when it can't go in an Authorization header. OAuth tokens have no fixed prefix, so only header-unsafe text is rejected. */
+        fun headerSafeToken(token: String): String? =
+            token.takeUnless { it.isEmpty() || it.any { c -> c.isWhitespace() || c.isISOControl() } || it.length > 8192 }
         /** Hasura's GraphQL error codes for a token it doesn't accept. */
         private val REJECTED_TOKEN_CODES = setOf("invalid-jwt", "invalid-headers")
         private fun unverified() = SourceFailure(SourceFailure.Kind.AUTHENTICATION, "Hardcover could not verify this account.")

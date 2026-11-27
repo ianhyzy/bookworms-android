@@ -369,20 +369,17 @@ class DefaultLibraryRepository(
         }
     }
 
-    override suspend fun connectHardcover(token: String) = connectHardcover(HardcoverLogin(token))
-
     override suspend fun connectHardcover(login: HardcoverLogin) = withContext(Dispatchers.IO) {
         initialize()
-        val trimmed = login.accessToken.trim().removePrefix("Bearer ").trim()
-        require(trimmed.isNotBlank() && trimmed.length <= 8192) { "Enter a valid Hardcover access token." }
+        val token = login.accessToken
         connect(Source.HARDCOVER) { expected ->
             var installed = false
             try {
-                val reader = hardcover.verify(trimmed)
+                val reader = hardcover.verify(token)
                 ensureSameAccount(Source.HARDCOVER, reader.id.toString())
-                val books = hardcover.library(trimmed)
+                val books = hardcover.library(token)
                 val previous = mutable.value.snapshots.firstOrNull { it.source == Source.HARDCOVER && it.accountId == reader.id.toString() }
-                install(expected, SourceConfiguration(Source.HARDCOVER, reader.id.toString(), username = reader.username), books, login.copy(accessToken = trimmed).encoded(), series(trimmed, books, previous))
+                install(expected, SourceConfiguration(Source.HARDCOVER, reader.id.toString(), username = reader.username), books, login.encoded(), series(token, books, previous))
                 installed = true
             } finally {
                 // A link the TV doesn't keep would otherwise stay on Hardcover's Authorized Apps page.
@@ -503,7 +500,7 @@ class DefaultLibraryRepository(
         }
     }
 
-    /** A saved Hardcover secret's refresh token; `null` for a personal access token or a login that can't be read. */
+    /** A saved Hardcover secret's refresh token; `null` for a login without one or one that can't be read. */
     private fun refreshTokenOf(saved: String?): String? =
         saved?.let { runCatching { HardcoverLogin.decode(it).refreshToken }.getOrNull() }
 

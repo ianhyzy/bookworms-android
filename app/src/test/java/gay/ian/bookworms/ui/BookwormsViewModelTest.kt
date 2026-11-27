@@ -22,9 +22,9 @@ class BookwormsViewModelTest {
     @Before fun setUp() = Dispatchers.setMain(dispatcher)
     @After fun tearDown() = Dispatchers.resetMain()
 
-    /** A repository whose Hardcover connections and syncs run the given blocks. */
+    /** A repository whose account connections and syncs run the given blocks. */
     private class Repository(
-        val onToken: suspend () -> Unit = {},
+        val onCwa: suspend () -> Unit = {},
         val onLink: suspend () -> Unit = {},
         val onRefresh: suspend () -> Unit = {},
     ) : LibraryRepository {
@@ -32,9 +32,8 @@ class BookwormsViewModelTest {
         override suspend fun initialize() = Unit
         override suspend fun refresh(manual: Boolean, socialOnly: Boolean) = onRefresh()
         override suspend fun updatePreferences(preferences: Preferences) = Unit
-        override suspend fun connectHardcover(token: String) = onToken()
         override suspend fun connectHardcover(login: HardcoverLogin) = onLink()
-        override suspend fun connectCwa(server: String, username: String, password: String) = Unit
+        override suspend fun connectCwa(server: String, username: String, password: String) = onCwa()
         override suspend fun setSourceEnabled(source: Source, enabled: Boolean) = Unit
         override suspend fun disconnect(source: Source) = Unit
     }
@@ -83,18 +82,18 @@ class BookwormsViewModelTest {
     }
 
     @Test fun anApprovedLinkWaitsForAnotherConnectionToFinish() = runTest(dispatcher) {
-        val tokenConnected = CompletableDeferred<Unit>()
+        val cwaConnected = CompletableDeferred<Unit>()
         val events = mutableListOf<String>()
-        val model = BookwormsViewModel(Repository(onToken = { events += "token"; tokenConnected.await() }, onLink = { events += "link" }), approving)
+        val model = BookwormsViewModel(Repository(onCwa = { events += "cwa"; cwaConnected.await() }, onLink = { events += "link" }), approving)
         var completed = false
-        model.hardcover("fictional-token") {}
+        model.cwa("https://cwa.test", "fictional-reader", "fictional-password") {}
         model.startHardcoverLink { completed = true }
         advanceUntilIdle()
-        assertEquals(listOf("token"), events)
+        assertEquals(listOf("cwa"), events)
         assertTrue(model.link.value?.connecting == true)
-        tokenConnected.complete(Unit)
+        cwaConnected.complete(Unit)
         advanceUntilIdle()
-        assertEquals(listOf("token", "link"), events)
+        assertEquals(listOf("cwa", "link"), events)
         assertNull(model.link.value)
         assertFalse(model.busy.value)
         assertTrue(completed)

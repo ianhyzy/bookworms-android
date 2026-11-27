@@ -119,11 +119,6 @@ internal class FictionalLibraryReview(
         compose.onNodeWithText("Connect Hardcover").remoteSelect()
         compose.waitUntil(5_000) { compose.onAllNodesWithText("BOOK-WORM").fetchSemanticsNodes().isNotEmpty() }
         capture("40-hardcover-link", hasText("BOOK-WORM"))
-        useAccessToken()
-        capture("11-hardcover-qr", hasTestTag("hardcover-create-help"))
-        compose.onNodeWithContentDescription("QR code: open hardcover.app/account/api on your phone").assertIsDisplayed()
-        compose.onNodeWithText("Enter token").remoteSelect()
-        capture("12-hardcover-entry", hasTestTag("hardcover-phone-help"))
         closeSignIn()
         settingsTab("Shelf")
         capture("14-settings-shelf", hasText("Books shown"))
@@ -262,10 +257,9 @@ internal class FictionalLibraryReview(
             capture("25-large-text-settings", hasText("Connect Hardcover") and isFocused())
             compose.onNodeWithText("Connect Hardcover").remoteSelect()
             compose.waitUntil(5_000) { compose.onAllNodesWithText("BOOK-WORM").fetchSemanticsNodes().isNotEmpty() }
-            useAccessToken()
-            assertTextScale("Enter token", 1.5f)
-            compose.onNodeWithContentDescription("QR code: open hardcover.app/account/api on your phone").assertIsDisplayed()
-            capture("26-large-text-hardcover-qr", hasTestTag("hardcover-create-help"))
+            assertTextScale("New code", 1.5f)
+            compose.onNodeWithContentDescription("QR code that opens hardcover.app/link").assertIsDisplayed()
+            capture("26-large-text-hardcover-link", hasText("BOOK-WORM"))
             closeSignIn()
         } finally {
             // Scaling is local to this composition; no persistent device setting is changed.
@@ -277,18 +271,8 @@ internal class FictionalLibraryReview(
         }
     }
 
-    /** Leaves the sign-in card for token entry as a reader does: the button row enters at New code, and Right reaches the token choice. */
-    private fun useAccessToken() {
-        compose.onNodeWithText("New code").focus()
-        device.pressDPadRight(); compose.waitForIdle()
-        compose.onNode(hasText("Use an access token instead") and isFocused()).assertExists()
-        device.pressDPadCenter(); compose.waitForIdle()
-    }
-
-    /** Token entry's Cancel returns to the sign-in card, and Back closes the card. */
+    /** Back closes the sign-in card. */
     private fun closeSignIn() {
-        compose.onNodeWithText("Cancel").remoteSelect()
-        compose.waitUntil(5_000) { compose.onAllNodesWithText("BOOK-WORM").fetchSemanticsNodes().isNotEmpty() }
         device.pressBack(); compose.waitForIdle()
         compose.onNodeWithText("Sign in to Hardcover").assertDoesNotExist()
     }
@@ -372,7 +356,7 @@ internal class FictionalLibraryReview(
         override suspend fun initialize() = Unit
         override suspend fun refresh(manual: Boolean, socialOnly: Boolean) = Unit
         override suspend fun updatePreferences(preferences: Preferences) { state.value = state.value.copy(preferences = preferences.validated()) }
-        override suspend fun connectHardcover(token: String) = error("Capture fixtures never connect accounts")
+        override suspend fun connectHardcover(login: HardcoverLogin) = error("Capture fixtures never connect accounts")
         override suspend fun connectCwa(server: String, username: String, password: String) = error("Capture fixtures never connect accounts")
         override suspend fun setSourceEnabled(source: Source, enabled: Boolean) = Unit
         override suspend fun disconnect(source: Source) = Unit

@@ -1,6 +1,5 @@
 package gay.ian.bookworms.ui
 
-import android.provider.Settings
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.CompositionLocalProvider
@@ -13,7 +12,6 @@ import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.junit4.StateRestorationTester
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
 import androidx.lifecycle.Lifecycle
@@ -21,7 +19,6 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.By
 import androidx.test.uiautomator.UiDevice
-import androidx.test.uiautomator.Until
 import gay.ian.bookworms.domain.*
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -45,12 +42,18 @@ class BookwormsRemoteTest {
         override suspend fun invalidate(source: Source) = Unit
     }
 
+    /** A fictional device-link service that never approves its code, so the sign-in card stays on it. */
+    private val link = object : HardcoverLinkGateway {
+        override suspend fun requestCode() = LinkCode("fictional-device-code", "BOOK-WORM", 5)
+        override suspend fun poll(deviceCode: String): LinkPoll = awaitCancellation()
+    }
+
     /** Shows the app and waits until `ready` appears, by default the first book's cover. */
     private fun launch(fontScale: Float? = null, ready: SemanticsMatcher = hasContentDescription(firstBook)) {
         compose.setContent {
             val density = LocalDensity.current
             CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale ?: density.fontScale)) {
-                BookwormsApp(repository, artwork)
+                BookwormsApp(repository, artwork, link)
             }
         }
         compose.waitUntil { compose.onAllNodes(ready).fetchSemanticsNodes().isNotEmpty() }
@@ -282,58 +285,19 @@ class BookwormsRemoteTest {
         compose.onNodeWithText("The ending is a surprise.").assertDoesNotExist()
     }
 
-    @Test fun settingsPermitRemoteNavigationToNativeCredentialEntry() {
-        launch()
-        openSettingsSection("Sources")
-        compose.onNodeWithText("Connect Hardcover").remoteSelect()
-        compose.onNodeWithTag("hardcover-create-help").assertIsFocused()
-        compose.onNodeWithContentDescription("Personal access token").assertDoesNotExist()
-        compose.onNodeWithText("Enter token").remoteSelect()
-        // Set the token through the field's text action rather than typing: typing focuses the field
-        // and starts the system keyboard, and a keyboard still starting up takes the next remote key.
-        compose.onNodeWithContentDescription("Personal access token").assertIsDisplayed().assertIsNotFocused()
-            .performSemanticsAction(SemanticsActions.SetText) { it(AnnotatedString("fixture-token")) }
-        compose.onNodeWithText("Verify and connect").assertIsEnabled()
-        compose.onNodeWithText("Cancel").remoteSelect()
-        // The settings button keeps its semantic focus while the dialog is open, so wait for the
-        // dialog to close, then for UI Automator, which reads only the window with input focus, to
-        // see the button: a key pressed before then would go to the closing dialog's window.
-        compose.waitUntil(5_000) { compose.onAllNodesWithText("Verify and connect").fetchSemanticsNodes().isEmpty() }
-        compose.onNode(hasText("Connect Hardcover") and isFocused()).assertExists()
-        assertTrue("The settings window did not regain input focus", device.wait(Until.hasObject(By.text("Connect Hardcover")), 5_000))
-        press { pressDPadCenter() }
-        compose.onNodeWithTag("hardcover-create-help").assertIsFocused()
-        compose.onNodeWithText("Enter token").remoteSelect()
-        compose.onNodeWithContentDescription("Personal access token")
-            .assert(SemanticsMatcher.expectValue(SemanticsProperties.EditableText, AnnotatedString("")))
-        compose.onNodeWithText("Verify and connect").assertIsNotEnabled()
-    }
-
-    @Test fun hardcoverSetupSupportsDpadNavigationWithIncreasedTextSize() {
+    @Test fun hardcoverSignInSupportsDpadNavigationWithIncreasedTextSize() {
         launch(fontScale = 1.5f)
         openSettingsSection("Sources")
         compose.onNodeWithText("Connect Hardcover").remoteSelect()
-        compose.onNodeWithTag("hardcover-create-help").assertIsDisplayed().assertIsFocused()
-        compose.onNodeWithContentDescription("QR code: open hardcover.app/account/api on your phone").assertIsDisplayed()
-        // The scopes share one focusable paragraph, a line each.
-        compose.onNodeWithText(listOf("read:me:content", "read:library", "read:catalog:data", "read:social", "read:users").joinToString("\n"))
-            .assertExists()
-        // The instruction column is above Cancel; Left crosses the action row to Enter token.
-        reachFocusWithDpad(hasText("Enter token"), leftFrom = hasText("Cancel"))
-        val device = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
-        device.pressDPadCenter()
-        compose.waitForIdle()
-        compose.onNodeWithTag("hardcover-phone-help").assertIsDisplayed().assertIsFocused()
-        compose.onNodeWithContentDescription("Personal access token").assertIsNotFocused()
-        reachFocusWithDpad(hasTestTag("hardcover-paste-help")).assertIsDisplayed()
-        reachFocusWithDpad(hasContentDescription("Personal access token")).assertIsDisplayed()
-        dismissKeyboardIfVisible()
-        reachFocusWithDpad(hasText("Setup instructions"))
-        device.pressDPadCenter()
-        compose.waitForIdle()
-        compose.onNodeWithTag("hardcover-create-help").assertIsDisplayed().assertIsFocused()
-        compose.onNodeWithContentDescription("QR code: open hardcover.app/account/api on your phone").assertIsDisplayed()
-        compose.onNodeWithContentDescription("Personal access token").assertDoesNotExist()
+        compose.onNodeWithTag("hardcover-instructions").assertIsDisplayed().assertIsFocused()
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("BOOK-WORM").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithContentDescription("QR code that opens hardcover.app/link").assertIsDisplayed()
+        reachFocusWithDpad(hasText("New code")).assertIsDisplayed()
+        // The link code is the only way to sign in.
+        compose.onNodeWithText("Use an access token instead").assertDoesNotExist()
+        press { pressBack() }
+        compose.onNodeWithText("Sign in to Hardcover").assertDoesNotExist()
+        compose.onNode(hasText("Connect Hardcover") and isFocused()).assertExists()
     }
 
     @Test fun hiddenCwaSourceIsNotOffered() {
@@ -945,10 +909,6 @@ class BookwormsRemoteTest {
 
     @Test fun firstLaunchWithoutSourcesOffersWelcomePopupAndSupportsChoiceNavigation() {
         repository.state.value = repository.state.value.let { it.copy(preferences = it.preferences.copy(welcomeCompleted = false)) }
-        val link = object : HardcoverLinkGateway {
-            override suspend fun requestCode() = LinkCode("fictional-device-code", "BOOK-WORM", 5)
-            override suspend fun poll(deviceCode: String): LinkPoll = awaitCancellation()
-        }
         compose.setContent { BookwormsApp(repository, artwork, link) }
         compose.waitUntil(5_000) { compose.onAllNodesWithTag("library-welcome").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithTag("welcome-connect-hardcover").assertIsFocused()
@@ -995,10 +955,6 @@ class BookwormsRemoteTest {
     @Test fun rejectedHardcoverLoginOffersReconnectAndDisconnectAndDisablesSync() {
         repository.state.value = repository.state.value.copy(sample = false,
             configurations = listOf(SourceConfiguration(Source.HARDCOVER, "7", username = "fictional-reader", requiresVerification = true)))
-        val link = object : HardcoverLinkGateway {
-            override suspend fun requestCode() = LinkCode("fictional-device-code", "BOOK-WORM", 5)
-            override suspend fun poll(deviceCode: String): LinkPoll = awaitCancellation()
-        }
         compose.setContent { BookwormsApp(repository, artwork, link) }
         // A rejected login still opens on the first book, with the drawer closed.
         awaitInitialFocus()
@@ -1022,8 +978,6 @@ class BookwormsRemoteTest {
         compose.onNodeWithContentDescription("QR code that opens hardcover.app/link").assertIsDisplayed()
         compose.onNodeWithText("Cancel").assertDoesNotExist()
         reachFocusWithDpad(hasText("New code"))
-        press { pressDPadRight() }
-        compose.onNode(hasText("Use an access token instead") and isFocused()).assertExists()
         press { pressBack() }
         compose.onNodeWithText("Sign in to Hardcover").assertDoesNotExist()
         compose.onNode(hasText("Reconnect Hardcover") and isFocused()).assertExists()
@@ -1145,19 +1099,6 @@ class BookwormsRemoteTest {
         compose.onNodeWithText("Start ambient mode").remoteSelect()
     }
 
-    private fun dismissKeyboardIfVisible(fieldLabel: String = "Personal access token") {
-        val keyboard = Settings.Secure.getString(compose.activity.contentResolver, Settings.Secure.DEFAULT_INPUT_METHOD)
-            ?.substringBefore('/') ?: return
-        val device = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
-        if (device.wait(Until.hasObject(By.pkg(keyboard)), 3_000)) {
-            // Back belongs to the native keyboard first; never dismiss a dialog without a visible IME.
-            device.pressBack()
-            check(device.wait(Until.gone(By.pkg(keyboard)), 3_000)) { "The native keyboard did not close after Back" }
-            compose.waitForIdle()
-        }
-        compose.onNodeWithContentDescription(fieldLabel).assertExists()
-    }
-
     private fun reachFocusWithDpad(matcher: SemanticsMatcher, leftFrom: SemanticsMatcher? = null): SemanticsNodeInteraction {
         val device = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
         repeat(30) {
@@ -1218,7 +1159,7 @@ private class FixtureRepository : LibraryRepository {
     override suspend fun initialize() = Unit
     override suspend fun refresh(manual: Boolean, socialOnly: Boolean) { refreshes++ }
     override suspend fun updatePreferences(preferences: Preferences) { state.value = state.value.copy(preferences = preferences.validated()) }
-    override suspend fun connectHardcover(token: String) = Unit
+    override suspend fun connectHardcover(login: HardcoverLogin) = Unit
     override suspend fun connectCwa(server: String, username: String, password: String) = Unit
     override suspend fun setSourceEnabled(source: Source, enabled: Boolean) = Unit
     override suspend fun disconnect(source: Source) {

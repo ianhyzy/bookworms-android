@@ -24,7 +24,7 @@ class HardcoverClientTest {
     /** Trusts the mock server's certificate. */
     private lateinit var transport: OkHttpClient
     private lateinit var client: HardcoverClient
-    private val token = "hc_pat_fixture_only"
+    private val token = "fixture-access-token"
     @Before fun setup() {
         val (https, trusting) = httpsMockServer()
         server = https
@@ -44,14 +44,6 @@ class HardcoverClientTest {
     private fun body() = Json.parseToJsonElement(server.takeRequest().body.readUtf8()).jsonObject
     private suspend fun expectFailure(kind: SourceFailure.Kind, action: suspend () -> Unit) {
         try { action(); fail("Expected $kind") } catch (error: SourceFailure) { assertEquals(kind, error.kind) }
-    }
-    @Test fun `PAT validation strips optional bearer and prevents header injection`() = runBlocking {
-        owner()
-        assertEquals(9007199254740991L, client.verify(" Bearer $token ").id)
-        assertEquals("Bearer $token", server.takeRequest().getHeader("Authorization"))
-        expectFailure(SourceFailure.Kind.INVALID_INPUT) { client.verify("  ") }
-        expectFailure(SourceFailure.Kind.INVALID_INPUT) { client.verify("hc_pat_x\r\nOther: injected") }
-        assertEquals(1, server.requestCount)
     }
     @Test fun `owner profile supplies the signed-in reader's name and photo`() = runBlocking {
         enqueue("""{"me":[{"id":9,"username":"reader","name":"Test Reader","image":{"url":"https://images.test/me.jpg"}}]}""")

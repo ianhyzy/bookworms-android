@@ -76,12 +76,20 @@ class HardcoverSessionTest {
         assertEquals("fixture-access-2", session.token())
     }
 
-    @Test fun `personal access tokens and older links are never renewed`() = runTest {
-        vault.values[Source.HARDCOVER] = "hc_pat_fixture_only"
-        assertEquals("hc_pat_fixture_only", session.token())
-        assertNull(session.renew("hc_pat_fixture_only"))
+    @Test fun `a login without a refresh token is never renewed`() = runTest {
+        val login = HardcoverLogin("fixture-access-only").encoded()
+        vault.values[Source.HARDCOVER] = login
+        assertEquals("fixture-access-only", session.token())
+        assertNull(session.renew("fixture-access-only"))
         assertTrue(spent.isEmpty())
-        assertEquals("hc_pat_fixture_only", vault.values[Source.HARDCOVER])
+        assertEquals(login, vault.values[Source.HARDCOVER])
+    }
+
+    @Test fun `a bare token that token entry saved must be signed in again`() = runTest {
+        vault.values[Source.HARDCOVER] = "fixture-pasted-token"
+        val failure = runCatching { session.token() }.exceptionOrNull() as SourceFailure
+        assertEquals(SourceFailure.Kind.AUTHENTICATION, failure.kind)
+        assertEquals("fixture-pasted-token", vault.values[Source.HARDCOVER])
     }
 
     @Test fun `concurrent rejections spend the refresh token once`() = runTest {
@@ -167,7 +175,7 @@ class HardcoverSessionTest {
     @Test fun `logins round-trip through the vault form`() {
         val login = HardcoverLogin("fixture-access", "fixture-refresh", 42)
         assertEquals(login, HardcoverLogin.decode(login.encoded()))
-        assertEquals("fixture-access", HardcoverLogin("fixture-access").encoded())
+        assertEquals(HardcoverLogin("fixture-access"), HardcoverLogin.decode(HardcoverLogin("fixture-access").encoded()))
         assertFalse(login.toString().contains("fixture"))
     }
 

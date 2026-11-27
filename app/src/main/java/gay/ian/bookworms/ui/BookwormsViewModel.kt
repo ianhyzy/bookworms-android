@@ -30,7 +30,6 @@ class BookwormsViewModel(private val repository: LibraryRepository, private val 
     private val mutableLink = MutableStateFlow<HardcoverLinkState?>(null)
     /** The visible device-link progress; the device code and approved token are never published. */
     val link = mutableLink.asStateFlow()
-    val canLink get() = linkGateway != null
     private var linkJob: Job? = null
     private val mutableReviewYear = MutableStateFlow<Int?>(null)
     /** The Year in Review year chosen this session; `null` shows the most recent year. */
@@ -74,15 +73,11 @@ class BookwormsViewModel(private val repository: LibraryRepository, private val 
     }
     fun enable(source: Source, enabled: Boolean) = action { repository.setSourceEnabled(source, enabled) }
     fun disconnect(source: Source) = action { repository.disconnect(source) }
-    fun hardcover(token: String, complete: () -> Unit) = exclusive {
-        repository.connectHardcover(token)
-        complete()
-    }
     /**
      * Requests a hardcover.app/link code and polls until the user approves, denies, or cancels.
-     * Expired codes are replaced automatically. Approval connects through the same verified path
-     * as a pasted token, as the one account operation in flight. Every failure, including one
-     * while connecting, ends on a status that offers a new code.
+     * Expired codes are replaced automatically. Approval connects the login as the one account
+     * operation in flight. Every failure, including one while connecting, ends on a status that
+     * offers a new code.
      */
     fun startHardcoverLink(complete: () -> Unit) {
         val gateway = linkGateway ?: return

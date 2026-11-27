@@ -74,7 +74,7 @@ See [architecture](ARCHITECTURE.md) for module responsibilities and [privacy](PR
 - Use fixed read-only Hardcover queries and same-origin authenticated HTTPS requests for CWA. Account changes must invalidate stale responses, social caches, and protected artwork.
 - Focus movement, details, and ambient display consume prepared local artwork. Network requests and expensive decoding, sorting, and merging belong outside composable rendering and remote-input handlers.
 
-Automated tests use fictional libraries and fake network responses by default. Real source checks are separate, explicitly authorized read-only exercises through the normal credential UI or the [private preparation workflow](TESTING.md#private-library-review). Use [Hardcover setup](HARDCOVER_AUTHENTICATION.md) for the QR code, read scopes, and Google TV keyboard flow.
+Automated tests use fictional libraries and fake network responses by default. Real source checks are separate, explicitly authorized read-only exercises through the normal credential UI or the [private preparation workflow](TESTING.md#private-library-review). Use [Hardcover setup](HARDCOVER_AUTHENTICATION.md) for the sign-in card and read scopes.
 
 ## Work with a physical TV
 
