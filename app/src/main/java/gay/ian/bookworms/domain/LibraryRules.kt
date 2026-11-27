@@ -118,7 +118,7 @@ object LibraryRules {
      */
     fun friendPicks(social: SocialSnapshot, limit: Int = BOOK_LIMIT): List<FriendPick> {
         if (social.ownBooksSyncedAt == 0L) return emptyList()
-        val read = social.ownBooks.filter { it.isFinished }.map { it.book.id }.toSet() + social.ignoredBooks
+        val read = social.ownBooks.filter { it.hasRead }.map { it.book.id }.toSet() + social.ignoredBooks
         val following = social.following.associateBy { it.id }
         val ratings = linkedMapOf<Long, MutableMap<Long, Double>>()
         val books = hashMapOf<Long, Book>()
@@ -162,7 +162,7 @@ object LibraryRules {
         val following = social.following.associateBy { it.id }
         return social.readerBooks.mapNotNull { (id, library) ->
             val reader = following[id] ?: return@mapNotNull null
-            library.firstOrNull { it.book.id == book.id && it.isFinished }?.let { FriendRead(reader, it) }
+            library.firstOrNull { it.book.id == book.id && it.hasRead }?.let { FriendRead(reader, it) }
         }.sortedWith(compareByDescending<FriendRead> { it.read.rating ?: -1.0 }
             .thenBy(textOrder()) { it.reader.name }.thenBy { it.reader.id })
     }

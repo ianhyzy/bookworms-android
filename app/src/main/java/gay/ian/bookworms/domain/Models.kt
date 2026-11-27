@@ -253,8 +253,11 @@ data class Review(val text: String = "", val spoiler: Boolean = false)
 data class CommunityReview(val id: Long, val reader: Reader, val rating: Double?, val text: String, val spoiler: Boolean, val likes: Int = 0)
 @Serializable
 data class RatedBook(val book: Book, val rating: Double? = null, val review: Review? = null, val readAt: String? = null, /** Hardcover likes on the review, when Hardcover reports them. */ val likes: Int? = null) {
-    /** Whether the library's owner finished the book or marked it read; a rating alone doesn't count. */
-    val isFinished: Boolean get() = readAt != null || book.isRead
+    /**
+     * Whether the library's owner ever finished the book or marked it read; a rating alone doesn't
+     * count. Unlike [Book.isFinished], a reread in progress still counts.
+     */
+    val hasRead: Boolean get() = readAt != null || book.isRead
 }
 @Serializable
 data class Activity(
