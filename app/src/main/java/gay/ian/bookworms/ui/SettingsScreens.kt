@@ -382,12 +382,12 @@ internal fun NativeTextField(label: String, value: String, change: (String) -> U
 
 /**
  * Picks the reader Compare Shelves and Book Club show, as the Apple TV's reader menu: Random reader,
- * then each followed reader, under no title, and Back closes it. The views offer it only while the
- * reader follows someone, but a sync can empty the list while it is open; Random reader then does
- * nothing.
+ * then each followed reader by name alone, under no title, and Back closes it. The views offer it
+ * only while the reader follows someone, but a sync can empty the list while it is open; Random
+ * reader then does nothing.
  */
 @Composable
-internal fun ReaderDialog(state: LibraryState, model: BookwormsViewModel, artwork: ArtworkRepository, dismiss: () -> Unit) {
+internal fun ReaderDialog(state: LibraryState, model: BookwormsViewModel, dismiss: () -> Unit) {
     val initialFocus = remember { FocusRequester() }
     val readers = state.social?.following.orEmpty()
     fun choose(reader: Reader) { model.preferences { it.copy(readerId = reader.id) }; dismiss() }
@@ -400,7 +400,7 @@ internal fun ReaderDialog(state: LibraryState, model: BookwormsViewModel, artwor
         }
         readers.forEach { reader ->
             Button(onClick = { choose(reader) }, scale = ButtonDefaults.scale(focusedScale = 1f), modifier = Modifier.fillMaxWidth()) {
-                ReaderLabel("${reader.name} · @${reader.username}${if (reader.id == state.preferences.readerId) " ✓" else ""}", reader, state, artwork, MaterialTheme.typography.labelLarge)
+                Text("${reader.name}${if (reader.id == state.preferences.readerId) " ✓" else ""}")
             }
         }
     }
