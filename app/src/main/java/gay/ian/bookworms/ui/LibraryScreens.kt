@@ -442,7 +442,7 @@ internal fun ComparisonScreen(state: LibraryState, data: DisplayCollections, art
             ComparisonCaption(state, artwork, if (theirRowActive) theirs else mine, reader)
         }
     }
-    if (picker) ReaderDialog(state, model, artwork) { picker = false }
+    if (picker) ReaderDialog(state, model) { picker = false }
     if (ordering) OptionDialog("Order shelves by", ComparisonOrder.entries, state.preferences.comparisonOrder, { it.label() }, dismiss = { ordering = false }) { choice -> model.preferences { it.copy(comparisonOrder = choice) }; ordering = false }
 }
 
@@ -593,7 +593,7 @@ internal fun SharedScreen(state: LibraryState, shared: List<SharedRead>, artwork
             }
         }
     }
-    if (picker) ReaderDialog(state, model, artwork) { picker = false }
+    if (picker) ReaderDialog(state, model) { picker = false }
     if (ordering) OptionDialog("Sort shared reads by", SharedSort.entries, state.preferences.sharedSort, { it.label() }, dismiss = { ordering = false }) { choice -> model.preferences { it.copy(sharedSort = choice) }; ordering = false }
 }
 
