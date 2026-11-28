@@ -322,7 +322,10 @@ class HardcoverClient(
          * private accounts: a profile without a username. Following and the feed leave those readers out.
          */
         private fun profile(row: JsonObject): Reader? = row.string("username")?.takeIf { it.isNotBlank() }?.let { reader(row) }
-        private fun reader(row: JsonObject): Reader = Reader(row.requiredLong("id"), row.string("username") ?: "Reader", row.string("name")?.takeIf { it.isNotBlank() } ?: row.string("username") ?: "Reader", safeImage(row.obj("image")))
+        private fun reader(row: JsonObject): Reader {
+            val username = row.string("username") ?: "Reader"
+            return Reader(row.requiredLong("id"), username, row.string("name")?.takeIf { it.isNotBlank() } ?: Reader.handle(username), safeImage(row.obj("image")))
+        }
         private fun book(row: JsonObject): Book {
             val authors = row.array("cached_contributors").orEmpty().map { it.requiredObject() }
                 .filter { it.string("contribution") == null || it.string("contribution") == "Author" }

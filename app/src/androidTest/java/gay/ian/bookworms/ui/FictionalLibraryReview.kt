@@ -375,6 +375,8 @@ internal class FictionalLibraryReview(
     private class ReviewFixtureRepository : LibraryRepository {
         private val reader = Reader(42L, "morgan", "Morgan")
         private val alex = Reader(43L, "alex", "Alex")
+        /** A followed reader with no name on Hardcover, whom the views show by username. */
+        private val quiet = Reader(44L, "quietpages")
         private val books = SampleLibrary.books.mapIndexed { index, book ->
             when (index) {
                 0 -> book.copy(genres = listOf("Fantasy", "Mystery", "Historical fiction", "Adventure", "Literary fiction"), communityRating = 4.23, ratingsCount = 1_240,
@@ -402,11 +404,12 @@ internal class FictionalLibraryReview(
             preferences = Preferences(readerId = reader.id, appearance = Appearance.DARK, welcomeCompleted = true),
             social = SocialSnapshot(
                 ownerId = "7",
-                following = listOf(reader, alex),
+                following = listOf(reader, alex, quiet),
                 activities = listOf(
                     Activity(91L, reader, books.first(), "Finished a book", "2026-09-17", 4.0, 3, Review(SPOILER_REVIEW, spoiler = true)),
                     Activity(92L, alex, books[1], "Started reading", "2026-09-16", null, 1, Review("A promising beginning to another fictional adventure.")),
                     Activity(93L, reader, books[2], "Rated a book", "2026-09-15", 4.5, 8),
+                    Activity(94L, quiet, books[3], "Started reading", "2026-09-14", null, 0),
                 ),
                 ownBooks = books.mapIndexed { index, book -> RatedBook(book, 5.0 - index * .1, if (index == 0) Review(MY_REVIEW) else null, book.finishedDate) },
                 readerBooks = mapOf(
