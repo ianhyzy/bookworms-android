@@ -107,7 +107,7 @@ class HardcoverClientTest {
         assertFalse(first["query"]!!.jsonPrimitive.content.contains("mutation"))
         assertTrue(body()["query"]!!.jsonPrimitive.content.startsWith("query SocialFollowing"))
     }
-    @Test fun `readers without a name go by their username with an @, as on tvOS`() = runBlocking {
+    @Test fun `readers without a name, or with a blank one, go by their username with an @`() = runBlocking {
         enqueue("""{"user_blocks":[]}""")
         enqueue("""{"followed_users":[{"id":501,"followed_user":{"id":2,"username":"brook","name":"Brook Ames"}},
             {"id":502,"followed_user":{"id":3,"username":"quietpages"}},{"id":503,"followed_user":{"id":4,"username":"blank","name":"  "}}]}""")

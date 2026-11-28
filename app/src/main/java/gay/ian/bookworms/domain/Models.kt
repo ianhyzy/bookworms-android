@@ -352,8 +352,9 @@ data class SeriesInfo(val id: Long, val name: String, /** One book per whole-num
 }
 
 /**
- * A Hardcover reader. `name` is the name every view shows, as tvOS's `displayName`: the profile's
- * name, or [handle] for a profile without one.
+ * A Hardcover reader. `name` is the name every view shows: the profile's name, or [handle] for a
+ * profile without one, as tvOS's `displayName`. The Hardcover parser also gives a blank name the
+ * handle, where tvOS shows the blank.
  */
 @Serializable
 data class Reader(val id: Long, val username: String, val name: String = handle(username), val avatarUrl: String? = null) {

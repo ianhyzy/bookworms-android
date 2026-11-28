@@ -323,8 +323,10 @@ class HardcoverClient(
          */
         private fun profile(row: JsonObject): Reader? = row.string("username")?.takeIf { it.isNotBlank() }?.let { reader(row) }
         private fun reader(row: JsonObject): Reader {
-            val username = row.string("username") ?: "Reader"
-            return Reader(row.requiredLong("id"), username, row.string("name")?.takeIf { it.isNotBlank() } ?: Reader.handle(username), safeImage(row.obj("image")))
+            val username = row.string("username")
+            // A blank name counts as none. Only the signed-in reader's own row can lack a username, and plain "Reader" names it then.
+            val name = row.string("name")?.takeIf { it.isNotBlank() } ?: username?.let(Reader::handle) ?: "Reader"
+            return Reader(row.requiredLong("id"), username ?: "Reader", name, safeImage(row.obj("image")))
         }
         private fun book(row: JsonObject): Book {
             val authors = row.array("cached_contributors").orEmpty().map { it.requiredObject() }
