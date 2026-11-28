@@ -351,10 +351,20 @@ data class SeriesInfo(val id: Long, val name: String, /** One book per whole-num
     data class SeriesBook(val id: Long, val title: String, val position: Double, val releaseYear: Int? = null, val coverUrl: String? = null)
 }
 
+/**
+ * A Hardcover reader. `name` is the name every view shows: the profile's name, or [handle] for a
+ * profile without one, as tvOS's `displayName`. The Hardcover parser also gives a blank name the
+ * handle, where tvOS shows the blank.
+ */
 @Serializable
-data class Reader(val id: Long, val username: String, val name: String = username, val avatarUrl: String? = null) {
+data class Reader(val id: Long, val username: String, val name: String = handle(username), val avatarUrl: String? = null) {
     /** The profile photo as a Hardcover artwork entry, so it is prepared and cached like a cover. */
     fun avatarArtwork(): Book? = avatarUrl?.let { Book(id = id, title = name, coverUrl = it) }
+
+    companion object {
+        /** How the views name a reader whose profile has no name: `@username`. */
+        fun handle(username: String) = "@$username"
+    }
 }
 @Serializable
 data class Review(val text: String = "", val spoiler: Boolean = false)
