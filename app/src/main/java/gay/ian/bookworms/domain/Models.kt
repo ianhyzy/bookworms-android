@@ -40,7 +40,9 @@ enum class DateStyle(val label: String, pattern: String) {
     private val formatter = DateTimeFormatter.ofPattern(pattern, Locale.US)
 
     /** Formats an ISO date or timestamp prefix; unparseable values are returned unchanged. */
-    fun format(value: String): String = isoDate(value)?.let(formatter::format) ?: value
+    fun format(value: String): String = isoDate(value)?.let { format(it) } ?: value
+
+    fun format(date: LocalDate): String = formatter.format(date)
 }
 
 /** The calendar date a `yyyy-MM-dd` date or timestamp starts with, or `null` when it starts with no valid date. */
@@ -425,6 +427,12 @@ data class LibraryState(
     val socialLoadFailed: Boolean = false,
     /** Sources whose latest library sync failed; a successful sync clears its entry. */
     val failedSources: Set<Source> = emptySet(),
+    /**
+     * When each enabled source with a working login next syncs on its own, which Settings →
+     * Sources shows as its next check, as tvOS's `sourceStatus` does. A source is missing while a
+     * sync is due.
+     */
+    val nextSyncs: Map<Source, Long> = emptyMap(),
     val isLoading: Boolean = true,
     val isRefreshing: Boolean = false,
     val isPreparingArtwork: Boolean = false,

@@ -40,12 +40,15 @@ class DefaultLibraryRepository(
     private val initialization = Mutex()
     private val refreshGate = Mutex()
     private var initialized = false
-    /** Runs every refresh task, so an account change cancels them all, including one that a queued task waits for. */
+    /**
+     * Runs every refresh task, a connection's first social sync included, so an account change
+     * cancels them all, including one that a queued task waits for.
+     */
     private val refreshes = CoroutineScope(scope.coroutineContext + SupervisorJob(scope.coroutineContext.job))
     /** The latest refresh task; guarded by [refreshGate]. */
     private var refreshTask: RefreshTask? = null
     /**
-     * The latest social sync, from a refresh or a connection, set before it starts. A social
+     * The latest social sync, which runs in a refresh task, set before it starts. A social
      * preference change cancels it alone, so a library sync that is running keeps going.
      */
     @Volatile private var socialPass: Job? = null
@@ -55,7 +58,10 @@ class DefaultLibraryRepository(
     private var browsingJob: Job? = null
     /** The example profile while it shows; only in memory, so it never syncs or saves. Guarded by [mutations]. */
     private var shownExample: ExampleProfile? = null
-    /** Counts account changes; work for an older account never saves its results. Guarded by [mutations]. */
+    /**
+     * Counts account changes, as each starts and as it saves the sources; work that began before
+     * either never saves its results. Guarded by [mutations].
+     */
     private var generation = 0L
     /** Counts changes to the reader or views that social syncs read; a social sync for older ones stops. Guarded by [mutations]. */
     private var socialGeneration = 0L
@@ -92,12 +98,23 @@ class DefaultLibraryRepository(
                 // A repeated press within the cooldown does nothing, as on tvOS.
                 if (manual && now() - lastManual in 0 until MANUAL_COOLDOWN && lastManual != 0L) return
                 if (manual) lastManual = now()
-                // Read before the task starts, which can begin its own social sync at once.
-                val socialBefore = socialPass
-                refreshes.async { active?.work?.join(); performRefresh(manual, socialOnly) }
-                    .also { refreshTask = RefreshTask(it, socialBefore) }
+                queueRefresh(manual, socialOnly)
             }
         }
+        awaitRefresh(work)
+    }
+
+    /** Starts a refresh task that runs once the latest one ends, and makes it the latest; hold [refreshGate]. */
+    private fun queueRefresh(manual: Boolean, socialOnly: Boolean): Deferred<Unit> {
+        val active = refreshTask?.work?.takeIf { it.isActive }
+        // Read before the task starts, which can begin its own social sync at once.
+        val socialBefore = socialPass
+        return refreshes.async { active?.join(); performRefresh(manual, socialOnly) }
+            .also { refreshTask = RefreshTask(it, socialBefore) }
+    }
+
+    /** Waits for a refresh task; an account change that cancels it ends the wait without a failure. */
+    private suspend fun awaitRefresh(work: Deferred<Unit>) {
         try { work.await() } catch (_: CancellationException) {
             currentCoroutineContext().ensureActive()
         }
@@ -115,8 +132,7 @@ class DefaultLibraryRepository(
                 val config = json.decodeFromString<SourceConfiguration>(row.configuration)
                 val old = row.snapshot?.let { json.decodeFromString<SourceSnapshot>(it) }
                 if (!config.enabled || config.requiresVerification) continue
-                if (!manual && old != null && now() - old.syncedAt in 0 until FRESHNESS) continue
-                if (!manual && row.failedAt != 0L && now() - row.failedAt in 0 until FAILURE_BACKOFF) continue
+                if (!manual && nextSync(row, old) != null) continue
                 try {
                     val secret = secret(config.source)
                     val (books, series) = when (config.source) {
@@ -143,6 +159,19 @@ class DefaultLibraryRepository(
             if (!hardcoverUnreadable) refreshSocial(expected, manual)
             prepareArtwork()
         } finally { mutable.update { it.copy(isRefreshing = false) } }
+    }
+
+    /**
+     * When the source of `row`, whose last snapshot is `snapshot`, next syncs on its own: a day
+     * after that snapshot, and five minutes after a failed sync, whichever is later. `null` once a
+     * sync is due, also when the clock reads earlier than either time.
+     */
+    private fun nextSync(row: SourceRow, snapshot: SourceSnapshot?): Long? {
+        val now = now()
+        return listOfNotNull(
+            snapshot?.syncedAt?.takeIf { now - it in 0 until FRESHNESS }?.plus(FRESHNESS),
+            row.failedAt.takeIf { it != 0L && now - it in 0 until FAILURE_BACKOFF }?.plus(FAILURE_BACKOFF),
+        ).maxOrNull()
     }
 
     /**
@@ -390,8 +419,10 @@ class DefaultLibraryRepository(
                 // A link the TV doesn't keep would otherwise stay on Hardcover's Authorized Apps page.
                 if (!installed) login.refreshToken?.let(session::revokeLater)
             }
-            refreshSocial(expected, true)
-            prepareArtwork()
+            // The new account's social data, synced even after a denied daily attempt, and its covers,
+            // as a refresh task that a later account change cancels and waits for. A task that began
+            // meanwhile read the previous sources and saves nothing, so this one follows it.
+            awaitRefresh(refreshGate.withLock { queueRefresh(manual = true, socialOnly = true) })
         }
     }
 
@@ -447,25 +478,33 @@ class DefaultLibraryRepository(
         if (previous != null && previous.requiresVerification && previous.accountId != identity) throw AccountMismatch()
     }
 
-    /** Starts an account change: the old account's syncs and cover downloads stop instead of finishing. */
+    /**
+     * Starts an account change: the old account's syncs and cover downloads stop instead of
+     * finishing, and the change returns once every sync has ended.
+     */
     private suspend fun beginAccountChange(): Long {
         val result = mutations.withLock { ++generation }
-        socialPass?.cancel()
         preparation?.cancel()
         refreshGate.withLock {
-            refreshes.coroutineContext.job.children.toList().forEach { it.cancelAndJoin() }
+            // All are cancelled before any is awaited, so a queued task can't start when the one it waits for ends.
+            refreshes.coroutineContext.job.run {
+                cancelChildren()
+                children.toList().forEach { it.join() }
+            }
             refreshTask = null
         }
         return result
     }
 
     /**
+     * Saves an account change's sources and starts a new [generation], so work that read them
+     * before, such as a refresh that began during a connection, never saves over the change.
      * Account changes serialize with artwork snapshot capture, not just file-cache mutation. The
      * artwork lock comes first, so waiting for a preparation to end never holds [mutations], which
      * preference presses need.
      */
     private suspend fun <T> mutateAccounts(block: suspend () -> T): T = artworkAccounts.withLock {
-        mutations.withLock { withContext(NonCancellable) { block() } }
+        mutations.withLock { withContext(NonCancellable) { block().also { generation++ } } }
     }
 
     private suspend fun install(expected: Long, connected: SourceConfiguration, books: List<Book>, secret: String, series: List<SeriesInfo>? = null) {
@@ -512,8 +551,8 @@ class DefaultLibraryRepository(
     override suspend fun setSourceEnabled(source: Source, enabled: Boolean) = withContext(Dispatchers.IO) {
         initialize()
         beginAccountChange()
-        mutations.withLock {
-            val row = dao.sources().firstOrNull { it.source == source.name } ?: return@withLock
+        mutateAccounts {
+            val row = dao.sources().firstOrNull { it.source == source.name } ?: return@mutateAccounts
             val config = json.decodeFromString<SourceConfiguration>(row.configuration)
             dao.putSource(row.copy(configuration = json.encodeToString(config.copy(enabled = enabled))))
             publish()
@@ -638,9 +677,12 @@ class DefaultLibraryRepository(
 
     /** Publishes the saved libraries, social data, and preferences; hold [mutations]. */
     private suspend fun publish() {
-        val rows = dao.sources()
-        val configs = rows.map { json.decodeFromString<SourceConfiguration>(it.configuration) }
-        val snapshots = rows.mapNotNull { it.snapshot?.let { encoded -> json.decodeFromString<SourceSnapshot>(encoded) } }
+        // Each saved source with its configuration and snapshot, decoded once.
+        val saved = dao.sources().map { row ->
+            Triple(row, json.decodeFromString<SourceConfiguration>(row.configuration), row.snapshot?.let { json.decodeFromString<SourceSnapshot>(it) })
+        }
+        val configs = saved.map { it.second }
+        val snapshots = saved.mapNotNull { it.third }
         val active = snapshots.filter { snapshot -> configs.any { it.source == snapshot.source && it.enabled && it.accountId == snapshot.accountId } }
         // A saved source ends the example profile, whose books must never mix with a real library.
         // The year and shelf filter chosen meanwhile can name its books, so they go with it, as on tvOS.
@@ -658,12 +700,14 @@ class DefaultLibraryRepository(
         val bySeries = series.associateBy { it.id }
         // Equal values keep the published instances, so Compose keys compare by identity instead of
         // walking whole libraries on the main thread.
-        val failed = rows.filter { it.failedAt != 0L }.mapNotNull { row -> Source.entries.firstOrNull { it.name == row.source } }.toSet()
+        val failed = saved.filter { (row) -> row.failedAt != 0L }.map { (_, config) -> config.source }.toSet()
+        val nextSyncs = saved.filter { (_, config) -> config.enabled && !config.requiresVerification }
+            .mapNotNull { (row, config, snapshot) -> nextSync(row, snapshot)?.let { config.source to it } }.toMap()
         mutable.update { it.copy(preferences = preferences.preferences.value, configurations = configs, snapshots = snapshots,
             books = if (merged == it.books) it.books else merged, social = if (social == it.social) it.social else social,
             example = example != null, offersExample = exampleProfile != null && configs.isEmpty() && example == null,
             isLoading = false, series = if (bySeries == it.series) it.series else bySeries,
-            failedSources = failed).withSocialFailures() }
+            failedSources = failed, nextSyncs = nextSyncs).withSocialFailures() }
     }
 
     /**

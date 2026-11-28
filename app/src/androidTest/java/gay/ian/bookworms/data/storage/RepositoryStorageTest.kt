@@ -27,6 +27,8 @@ class RepositoryStorageTest {
     private val artwork = FakeArtwork()
     private var time = 1_000_000L
     private var cwaCalls = 0
+    /** Runs before each CWA library request, with the server it asks. */
+    private var beforeCwa: suspend (String) -> Unit = {}
     /** Refresh tokens the repository asked Hardcover to revoke, recorded as soon as it asks. */
     private val revoked = mutableListOf<String>()
     // Already offered Year in Review and Friends' Picks, so saving it does not add those views.
@@ -51,7 +53,7 @@ class RepositoryStorageTest {
         exampleProfile: (suspend () -> ExampleProfile?)? = { readExample() },
         exchange: suspend (String) -> HardcoverLogin = { throw SourceFailure(SourceFailure.Kind.AUTHENTICATION, "Fixture login ended") },
     ) = DefaultLibraryRepository(database, preferences, credentials, source,
-            object : CwaGateway { override suspend fun library(server: String, username: String, password: String): List<Book> { cwaCalls++; return emptyList() } },
+            object : CwaGateway { override suspend fun library(server: String, username: String, password: String): List<Book> { cwaCalls++; beforeCwa(server); return emptyList() } },
             artwork, now = { time }, session = HardcoverSession(credentials, exchange, now = { time },
                 revoke = { revoked += it }, scope = CoroutineScope(Dispatchers.Unconfined)), exampleProfile = exampleProfile)
 
@@ -147,6 +149,18 @@ class RepositoryStorageTest {
         assertEquals(3, source.libraryCalls)
         assertTrue(repository.state.value.message!!.contains("five minutes"))
         assertFalse(repository.state.value.message!!.contains("request detail"))
+    }
+    @Test fun theNextCheckFollowsTheRefreshGates() = runBlocking {
+        repository.connectHardcover(HardcoverLogin("fixture"))
+        assertEquals(time + DefaultLibraryRepository.FRESHNESS, repository.state.value.nextSyncs[Source.HARDCOVER])
+        // A failed sync a day later waits five minutes for the next one.
+        time += DefaultLibraryRepository.FRESHNESS
+        source.failure = SourceFailure(SourceFailure.Kind.NETWORK, "Fixture offline")
+        repository.refresh()
+        assertEquals(time + DefaultLibraryRepository.FAILURE_BACKOFF, repository.state.value.nextSyncs[Source.HARDCOVER])
+        // A source that is off never syncs on its own.
+        repository.setSourceEnabled(Source.HARDCOVER, false)
+        assertNull(repository.state.value.nextSyncs[Source.HARDCOVER])
     }
     @Test fun foregroundFreshnessAndManualCooldownAreDifferent() = runBlocking {
         repository.connectHardcover(HardcoverLogin("fixture"))
@@ -253,6 +267,59 @@ class RepositoryStorageTest {
         assertNotNull("The old account's reader request stops", withTimeoutOrNull(5_000) { stopped.await() })
         refresh.await(); queued.await()
         assertTrue(repository.state.value.configurations.isEmpty())
+    }
+    @Test fun anAccountChangeCancelsEveryRefreshTaskAndWaitsForThemToEnd() = runBlocking {
+        repository.connectHardcover(HardcoverLogin("fixture"))
+        repository.updatePreferences(shelfOnly.copy(enabledViews = setOf(Destination.SHELF, Destination.COMPARISON), readerId = 8))
+        time += DefaultLibraryRepository.FRESHNESS
+        val held = HeldRequest()
+        source.beforeRated = { reader -> if (reader == 8L) held.hold() }
+        val running = async { repository.refresh() }
+        held.started.await()
+        // The running task's social sync has started, so this task waits for that task to end.
+        val queued = async(Dispatchers.IO, start = CoroutineStart.UNDISPATCHED) { repository.refresh(socialOnly = true) }
+        val requests = source.ratedCalls.size
+        // Turning on a source that is on changes no data, so only the change's cancellation stops the tasks.
+        val change = async(Dispatchers.IO) { repository.setSourceEnabled(Source.HARDCOVER, true) }
+        held.assertCancelledAndAwaitedBy(change)
+        running.await(); queued.await()
+        assertEquals("The queued task never syncs", requests, source.ratedCalls.size)
+    }
+    @Test fun aLaterAccountChangeStopsAConnectionsSocialSyncAndWaitsForIt() = runBlocking {
+        repository.updatePreferences(shelfOnly.copy(enabledViews = setOf(Destination.SHELF, Destination.COMPARISON), readerId = 8))
+        val held = HeldRequest()
+        source.beforeRated = { reader -> if (reader == 8L) held.hold() }
+        val connecting = async { runCatching { repository.connectHardcover(HardcoverLogin("fixture")) } }
+        held.started.await()
+        // A refresh meanwhile shares the connection's social sync rather than starting another.
+        val refresh = async(Dispatchers.IO, start = CoroutineStart.UNDISPATCHED) { repository.refresh() }
+        held.assertCancelledAndAwaitedBy(async(Dispatchers.IO) { repository.disconnect(Source.HARDCOVER) })
+        refresh.await()
+        assertNull("The connection neither fails nor reports cancellation", connecting.await().exceptionOrNull())
+        assertEquals(listOf(7L, 8L), source.ratedCalls)
+        assertTrue(repository.state.value.configurations.isEmpty())
+    }
+
+    /** A request that the first [hold] keeps open until cancelled, and that then takes until [end] to finish. */
+    private class HeldRequest {
+        val started = CompletableDeferred<Unit>()
+        private val stopping = CompletableDeferred<Unit>()
+        private val end = CompletableDeferred<Unit>()
+        suspend fun hold() {
+            if (!started.complete(Unit)) return
+            try { awaitCancellation() } finally { stopping.complete(Unit); withContext(NonCancellable) { end.await() } }
+        }
+        /** Asserts that `change` cancels the held request and returns only after the request has finished. */
+        suspend fun assertCancelledAndAwaitedBy(change: Deferred<Unit>) {
+            try {
+                assertNotNull("The change cancels the held request", withTimeoutOrNull(5_000) { stopping.await() })
+                assertNull("The change waits for the request to finish", withTimeoutOrNull(500) { change.await() })
+            } finally {
+                // Also after a failure, so the test's other coroutines can end.
+                end.complete(Unit)
+            }
+            change.await()
+        }
     }
     @Test fun disconnectThatCannotRemoveTheLoginStillRevokesItAndInvalidatesArtwork() = runBlocking {
         repository.connectHardcover(HardcoverLogin("fixture-access-1", "fixture-refresh-1", time + 7 * DAY))
@@ -741,6 +808,31 @@ class RepositoryStorageTest {
         repository.connectCwa("https://new.example.org", "reader", "new-password")
         assertTrue(guarded)
         assertFalse(repository.state.value.configurations.single().requiresVerification)
+    }
+    @Test fun aRefreshThatBeganDuringAConnectionNeverSavesThePreviousAccount() = runBlocking {
+        repository.connectCwa("https://old.example.org", "reader", "old-password")
+        val connecting = CompletableDeferred<Unit>()
+        val connect = CompletableDeferred<Unit>()
+        val syncing = CompletableDeferred<Unit>()
+        val answer = CompletableDeferred<Unit>()
+        beforeCwa = { server ->
+            if (server == "https://new.example.org") { connecting.complete(Unit); connect.await() }
+            else { syncing.complete(Unit); answer.await() }
+        }
+        val replacing = async { repository.connectCwa("https://new.example.org", "reader", "new-password") }
+        connecting.await()
+        // Starting after the replacement began, the refresh reads the old account and asks its server.
+        val refresh = async { repository.refresh(manual = true) }
+        syncing.await()
+        connect.complete(Unit)
+        replacing.await()
+        // The old server answers once the new account is saved.
+        answer.complete(Unit)
+        refresh.await()
+        val config = repository.state.value.configurations.single()
+        assertEquals("https://new.example.org", config.server)
+        assertFalse(config.requiresVerification)
+        assertEquals("new-password", credentials.read(Source.CWA))
     }
     @Test fun oversizedStoredPayloadsReadWithoutCursorWindowTruncation() = runBlocking {
         val payload = "Fictional 🪱📚 é ".repeat(220_000)

@@ -30,6 +30,6 @@ class BookwormsBenchmarks {
         metrics = listOf(FrameTimingMetric()),
         compilationMode = CompilationMode.Partial(BaselineProfileMode.Require),
         iterations = 5,
-        setupBlock = { pressHome(); killProcess(); launchBookworms() },
+        setupBlock = { pressHome(); killProcess(); launchBookworms(); openExample() },
     ) { browseShelf() }
 }
