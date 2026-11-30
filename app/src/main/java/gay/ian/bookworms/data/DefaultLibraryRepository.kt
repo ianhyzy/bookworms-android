@@ -77,9 +77,9 @@ class DefaultLibraryRepository(
 
     /**
      * Opens saved preferences and snapshots; the call that opens them then prepares artwork. Every
-     * operation calls this first, so the lock covers only the opening: an operation such as
-     * Disconnect never waits for the first cover downloads. The screensaver passes `false` so that
-     * starting it never downloads artwork; it shows only covers already prepared.
+     * operation calls this first, so the lock covers only the opening, never the first
+     * preparation's downloads. The screensaver passes `false` so that starting it never downloads
+     * artwork; it shows only covers already prepared.
      */
     suspend fun initialize(prepareArtwork: Boolean) = withContext(Dispatchers.IO) {
         val opened = initialization.withLock {

@@ -279,7 +279,8 @@ class RepositoryStorageTest {
         val restarted = createRepository()
         val opening = async(Dispatchers.IO) { restarted.initialize() }
         downloading.await()
-        // A year chosen meanwhile waits for that preparation to end.
+        // A year chosen meanwhile starts a second preparation behind that one: undispatched on the
+        // same dispatcher, the call launches it before `async` returns.
         val choosing = async(Dispatchers.IO, start = CoroutineStart.UNDISPATCHED) { restarted.selectReviewYear(2024) }
         assertNotNull("Disconnect stops the cover downloads instead of waiting for them",
             withTimeoutOrNull(5_000) { restarted.disconnect(Source.HARDCOVER) })

@@ -335,8 +335,9 @@ internal fun BookArtwork(
                 onSuccess = { image.value = it.painter.intrinsicSize }, onError = { failed = true },
                 modifier = Modifier.fillMaxSize().then(if (progress != null) Modifier.readingProgress(progress, progressStyle) { image.value } else Modifier))
         } else {
-            // As on the Apple TV, a cover is loading unless the book has none or loading it failed:
-            // here, its file didn't load, or no running preparation can still store it.
+            // Android's own rule, on purpose: it shows the shelf while covers download, and the
+            // Apple TV shows none until its first preparation ends. A missing cover is loading
+            // while a cover preparation runs, unless the book has none or its file failed to load.
             val status = if (book.coverUrl != null && !failed && state.isPreparingArtwork) "Loading cover…" else "Cover unavailable"
             val hue = (book.title.hashCode().toLong().let { if (it < 0) -it else it } % 360).toFloat()
             BoxWithConstraints(Modifier.fillMaxSize().background(Color.hsv(hue, .36f, .46f))) {
