@@ -519,11 +519,15 @@ class DefaultLibraryRepository(
             if (generation != expected) throw Stale()
             val oldRow = dao.sources().firstOrNull { it.source == connected.source.name }
             val oldConfig = oldRow?.let { json.decodeFromString<SourceConfiguration>(it.configuration) }
-            // Reconnecting the same account keeps its saved profile until the next social sync replaces it.
-            val config = connected.copy(profile = oldConfig?.takeIf { it.accountId == connected.accountId }?.profile)
+            // Reconnecting the same account, such as after Hardcover rejected its login, keeps its covers.
+            // It also keeps its saved profile until the next social sync replaces it.
+            val sameAccount = oldConfig?.accountId == connected.accountId
+            val config = connected.copy(profile = oldConfig?.profile?.takeIf { sameAccount })
             // A vault that can't be read must not keep the new login from replacing it.
             val oldSecret = try { credentials.read(config.source) } catch (cancelled: CancellationException) { throw cancelled } catch (_: Exception) { null }
-            artwork.invalidate(config.source)
+            // Any other connection deletes the source's covers, protected ones included, before the vault
+            // changes, and keeps downloads still running from saving theirs.
+            if (!sameAccount) artwork.invalidate(config.source)
             // A process death between vault and Room commits must never pair a new password
             // with the previous server. The old snapshot stays readable but cannot make requests.
             if (oldRow != null && oldConfig != null) dao.putSource(oldRow.copy(configuration = json.encodeToString(oldConfig.copy(requiresVerification = true))))
