@@ -2,6 +2,8 @@
 
 Bookworms for Android TV is a beautiful app that helps make e-reading more social IRL.
 
+![Bookworms on a TV, showing the example profile's shelf of recently read books](docs/screenshots/example-profile.jpg)
+
 Bookworms displays your digital library and reading activity on the big screen. In lieu of a bookshelf guests can snoop the spines of, they can look at your TV when it's not in use.
 
 Bookworms also supports comparing your reading activity and history with a user you follow on Hardcover, so you can compare each other's top rated reads, book reviews, and ~~argue~~ talk about your reading tastes.
