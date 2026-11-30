@@ -52,8 +52,11 @@ class DefaultLibraryRepository(
      * preference change cancels it alone, so a library sync that is running keeps going.
      */
     @Volatile private var socialPass: Job? = null
-    /** The latest artwork preparation, which an account change cancels instead of waiting for its downloads. */
-    @Volatile private var preparation: Job? = null
+    /**
+     * Runs every artwork preparation, one at a time under [artworkAccounts], so an account change
+     * cancels them all, waiting ones included, instead of waiting for their downloads.
+     */
+    private val preparations = CoroutineScope(scope.coroutineContext + SupervisorJob(scope.coroutineContext.job))
     /** Series cover downloads after artwork preparation; guarded by [artworkAccounts]. */
     private var browsingJob: Job? = null
     /** The example profile while it shows; only in memory, so it never syncs or saves. Guarded by [mutations]. */
@@ -73,19 +76,22 @@ class DefaultLibraryRepository(
     override suspend fun initialize() = initialize(prepareArtwork = true)
 
     /**
-     * Opens saved preferences and snapshots. The screensaver passes `false` so that starting it
-     * never downloads artwork; it shows only covers already prepared.
+     * Opens saved preferences and snapshots; the call that opens them then prepares artwork. Every
+     * operation calls this first, so the lock covers only the opening: an operation such as
+     * Disconnect never waits for the first cover downloads. The screensaver passes `false` so that
+     * starting it never downloads artwork; it shows only covers already prepared.
      */
     suspend fun initialize(prepareArtwork: Boolean) = withContext(Dispatchers.IO) {
-        initialization.withLock {
-            if (initialized) return@withLock
+        val opened = initialization.withLock {
+            if (initialized) return@withLock false
             preferences.initialize()
             mutations.withLock {
                 publish()
                 initialized = true
             }
-            if (prepareArtwork) prepareArtwork()
+            true
         }
+        if (opened && prepareArtwork) prepareArtwork()
     }
 
     override suspend fun refresh(manual: Boolean, socialOnly: Boolean) {
@@ -479,12 +485,11 @@ class DefaultLibraryRepository(
     }
 
     /**
-     * Starts an account change: the old account's syncs and cover downloads stop instead of
+     * Starts an account change: the old account's syncs and cover preparations stop instead of
      * finishing, and the change returns once every sync has ended.
      */
     private suspend fun beginAccountChange(): Long {
         val result = mutations.withLock { ++generation }
-        preparation?.cancel()
         refreshGate.withLock {
             // All are cancelled before any is awaited, so a queued task can't start when the one it waits for ends.
             refreshes.coroutineContext.job.run {
@@ -493,6 +498,8 @@ class DefaultLibraryRepository(
             }
             refreshTask = null
         }
+        // After the syncs end, so a preparation that one started is stopped too.
+        preparations.coroutineContext.job.cancelChildren()
         return result
     }
 
@@ -724,7 +731,11 @@ class DefaultLibraryRepository(
         copy(socialFailures = failures.map { it.message }.distinct(), socialLoadFailed = failures.any { it.loadFailure })
     }
 
-    private suspend fun prepareArtwork() = artworkAccounts.withLock { tracked({ preparation = it }) { prepareArtworkNow() } }
+    /**
+     * Prepares the covers the views show once earlier preparations end, and returns when this one
+     * ends, also when an account change stops it.
+     */
+    private suspend fun prepareArtwork() = preparations.launch { artworkAccounts.withLock { prepareArtworkNow() } }.join()
 
     /** Prepares the covers the views show; call through [prepareArtwork]. */
     private suspend fun prepareArtworkNow() {
