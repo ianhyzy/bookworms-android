@@ -57,6 +57,17 @@ class DefaultLibraryRepository(
      * cancels them all, waiting ones included, instead of waiting for their downloads.
      */
     private val preparations = CoroutineScope(scope.coroutineContext + SupervisorJob(scope.coroutineContext.job))
+    /**
+     * Refresh tasks that haven't ended, queued ones included, cover preparations that haven't ended,
+     * waiting ones included, and connections, which count as both; guarded by [counts].
+     * [LibraryState.isRefreshing] and [LibraryState.isPreparingArtwork] are on while theirs is above
+     * zero, so each stays on from a request until the last such work ends, also while a connection
+     * hands over to the work after it, and a library that a connection saves never shows without the
+     * cover indicator.
+     */
+    private val counts = Any()
+    private var refreshing = 0
+    private var preparing = 0
     /** Series cover downloads after artwork preparation; guarded by [artworkAccounts]. */
     private var browsingJob: Job? = null
     /** The example profile while it shows; only in memory, so it never syncs or saves. Guarded by [mutations]. */
@@ -115,8 +126,19 @@ class DefaultLibraryRepository(
         val active = refreshTask?.work?.takeIf { it.isActive }
         // Read before the task starts, which can begin its own social sync at once.
         val socialBefore = socialPass
-        return refreshes.async { active?.join(); performRefresh(manual, socialOnly) }
-            .also { refreshTask = RefreshTask(it, socialBefore) }
+        underWay(refresh = 1)
+        val work = refreshes.async { active?.join(); performRefresh(manual, socialOnly) }
+        // Also when an account change cancels the task before it starts.
+        work.invokeOnCompletion { underWay(refresh = -1) }
+        refreshTask = RefreshTask(work, socialBefore)
+        return work
+    }
+
+    /** Adds `refresh` and `preparation` to the counts of work under way and publishes whether any of each is. */
+    private fun underWay(refresh: Int = 0, preparation: Int = 0) = synchronized(counts) {
+        refreshing += refresh
+        preparing += preparation
+        mutable.update { it.copy(isRefreshing = refreshing > 0, isPreparingArtwork = preparing > 0) }
     }
 
     /** Waits for a refresh task; an account change that cancels it ends the wait without a failure. */
@@ -127,44 +149,42 @@ class DefaultLibraryRepository(
     }
 
     private suspend fun performRefresh(manual: Boolean, socialOnly: Boolean) {
-        mutable.update { it.copy(isRefreshing = true, message = null) }
-        try {
-            val expected = mutations.withLock { generation }
-            val rows = mutations.withLock { dao.sources() }
-            // Social sync skips a Hardcover vault this pass already failed to read, so one sync counts as one failure.
-            var hardcoverUnreadable = false
-            if (!socialOnly) for (row in rows) {
-                currentCoroutineContext().ensureActive()
-                val config = json.decodeFromString<SourceConfiguration>(row.configuration)
-                val old = row.snapshot?.let { json.decodeFromString<SourceSnapshot>(it) }
-                if (!config.enabled || config.requiresVerification) continue
-                if (!manual && nextSync(row, old) != null) continue
-                try {
-                    val secret = secret(config.source)
-                    val (books, series) = when (config.source) {
-                        Source.HARDCOVER -> {
-                            val reader = hardcover.verify(secret)
-                            if (reader.id.toString() != config.accountId) throw AccountMismatch()
-                            val kept = old?.takeIf { it.accountId == config.accountId }
-                            hardcover.library(secret, kept?.books.orEmpty()).let { it to series(secret, it, kept) }
-                        }
-                        Source.CWA -> cwa.library(config.server, config.username, secret) to null
+        mutable.update { it.copy(message = null) }
+        val expected = mutations.withLock { generation }
+        val rows = mutations.withLock { dao.sources() }
+        // Social sync skips a Hardcover vault this pass already failed to read, so one sync counts as one failure.
+        var hardcoverUnreadable = false
+        if (!socialOnly) for (row in rows) {
+            currentCoroutineContext().ensureActive()
+            val config = json.decodeFromString<SourceConfiguration>(row.configuration)
+            val old = row.snapshot?.let { json.decodeFromString<SourceSnapshot>(it) }
+            if (!config.enabled || config.requiresVerification) continue
+            if (!manual && nextSync(row, old) != null) continue
+            try {
+                val secret = secret(config.source)
+                val (books, series) = when (config.source) {
+                    Source.HARDCOVER -> {
+                        val reader = hardcover.verify(secret)
+                        if (reader.id.toString() != config.accountId) throw AccountMismatch()
+                        val kept = old?.takeIf { it.accountId == config.accountId }
+                        hardcover.library(secret, kept?.books.orEmpty()).let { it to series(secret, it, kept) }
                     }
-                    val replacement = SourceSnapshot(config.source, config.accountId, books, now(), series)
-                    mutations.withLock {
-                        if (generation != expected) return
-                        dao.putSource(row.copy(snapshot = json.encodeToString(replacement), failedAt = 0))
-                        publish()
-                    }
-                } catch (cancelled: CancellationException) { throw cancelled }
-                catch (failure: Exception) {
-                    if (failure is UnreadableVault && config.source == Source.HARDCOVER) hardcoverUnreadable = true
-                    if (!recordFailure(expected, config.source, failure)) return
+                    Source.CWA -> cwa.library(config.server, config.username, secret) to null
                 }
+                val replacement = SourceSnapshot(config.source, config.accountId, books, now(), series)
+                mutations.withLock {
+                    if (generation != expected) return
+                    dao.putSource(row.copy(snapshot = json.encodeToString(replacement), failedAt = 0))
+                    publish()
+                }
+            } catch (cancelled: CancellationException) { throw cancelled }
+            catch (failure: Exception) {
+                if (failure is UnreadableVault && config.source == Source.HARDCOVER) hardcoverUnreadable = true
+                if (!recordFailure(expected, config.source, failure)) return
             }
-            if (!hardcoverUnreadable) refreshSocial(expected, manual)
-            prepareArtwork()
-        } finally { mutable.update { it.copy(isRefreshing = false) } }
+        }
+        if (!hardcoverUnreadable) refreshSocial(expected, manual)
+        prepareArtwork()
     }
 
     /**
@@ -425,10 +445,6 @@ class DefaultLibraryRepository(
                 // A link the TV doesn't keep would otherwise stay on Hardcover's Authorized Apps page.
                 if (!installed) login.refreshToken?.let(session::revokeLater)
             }
-            // The new account's social data, synced even after a denied daily attempt, and its covers,
-            // as a refresh task that a later account change cancels and waits for. A task that began
-            // meanwhile read the previous sources and saves nothing, so this one follows it.
-            awaitRefresh(refreshGate.withLock { queueRefresh(manual = true, socialOnly = true) })
         }
     }
 
@@ -445,24 +461,37 @@ class DefaultLibraryRepository(
             ensureSameAccount(Source.CWA, identity)
             val books = cwa.library(canonical, username, password)
             install(expected, SourceConfiguration(Source.CWA, identity, server = canonical, username = username), books, password)
-            prepareArtwork()
         }
     }
 
     /**
-     * Runs a connection to `source` as an account change, with the refresh indicator on. Every
-     * failure, including a newer account change that superseded this one, reaches the caller as a
-     * [SourceFailure] with a safe message, which the sign-in shows where the reader asked to
-     * connect; only real cancellation is rethrown.
+     * Runs a connection to `source` as an account change, with the refresh and cover indicators on.
+     * `block` saves the account with [install], and the connection returns then, as on tvOS: the
+     * account's covers start preparing, and for Hardcover its social data syncs as a refresh task
+     * beside them, even after a denied daily attempt. That work keeps the indicators on, and a later
+     * account change cancels it. Every failure, including a newer account change that superseded
+     * this one, reaches the caller as a [SourceFailure] with a safe message, which the sign-in shows
+     * where the reader asked to connect; only real cancellation is rethrown.
      */
     private suspend fun connect(source: Source, block: suspend (expected: Long) -> Unit) {
         val expected = beginAccountChange()
-        mutable.update { it.copy(isRefreshing = true, message = null) }
-        try { block(expected) }
+        // The covers count from the start, so the state that first shows the saved library already
+        // says they're preparing; the welcome waits for them.
+        underWay(refresh = 1, preparation = 1)
+        mutable.update { it.copy(message = null) }
+        try {
+            block(expected)
+            startPreparation()
+            // Queued even when the caller stops waiting, because the account is saved. A task that
+            // began meanwhile read the previous sources and saves nothing, so this one follows it.
+            if (source == Source.HARDCOVER) withContext(NonCancellable) {
+                refreshGate.withLock { queueRefresh(manual = true, socialOnly = true) }
+            }
+        }
         catch (cancelled: CancellationException) { throw cancelled }
         catch (failure: Exception) {
             throw SourceFailure((failure as? SourceFailure)?.kind ?: SourceFailure.Kind.NETWORK, safeMessage(failure, source))
-        } finally { mutable.update { it.copy(isRefreshing = false) } }
+        } finally { underWay(refresh = -1, preparation = -1) }
     }
 
     /**
@@ -739,13 +768,23 @@ class DefaultLibraryRepository(
      * Prepares the covers the views show once earlier preparations end, and returns when this one
      * ends, also when an account change stops it.
      */
-    private suspend fun prepareArtwork() = preparations.launch { artworkAccounts.withLock { prepareArtworkNow() } }.join()
+    private suspend fun prepareArtwork() = startPreparation().join()
 
-    /** Prepares the covers the views show; call through [prepareArtwork]. */
+    /**
+     * Starts preparing the covers the views show once earlier preparations end, without waiting for
+     * it. [LibraryState.isPreparingArtwork] is on from now until it ends, also when an account change
+     * stops it before it starts.
+     */
+    private fun startPreparation(): Job {
+        underWay(preparation = 1)
+        return preparations.launch { artworkAccounts.withLock { prepareArtworkNow() } }
+            .apply { invokeOnCompletion { underWay(preparation = -1) } }
+    }
+
+    /** Prepares the covers the views show; call through [startPreparation]. */
     private suspend fun prepareArtworkNow() {
         // Library covers come first; a newer preparation replaces pending series cover downloads.
         browsingJob?.cancel()
-        mutable.update { it.copy(isPreparingArtwork = true) }
         try {
             val snapshot = mutable.value
             val preferences = snapshot.preferences
@@ -787,7 +826,6 @@ class DefaultLibraryRepository(
         // Covers that couldn't be prepared show substitute art until a later preparation; like a
         // sync, preparation never interrupts the reader.
         catch (_: Exception) { }
-        finally { mutable.update { it.copy(isPreparingArtwork = false) } }
     }
 
     /**

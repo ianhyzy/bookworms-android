@@ -336,8 +336,8 @@ internal fun BookArtwork(
                 modifier = Modifier.fillMaxSize().then(if (progress != null) Modifier.readingProgress(progress, progressStyle) { image.value } else Modifier))
         } else {
             // On purpose, unlike the Apple TV, which shows no shelf until its first covers are ready:
-            // while a cover preparation runs, a missing cover shows no status, as a loading image
-            // shows no error on Android. Only a cover that isn't coming says so.
+            // while covers are preparing, a missing cover shows no status, as a loading image shows
+            // no error on Android. Only a cover that isn't coming says so.
             val unavailable = book.coverUrl == null || failed || !state.isPreparingArtwork
             val hue = (book.title.hashCode().toLong().let { if (it < 0) -it else it } % 360).toFloat()
             BoxWithConstraints(Modifier.fillMaxSize().background(Color.hsv(hue, .36f, .46f))) {
@@ -718,6 +718,8 @@ internal fun LibraryState.emptyShelfHint() = when {
     !isConnected -> "Connect a source in Settings to explore your books."
     books.isNotEmpty() -> "No books match your shelf choices. Change Collection in Settings → Shelf."
     failedSources.isNotEmpty() -> "Your books couldn't load. Check Settings → Sources, then sync again."
+    // On purpose, unlike tvOS, which says this only while the library itself loads: any refresh
+    // counts, a new account's first social sync included, as the owner chose.
     isRefreshing || snapshots.none { snapshot -> configurations.any { it.enabled && it.source == snapshot.source && it.accountId == snapshot.accountId } } -> "Loading your books…"
     else -> "Your library has no books yet. Books you add appear after the next sync."
 }
