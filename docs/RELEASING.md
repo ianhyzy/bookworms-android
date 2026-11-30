@@ -48,8 +48,8 @@ Readers can download a release only from a public repository. While the reposito
 3. Tag the merged commit with the version name and push the tag:
 
    ```sh
-   git tag v0.3.1
-   git push origin v0.3.1
+   git tag vX.Y.Z
+   git push origin vX.Y.Z
    ```
 
    The workflow fails when the tag isn't `v` followed by `versionName`.
