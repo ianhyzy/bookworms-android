@@ -373,7 +373,7 @@ class RepositoryStorageTest {
         repository.connectHardcover(HardcoverLogin("fixture"))
         assertEquals(emptyList<Book>(), source.previousLibraries.last())
     }
-    @Test fun reconnectingTheSameAccountKeepsItsCovers() = runBlocking {
+    @Test fun reconnectingTheSameAccountKeepsItsCoversAndAnotherAccountDeletesThem() = runBlocking {
         repository.connectHardcover(HardcoverLogin("fixture"))
         repository.connectCwa("https://books.example.org", "reader", "password")
         artwork.invalidated.clear()
