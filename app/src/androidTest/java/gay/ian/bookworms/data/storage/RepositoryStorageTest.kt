@@ -268,6 +268,25 @@ class RepositoryStorageTest {
         refresh.await(); queued.await()
         assertTrue(repository.state.value.configurations.isEmpty())
     }
+    @Test fun disconnectStopsCoverPreparationsInsteadOfWaitingForThem() = runBlocking {
+        repository.connectHardcover(HardcoverLogin("fixture"))
+        // A relaunch whose first preparation downloads the account's covers, as after Android
+        // cleared the app's cache; the downloads last until something cancels them.
+        val downloading = CompletableDeferred<Unit>()
+        artwork.beforePrepare = { configurations ->
+            if (configurations.any { it.source == Source.HARDCOVER }) { downloading.complete(Unit); awaitCancellation() }
+        }
+        val restarted = createRepository()
+        val opening = async(Dispatchers.IO) { restarted.initialize() }
+        downloading.await()
+        // A year chosen meanwhile starts a second preparation behind that one: undispatched on the
+        // same dispatcher, the call launches it before `async` returns.
+        val choosing = async(Dispatchers.IO, start = CoroutineStart.UNDISPATCHED) { restarted.selectReviewYear(2024) }
+        assertNotNull("Disconnect stops the cover downloads instead of waiting for them",
+            withTimeoutOrNull(5_000) { restarted.disconnect(Source.HARDCOVER) })
+        opening.await(); choosing.await()
+        assertTrue(restarted.state.value.configurations.isEmpty())
+    }
     @Test fun anAccountChangeCancelsEveryRefreshTaskAndWaitsForThemToEnd() = runBlocking {
         repository.connectHardcover(HardcoverLogin("fixture"))
         repository.updatePreferences(shelfOnly.copy(enabledViews = setOf(Destination.SHELF, Destination.COMPARISON), readerId = 8))
