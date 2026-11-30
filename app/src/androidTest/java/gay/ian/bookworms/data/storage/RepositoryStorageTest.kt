@@ -420,6 +420,25 @@ class RepositoryStorageTest {
         repository.connectAndSettle(HardcoverLogin("fixture"))
         assertEquals(emptyList<Book>(), source.previousLibraries.last())
     }
+    @Test fun reconnectingTheSameAccountKeepsItsCoversAndAnotherAccountDeletesThem() = runBlocking {
+        repository.connectHardcover(HardcoverLogin("fixture"))
+        repository.connectCwa("https://books.example.org", "reader", "password")
+        artwork.invalidated.clear()
+        // Hardcover rejects the login, and the reader signs in again with the same account.
+        source.failure = SourceFailure(SourceFailure.Kind.AUTHENTICATION, "Fixture login ended")
+        time += DefaultLibraryRepository.FRESHNESS
+        repository.refresh()
+        assertTrue(repository.state.value.hardcoverNeedsReconnect)
+        source.failure = null
+        repository.connectHardcover(HardcoverLogin("same fixture"))
+        repository.connectCwa("https://books.example.org", "reader", "new-password")
+        assertEquals(emptyList<Source>(), artwork.invalidated)
+        // Another account's connection deletes the previous account's covers, protected CWA covers included.
+        source.reader = Reader(99, "another")
+        repository.connectHardcover(HardcoverLogin("another fixture"))
+        repository.connectCwa("https://books.example.org", "another-reader", "password")
+        assertEquals(listOf(Source.HARDCOVER, Source.CWA), artwork.invalidated)
+    }
     @Test fun endingTheExampleForgetsTheYearAndShelfFilterItsCoversFollowed() = runBlocking {
         val newer = Book(1, "Fictional newer book", "Rae Linden", finishedDate = "2025-05-01", isRead = true)
         val older = Book(2, "Fictional older book", "Wren Halloway", finishedDate = "2024-05-01", isRead = true)

@@ -75,7 +75,7 @@ See [architecture](ARCHITECTURE.md) for module responsibilities and [privacy](PR
 - Keep complete source snapshots in Room; display limits apply after filtering, sorting, and full-library intersections. Preserve chunked reads for large Unicode snapshots and social payloads so they do not exceed a database cursor window.
 - Keep Room schemas in `app/schemas`. Schema changes need an explicit migration and retained-data verification; destructive migration is not routine recovery.
 - Credentials use a device-only Android Keystore-backed vault. Lost or invalidated keys require source reconnection; do not copy vault files between devices or put tokens in commands, fixtures, logs, or Git.
-- Use fixed read-only Hardcover queries and same-origin authenticated HTTPS requests for CWA. Account changes must invalidate stale responses, social caches, and protected artwork.
+- Use fixed read-only Hardcover queries and same-origin authenticated HTTPS requests for CWA. Account changes must invalidate stale responses and social caches. Disconnect, and connecting another account, must delete the source's prepared covers, protected ones included.
 - Focus movement, details, and ambient display consume prepared local artwork. Network requests and expensive decoding, sorting, and merging belong outside composable rendering and remote-input handlers.
 
 Automated tests use fictional libraries and fake network responses by default. Real source checks are separate, explicitly authorized read-only exercises through the normal credential UI or the [private preparation workflow](TESTING.md#private-library-review). Use [Hardcover setup](HARDCOVER_AUTHENTICATION.md) for the sign-in card and read scopes.
