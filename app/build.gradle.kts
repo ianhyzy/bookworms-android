@@ -13,8 +13,8 @@ android {
         applicationId = "gay.ian.bookworms"
         minSdk = 31
         targetSdk = 37
-        versionCode = 6
-        versionName = "0.3.1"
+        versionCode = 7
+        versionName = "0.3.2"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     // The GitHub release key. The release workflow sets these variables from repository secrets;
