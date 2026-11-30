@@ -335,21 +335,21 @@ internal fun BookArtwork(
                 onSuccess = { image.value = it.painter.intrinsicSize }, onError = { failed = true },
                 modifier = Modifier.fillMaxSize().then(if (progress != null) Modifier.readingProgress(progress, progressStyle) { image.value } else Modifier))
         } else {
-            // Android's own rule, on purpose: it shows the shelf while covers download, and the
-            // Apple TV shows none until its first preparation ends. A missing cover is loading
-            // while a cover preparation runs, unless the book has none or its file failed to load.
-            val status = if (book.coverUrl != null && !failed && state.isPreparingArtwork) "Loading cover…" else "Cover unavailable"
+            // On purpose, unlike the Apple TV, which shows no shelf until its first covers are ready:
+            // while a cover preparation runs, a missing cover shows no status, as a loading image
+            // shows no error on Android. Only a cover that isn't coming says so.
+            val unavailable = book.coverUrl == null || failed || !state.isPreparingArtwork
             val hue = (book.title.hashCode().toLong().let { if (it < 0) -it else it } % 360).toFloat()
             BoxWithConstraints(Modifier.fillMaxSize().background(Color.hsv(hue, .36f, .46f))) {
                 val scale = (maxWidth.value / 160f).coerceAtMost(1f)
                 // This is lettering on substitute cover artwork; accessible book text lives outside it.
                 val density = LocalDensity.current
                 CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale = 1f), LocalBookTextGround provides Color.hsv(hue, .36f, .46f)) {
-                    // The Apple TV's placeholder lines: the title, the author, then the cover's status.
+                    // The Apple TV's placeholder lines: the title, the author, then Cover unavailable.
                     Column(Modifier.fillMaxSize().padding(12.dp * scale), Arrangement.spacedBy(8.dp * scale, Alignment.CenterVertically), Alignment.CenterHorizontally) {
                         BookText(book.title, book, color = Color.White, fontWeight = FontWeight.Bold, fontSize = (18 * scale).sp, lineHeight = (24 * scale).sp, maxLines = 4, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
                         Text(book.author, color = Color.White.copy(alpha = .85f), fontSize = (13 * scale).sp, lineHeight = (17 * scale).sp, maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
-                        Text(status, color = Color.White.copy(alpha = .75f), fontSize = (11 * scale).sp, lineHeight = (15 * scale).sp, maxLines = 2, textAlign = TextAlign.Center)
+                        if (unavailable) Text("Cover unavailable", color = Color.White.copy(alpha = .75f), fontSize = (11 * scale).sp, lineHeight = (15 * scale).sp, maxLines = 2, textAlign = TextAlign.Center)
                     }
                 }
             }
