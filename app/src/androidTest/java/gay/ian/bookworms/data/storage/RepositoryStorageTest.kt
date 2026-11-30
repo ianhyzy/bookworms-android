@@ -421,8 +421,9 @@ class RepositoryStorageTest {
         assertEquals(emptyList<Book>(), source.previousLibraries.last())
     }
     @Test fun reconnectingTheSameAccountKeepsItsCoversAndAnotherAccountDeletesThem() = runBlocking {
-        repository.connectHardcover(HardcoverLogin("fixture"))
+        repository.connectAndSettle(HardcoverLogin("fixture"))
         repository.connectCwa("https://books.example.org", "reader", "password")
+        repository.settle()
         artwork.invalidated.clear()
         // Hardcover rejects the login, and the reader signs in again with the same account.
         source.failure = SourceFailure(SourceFailure.Kind.AUTHENTICATION, "Fixture login ended")
@@ -430,13 +431,15 @@ class RepositoryStorageTest {
         repository.refresh()
         assertTrue(repository.state.value.hardcoverNeedsReconnect)
         source.failure = null
-        repository.connectHardcover(HardcoverLogin("same fixture"))
+        repository.connectAndSettle(HardcoverLogin("same fixture"))
         repository.connectCwa("https://books.example.org", "reader", "new-password")
+        repository.settle()
         assertEquals(emptyList<Source>(), artwork.invalidated)
         // Another account's connection deletes the previous account's covers, protected CWA covers included.
         source.reader = Reader(99, "another")
-        repository.connectHardcover(HardcoverLogin("another fixture"))
+        repository.connectAndSettle(HardcoverLogin("another fixture"))
         repository.connectCwa("https://books.example.org", "another-reader", "password")
+        repository.settle()
         assertEquals(listOf(Source.HARDCOVER, Source.CWA), artwork.invalidated)
     }
     @Test fun endingTheExampleForgetsTheYearAndShelfFilterItsCoversFollowed() = runBlocking {
