@@ -449,7 +449,12 @@ fun BookwormsApp(repository: LibraryRepository, artwork: ArtworkRepository, hard
             }
             if (showWelcome) {
                 LibraryWelcomeDialog(
-                    isLibraryReady = !state.isLoading && !state.isPreparingArtwork && !state.isRefreshing && prepared.ready && shelfReady,
+                    // The chosen library, an account's or the example, must have arrived: the frame that
+                    // first shows preparation can still hold the earlier, empty state. Not the refresh: a
+                    // connection's social sync follows it and can last minutes, so the shelf opens once its
+                    // own books and covers are ready, as on tvOS.
+                    isLibraryReady = !state.isLoading && (state.isConnected || state.example) && !state.isPreparingArtwork &&
+                        prepared.ready && shelfReady,
                     model = model,
                     busy = busy,
                     onComplete = {

@@ -444,7 +444,9 @@ data class LibraryState(
      */
     val nextSyncs: Map<Source, Long> = emptyMap(),
     val isLoading: Boolean = true,
+    /** Whether a connection or a refresh task, queued or running, is under way. */
     val isRefreshing: Boolean = false,
+    /** Whether a connection or a cover preparation, waiting or running, is under way, so missing covers may still arrive. */
     val isPreparingArtwork: Boolean = false,
     /**
      * Whether the shelf shows the bundled example profile ([LibraryRepository.showExample]): the

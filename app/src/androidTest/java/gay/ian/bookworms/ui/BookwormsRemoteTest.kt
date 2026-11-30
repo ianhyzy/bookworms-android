@@ -965,6 +965,22 @@ class BookwormsRemoteTest {
         compose.onNodeWithTag("example-label").assertIsDisplayed()
     }
 
+    @Test fun welcomeConnectionOpensTheShelfOnceItsCoversAreReadyWithoutWaitingForTheSocialSync() {
+        repository.state.value = repository.state.value.let { it.copy(books = emptyList(), offersExample = true, preferences = it.preferences.copy(welcomeCompleted = false)) }
+        compose.setContent { BookwormsApp(repository, artwork, approving) }
+        compose.waitUntil(5_000) { compose.onAllNodesWithTag("library-welcome").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithTag("welcome-connect-hardcover").assertIsFocused()
+        press { pressDPadCenter() }
+        // Hardcover approves at once, and the connection returns while the covers prepare.
+        compose.waitUntil(5_000) { compose.onAllNodesWithTag("welcome-preparing-library").fetchSemanticsNodes().isNotEmpty() }
+        assertFalse(repository.state.value.preferences.welcomeCompleted)
+        repository.state.value = repository.state.value.copy(isPreparingArtwork = false)
+        compose.waitUntil(5_000) { repository.state.value.preferences.welcomeCompleted }
+        compose.onNodeWithTag("library-welcome").assertDoesNotExist()
+        assertTrue("The social sync is still under way", repository.state.value.isRefreshing)
+        compose.waitUntil(5_000) { compose.onAllNodes(hasContentDescription(currentRead) and isFocused()).fetchSemanticsNodes().isNotEmpty() }
+    }
+
     @Test fun anExampleProfileThatCantBeOpenedReturnsToTheWelcomeChoices() {
         repository.exampleOpens = false
         repository.state.value = repository.state.value.let { it.copy(books = emptyList(), offersExample = true, preferences = it.preferences.copy(welcomeCompleted = false)) }
@@ -1291,9 +1307,14 @@ private class FixtureRepository : LibraryRepository {
     override suspend fun initialize() = Unit
     override suspend fun refresh(manual: Boolean, socialOnly: Boolean) { refreshes++ }
     override suspend fun updatePreferences(preferences: Preferences) { state.value = state.value.copy(preferences = preferences.validated()) }
-    /** Connects a fictional account, which ends the example as the app's repository does. */
+    /**
+     * Connects a fictional account with the sample library, which ends the example as the app's
+     * repository does, and returns as it does once the account is saved, with the account's social
+     * sync and covers under way.
+     */
     override suspend fun connectHardcover(login: HardcoverLogin) {
-        state.value = state.value.copy(example = false, configurations = listOf(SourceConfiguration(Source.HARDCOVER, "7", username = "fictional-reader")))
+        state.value = state.value.copy(books = SampleLibrary.books, example = false, configurations = listOf(SourceConfiguration(Source.HARDCOVER, "7", username = "fictional-reader")),
+            isRefreshing = true, isPreparingArtwork = true)
     }
     override suspend fun connectCwa(server: String, username: String, password: String) = Unit
     override suspend fun setSourceEnabled(source: Source, enabled: Boolean) = Unit

@@ -8,9 +8,11 @@ Select **Connect Hardcover** in the popup, or open **Settings → Sources → Ha
 2. Enter the code shown on the TV, if the page hasn't filled it in, and select **Authorize**.
 3. Bookworms connects automatically after you approve.
 
+The card then shows the library loading and closes once the library is saved, as on the Apple TV. Covers, and the data of Feed, Compare Shelves, Book Club, and Friends' Picks, keep loading after it closes.
+
 The TV requests the code from `https://api.hardcover.app/oauth2/device` and polls `https://api.hardcover.app/oauth2/token` at the interval Hardcover returns, the documented endpoints that the Apple TV, iPhone, and Mac apps use too, slowing down when asked. An expired code is replaced automatically. **New code** restarts the flow. When Hardcover rejects the code, the card says "Hardcover rejected this sign-in code. Select New code to try again." In Settings, Back closes the card and stops polling. Back from sign-in in the welcome flow returns to the welcome choices. The device code and the approved login stay in memory until the account is verified; only the verified login (its access token, refresh token, and the access token's expiry) is saved, encrypted with an Android Keystore-backed key.
 
-The welcome popup then shows **Preparing the shelf** while the app loads covers and arranges the shelf. It closes when that preparation finishes. Transitions fade between stages and respect animations settings. Back from the initial choices closes the popup without completing setup, so it appears again on the next launch. Back during preparation completes setup and closes the popup. Completing setup, by connecting or by opening the example profile, persists the welcome completion flag. Saved accounts and snapshots also prevent the popup from appearing, including accounts whose source is disabled.
+The welcome popup then shows **Preparing the shelf** while the app loads covers and arranges the shelf. It closes when that preparation finishes, without waiting for the social data. Transitions fade between stages and respect animations settings. Back from the initial choices closes the popup without completing setup, so it appears again on the next launch. Back during preparation completes setup and closes the popup. Completing setup, by connecting or by opening the example profile, persists the welcome completion flag. Saved accounts and snapshots also prevent the popup from appearing, including accounts whose source is disabled.
 
 The app requests only these read scopes, using the same OAuth client as the tvOS app:
 
