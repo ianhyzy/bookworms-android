@@ -98,8 +98,12 @@ data class Book(
     /** The IDs of [seriesMemberships], which a sync downloads. */
     val seriesIds: List<Long> get() = seriesMemberships.map { it.seriesId }
 
-    /** The reading format's display name. Hardcover records Read, Listened, Both, or Ebook. */
-    val formatLabel: String? get() = when (format?.lowercase()) {
+    /**
+     * The reading format's display name, or `null` unless the reader has read the book or is reading
+     * it now, as on the Apple apps: any other book's [format] describes the edition on its library
+     * entry, which the reader hasn't read. Hardcover records Read, Listened, Both, or Ebook.
+     */
+    val formatLabel: String? get() = when (format?.takeIf { isRead || finishedDate != null || isReading }?.lowercase()) {
         null -> null
         "read", "physical" -> "Physical"
         "listened", "audio", "audiobook" -> "Audiobook"
