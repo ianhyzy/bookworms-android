@@ -24,7 +24,7 @@ class LibraryRulesTest {
         assertTrue(result.isOwned)
     }
     @Test fun `length shows listening time only for audiobooks with a recorded length`() {
-        val book = Book(1, "A", pageCount = 304, format = "Listened")
+        val book = Book(1, "A", pageCount = 304, format = "Listened", isRead = true)
         assertEquals("304 pages", book.lengthLabel)
         // 12 hours, 22.5 minutes rounds half to even, as on the Apple apps.
         assertEquals("12 hr, 22 min", book.copy(audioSeconds = 44_550).lengthLabel)
@@ -297,7 +297,7 @@ class LibraryRulesTest {
         assertEquals(listOf(Destination.SHELF), Preferences(enabledViews = setOf(Destination.SETTINGS)).validated().drawerViews)
     }
     @Test fun `books read in two formats count toward both`() {
-        assertEquals(listOf("Physical", "Audiobook"), Book(1, "A", format = "Both").formatParts)
+        assertEquals(listOf("Physical", "Audiobook"), Book(1, "A", format = "Both", isRead = true).formatParts)
         val review = YearInReview.all(listOf(Book(1, "A", format = "Both", finishedDate = "2026-01-01"), Book(2, "B", format = "Listened", finishedDate = "2026-01-02"))).single()
         assertEquals(listOf(YearInReview.Tally("Audiobook", 2), YearInReview.Tally("Physical", 1)), review.formats)
     }
@@ -314,7 +314,12 @@ class LibraryRulesTest {
     }
     @Test fun `reading line names the Hardcover format and finish date`() {
         assertEquals("Audiobook • Sep 17, 2026", Book(1, "A", format = "Listened", finishedDate = "2026-09-17").readingSummary(DateStyle.MONTH_NAME))
-        assertEquals("Physical & audiobook", Book(1, "A", format = "Both").readingSummary(DateStyle.ISO))
+        assertEquals("Physical & audiobook", Book(1, "A", format = "Both", isReading = true).readingSummary(DateStyle.ISO))
+        // A book the reader hasn't read carries its library entry's edition, not a format read.
+        val unread = Book(1, "A", pageCount = 304, format = "Listened", audioSeconds = 44_550)
+        assertEquals(null, unread.formatLabel)
+        assertEquals(emptyList<String>(), unread.formatParts)
+        assertEquals("304 pages", unread.lengthLabel)
         assertEquals("2026-09-17", Book(1, "A", finishedDate = "2026-09-17").readingSummary(DateStyle.ISO))
     }
     @Test fun `date styles format ISO dates and keep unknown text`() {
